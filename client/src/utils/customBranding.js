@@ -7,9 +7,9 @@ const CUSTOM_BRANDING_BY_EMAIL = {
     canCreatePersonalRoom: true
   },
   'dadhichshubham32@gmail.com': {
-    appTitle: "Shubham's Custom ChatterAI",
-    subtitle: "Shubham's Personal AI Chat Space",
-    welcomeHeading: "Welcome to Shubham's Custom ChatterAI",
+    appTitle: "Jay's Custom ChatterAI",
+    subtitle: "Jay's Personal AI Chat Space",
+    welcomeHeading: "Welcome to Jay's Custom ChatterAI",
     isCustom: true,
     canCreatePersonalRoom: true
   }
