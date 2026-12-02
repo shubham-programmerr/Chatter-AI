@@ -1,5 +1,20 @@
 const mongoose = require('mongoose');
 
+const botMemorySchema = new mongoose.Schema({
+  summary: {
+    type: String,
+    default: ''
+  },
+  lastSyncedCount: {
+    type: Number,
+    default: 0
+  },
+  updatedAt: {
+    type: Date,
+    default: null
+  }
+}, { _id: false });
+
 const roomSchema = new mongoose.Schema({
   name: {
     type: String,
@@ -55,6 +70,11 @@ const roomSchema = new mongoose.Schema({
       type: String,
       default: ''
     }
+  },
+  botMemory: {
+    type: botMemorySchema,
+    select: false,
+    default: () => ({ summary: '', lastSyncedCount: 0, updatedAt: null })
   }
 }, { timestamps: true });
 
