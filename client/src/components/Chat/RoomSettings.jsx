@@ -14,6 +14,7 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
     name: room.name || '',
     description: room.description || '',
     isPrivate: room.isPrivate || false,
+    isPersonal: room.isPersonal || false,
     roomPassword: getInitialPassword(),
     autoWelcome: Boolean(room.botConfig?.autoWelcome),
     welcomeMessage: room.botConfig?.welcomeMessage || '',
@@ -56,7 +57,8 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
       const updateData = {
         name: formData.name,
         description: formData.description,
-        isPrivate: formData.isPrivate,
+        isPrivate: formData.isPersonal ? true : formData.isPrivate,
+        isPersonal: formData.isPersonal,
         botConfig: {
           autoWelcome: formData.autoWelcome,
           welcomeMessage: formData.welcomeMessage,
@@ -236,28 +238,58 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
             />
           </div>
 
-          {/* Privacy Toggle */}
-          <div className="bg-gradient-to-r from-purple-50 to-pink-50 p-4 rounded-lg border border-purple-200">
+          {/* Personal Room Toggle */}
+          <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-4 rounded-lg border border-indigo-200">
             <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
-                name="isPrivate"
-                checked={formData.isPrivate}
-                onChange={handleChange}
-                className="w-5 h-5 cursor-pointer accent-purple-600"
+                name="isPersonal"
+                checked={formData.isPersonal}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setFormData((prev) => ({
+                    ...prev,
+                    isPersonal: checked,
+                    isPrivate: checked ? true : prev.isPrivate,
+                    roomPassword: checked ? '' : prev.roomPassword
+                  }));
+                }}
+                className="w-5 h-5 cursor-pointer accent-indigo-600"
               />
-              <span className="flex items-center gap-2 text-sm font-semibold text-gray-700">
-                <span>🔒</span>
-                <span>Make this room private</span>
+              <span className="flex items-center gap-2 text-sm font-semibold text-indigo-800">
+                <span>🛡️</span>
+                <span>Personal Room (Strictly Only Me)</span>
               </span>
             </label>
-            <p className="text-xs text-gray-600 mt-2 ml-8">
-              Only room members can see and join this room
+            <p className="text-xs text-indigo-700 mt-2 ml-8">
+              Hidden from all other users — nobody else can see or enter this room
             </p>
           </div>
 
+          {/* Privacy Toggle */}
+          {!formData.isPersonal && (
+            <div className="bg-gradient-to-r from-purple-50 to-pink-50 p-4 rounded-lg border border-purple-200">
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  name="isPrivate"
+                  checked={formData.isPrivate}
+                  onChange={handleChange}
+                  className="w-5 h-5 cursor-pointer accent-purple-600"
+                />
+                <span className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                  <span>🔒</span>
+                  <span>Make this room private</span>
+                </span>
+              </label>
+              <p className="text-xs text-gray-600 mt-2 ml-8">
+                Only room members can see and join this room
+              </p>
+            </div>
+          )}
+
           {/* Password Field */}
-          {formData.isPrivate && (
+          {formData.isPrivate && !formData.isPersonal && (
             <div className="bg-gradient-to-r from-blue-50 to-cyan-50 p-4 rounded-lg border border-blue-200">
               <label className="block text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
                 <span>🔐</span>

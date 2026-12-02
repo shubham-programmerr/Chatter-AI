@@ -3,6 +3,7 @@ const router = express.Router();
 const Message = require('../models/Message');
 const authMiddleware = require('../middleware/authMiddleware');
 const { filterContent } = require('../utils/contentFilter');
+const { checkRoomAccess } = require('../utils/roomAccess');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -14,22 +15,14 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
 
     // SECURITY: IDOR Check - verify user has access to this room
     const Room = require('../models/Room');
-    const room = await Room.findById(req.params.roomId).select('isPrivate owner users').lean();
+    const room = await Room.findById(req.params.roomId).select('isPrivate isPersonal owner users').lean();
     
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    if (room.isPrivate) {
-      const isOwner = room.owner && room.owner.toString() === req.userId;
-      const isMember = room.users.some(u => u.toString() === req.userId);
-
-      if (!isOwner && !isMember) {
-        const User = require('../models/User');
-        const user = await User.findById(req.userId).select('isAdmin').lean();
-        if (!user?.isAdmin) {
-          console.warn(`🚨 SECURITY: Unauthorized message read attempt by ${req.userId} in room ${room._id}`);
-          return res.status(403).json({ error: 'Access denied' });
-        }
-      }
+    const access = await checkRoomAccess(room, req.userId);
+    if (!access.allowed) {
+      console.warn(`🚨 SECURITY: Unauthorized message read attempt by ${req.userId} in room ${room._id}`);
+      return res.status(403).json({ error: 'Access denied' });
     }
 
     if (compact) {
@@ -77,24 +70,16 @@ router.post('/', authMiddleware, async (req, res) => {
   try {
     const { room, content, isBot } = req.body;
 
-    // SECURITY: Prevent unauthorized posting to private rooms
+    // SECURITY: Prevent unauthorized posting to personal or private rooms
     const Room = require('../models/Room');
-    const roomCheck = await Room.findById(room);
+    const roomCheck = await Room.findById(room).select('isPrivate isPersonal owner users').lean();
     
     if (!roomCheck) return res.status(404).json({ error: 'Room not found' });
     
-    if (roomCheck.isPrivate) {
-      const isOwner = roomCheck.owner && roomCheck.owner.toString() === req.userId;
-      const isMember = roomCheck.users.some(u => u.toString() === req.userId);
-      
-      const User = require('../models/User');
-      const user = await User.findById(req.userId);
-      const isAdmin = user && user.isAdmin;
-
-      if (!isOwner && !isMember && !isAdmin) {
-        console.warn(`🚨 SECURITY: Unauthorized message send attempt by ${req.userId} to room ${roomCheck._id}`);
-        return res.status(403).json({ error: 'Access denied. You must join the room first.' });
-      }
+    const access = await checkRoomAccess(roomCheck, req.userId);
+    if (!access.allowed) {
+      console.warn(`🚨 SECURITY: Unauthorized message send attempt by ${req.userId} to room ${roomCheck._id}`);
+      return res.status(403).json({ error: 'Access denied. You cannot post to this room.' });
     }
 
     // Filter content for profanity

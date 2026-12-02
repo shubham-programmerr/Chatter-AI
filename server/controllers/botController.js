@@ -5,6 +5,7 @@ const { getWeather, formatWeather } = require('../utils/weatherAPI');
 const { getConversationMemory, formatConversationContext, referencesContext } = require('../utils/botMemory');
 const { isTeachingBot, extractFact, saveLearningFact, getLearnedFacts, formatLearnedFacts } = require('../utils/botLearning');
 const { parseBotCommand, executeRoomCommand } = require('../utils/botActions');
+const { checkRoomAccess } = require('../utils/roomAccess');
 
 const client = new Groq({
   apiKey: process.env.GROQ_API_KEY
@@ -232,13 +233,9 @@ const handleBotMessage = async (req, res, io) => {
       return res.status(404).json({ error: 'Room not found' });
     }
 
-    if (room.isPrivate) {
-      const isOwner = room.owner && room.owner.toString() === authUserId.toString();
-      const isMember = room.users.some(u => u.toString() === authUserId.toString());
-      const user = await User.findById(authUserId).select('isAdmin').lean();
-      if (!isOwner && !isMember && !user?.isAdmin) {
-        return res.status(403).json({ error: 'Access denied' });
-      }
+    const access = await checkRoomAccess(room, authUserId);
+    if (!access.allowed) {
+      return res.status(403).json({ error: 'Access denied' });
     }
 
     // Extract bot mention (@bot your message)

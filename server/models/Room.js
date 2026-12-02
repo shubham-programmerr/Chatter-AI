@@ -22,6 +22,10 @@ const roomSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  isPersonal: {
+    type: Boolean,
+    default: false
+  },
   owner: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'
@@ -58,5 +62,6 @@ const roomSchema = new mongoose.Schema({
 roomSchema.index({ owner: 1 });
 roomSchema.index({ users: 1 });
 roomSchema.index({ createdAt: -1 });
+roomSchema.index({ isPersonal: 1, owner: 1 });
 
 module.exports = mongoose.model('Room', roomSchema);

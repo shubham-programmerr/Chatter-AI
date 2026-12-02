@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
+import { getCustomBranding } from '../utils/customBranding';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -12,7 +13,15 @@ const Home = () => {
   const [roomName, setRoomName] = useState('');
   const [roomDescription, setRoomDescription] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
+  const [isPersonal, setIsPersonal] = useState(false);
   const [roomPassword, setRoomPassword] = useState('');
+  const branding = getCustomBranding(user?.email);
+
+  useEffect(() => {
+    document.title = branding.isCustom
+      ? branding.appTitle
+      : 'ChatterAI - Real-Time Chat with AI Bot';
+  }, [branding.appTitle, branding.isCustom]);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -58,14 +67,15 @@ const Home = () => {
     setIsCreating(true);
 
     try {
-      console.log('✨ Creating room with:', { roomName, roomDescription, isPrivate, hasPassword: !!roomPassword });
+      console.log('✨ Creating room with:', { roomName, roomDescription, isPrivate, isPersonal, hasPassword: !!roomPassword });
       const response = await axios.post(
         `${API_URL}/rooms`,
         {
           name: roomName,
           description: roomDescription,
-          isPrivate,
-          password: roomPassword || undefined
+          isPrivate: isPersonal ? true : isPrivate,
+          isPersonal,
+          password: !isPersonal && isPrivate ? (roomPassword || undefined) : undefined
         },
         {
           headers: { Authorization: `Bearer ${token}` }
@@ -76,6 +86,7 @@ const Home = () => {
       setRoomName('');
       setRoomDescription('');
       setIsPrivate(false);
+      setIsPersonal(false);
       setRoomPassword('');
       // Reload first page to show new room
       setCurrentPage(1);
@@ -156,9 +167,9 @@ const Home = () => {
               <div className="text-2xl md:text-3xl flex-shrink-0">💬</div>
               <div className="min-w-0">
                 <h1 className="text-2xl md:text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate">
-                  ChatterAI
+                  {branding.appTitle}
                 </h1>
-                <p className="text-xs text-gray-500 font-medium hidden md:block">Real-time AI Chat Platform</p>
+                <p className="text-xs text-gray-500 font-medium hidden md:block">{branding.subtitle}</p>
               </div>
             </div>
 
@@ -223,6 +234,19 @@ const Home = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 md:px-6 py-8 md:py-12">
+        {branding.isCustom && (
+          <div className="mb-6 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-500 text-white rounded-2xl px-6 py-4 shadow-md flex items-center justify-between gap-4 flex-wrap">
+            <div>
+              <h2 className="text-lg md:text-xl font-bold">{branding.welcomeHeading}</h2>
+              <p className="text-xs md:text-sm text-white/90">
+                Create a Personal Room below to keep your chats completely hidden from other users.
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-white/20 text-xs font-semibold backdrop-blur-sm">
+              ✨ Custom Room Space
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 md:gap-8">
           {/* Create Room Section */}
           <div className="lg:col-span-1">
@@ -266,21 +290,55 @@ const Home = () => {
                   />
                 </div>
 
-                <div className="flex items-center gap-3 bg-gradient-to-r from-purple-50 to-pink-50 p-3 md:p-4 rounded-lg border border-purple-200">
-                  <input
-                    type="checkbox"
-                    id="isPrivate"
-                    checked={isPrivate}
-                    onChange={(e) => setIsPrivate(e.target.checked)}
-                    className="w-5 h-5 cursor-pointer accent-purple-600"
-                  />
-                  <label htmlFor="isPrivate" className="flex items-center gap-2 cursor-pointer text-xs md:text-sm font-semibold text-gray-700">
-                    <span>🔒</span>
-                    <span>Make this room private</span>
-                  </label>
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !isPersonal;
+                      setIsPersonal(next);
+                      if (next) {
+                        setIsPrivate(true);
+                        setRoomPassword('');
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 p-3 md:p-4 rounded-lg border-2 transition text-left ${
+                      isPersonal
+                        ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white border-indigo-600 shadow-md'
+                        : 'bg-gradient-to-r from-indigo-50 to-purple-50 text-gray-700 border-indigo-200 hover:border-indigo-400'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-xs md:text-sm font-semibold">
+                      <span>🛡️</span>
+                      <span>Personal Room (Only Me)</span>
+                    </span>
+                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${isPersonal ? 'bg-white text-indigo-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                      {isPersonal ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                  {isPersonal && (
+                    <p className="text-xs text-indigo-700 font-medium px-1">
+                      🔐 Hidden from everyone else — no other user can see or enter this room.
+                    </p>
+                  )}
+
+                  {!isPersonal && (
+                    <div className="flex items-center gap-3 bg-gradient-to-r from-purple-50 to-pink-50 p-3 md:p-4 rounded-lg border border-purple-200">
+                      <input
+                        type="checkbox"
+                        id="isPrivate"
+                        checked={isPrivate}
+                        onChange={(e) => setIsPrivate(e.target.checked)}
+                        className="w-5 h-5 cursor-pointer accent-purple-600"
+                      />
+                      <label htmlFor="isPrivate" className="flex items-center gap-2 cursor-pointer text-xs md:text-sm font-semibold text-gray-700">
+                        <span>🔒</span>
+                        <span>Make this room private</span>
+                      </label>
+                    </div>
+                  )}
                 </div>
 
-                {isPrivate && (
+                {isPrivate && !isPersonal && (
                   <div className="bg-gradient-to-r from-blue-50 to-cyan-50 p-3 md:p-4 rounded-lg border border-blue-200">
                     <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
                       <span>🔐</span>
@@ -338,9 +396,13 @@ const Home = () => {
                             <h3 className="text-lg md:text-xl font-bold text-gray-800 group-hover:text-blue-600 transition truncate">
                               #{room.name}
                             </h3>
-                            {room.isPrivate && (
+                            {room.isPersonal ? (
+                              <span className="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full" title="Personal room - strictly private">
+                                🛡️ Personal
+                              </span>
+                            ) : room.isPrivate ? (
                               <span className="text-lg" title="Private room">🔒</span>
-                            )}
+                            ) : null}
                           </div>
                           <p className="text-gray-500 text-xs md:text-sm mt-1">
                             👤 <span className="font-semibold">{room.owner?.username || 'Unknown'}</span>

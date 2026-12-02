@@ -6,6 +6,7 @@ import ChatWindow from '../components/Chat/ChatWindow';
 import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
 import axios from 'axios';
+import { getCustomBranding } from '../utils/customBranding';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -24,6 +25,13 @@ const ChatRoom = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
+  const branding = getCustomBranding(user?.email);
+
+  useEffect(() => {
+    document.title = branding.isCustom
+      ? branding.appTitle
+      : 'ChatterAI - Real-Time Chat with AI Bot';
+  }, [branding.appTitle, branding.isCustom]);
 
   useEffect(() => {
     if (!previewProfile) return;
@@ -304,8 +312,8 @@ const ChatRoom = () => {
             <div className="flex items-center gap-2">
               <div className="text-lg md:text-xl">💬</div>
               <div>
-                <h2 className="text-base md:text-lg font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">ChatterAI</h2>
-                <p className="text-xs text-gray-500 hidden md:block">Chat</p>
+                <h2 className="text-base md:text-lg font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate max-w-[170px]">{branding.appTitle}</h2>
+                <p className="text-xs text-gray-500 hidden md:block">{room.isPersonal ? 'Personal Space' : 'Chat'}</p>
               </div>
             </div>
             {/* Close button on mobile */}
@@ -365,9 +373,13 @@ const ChatRoom = () => {
                 <h1 className="text-xl md:text-xl font-bold text-gray-800 truncate">
                   #{room.name}
                 </h1>
-                {room.isPrivate && (
+                {room.isPersonal ? (
+                  <span className="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full" title="Personal room">
+                    🛡️ Personal
+                  </span>
+                ) : room.isPrivate ? (
                   <span className="text-lg" title="Private room">🔒</span>
-                )}
+                ) : null}
               </div>
               <div className="flex md:flex items-center gap-3 mt-1 flex-wrap text-sm md:text-sm">
                 <p className="text-gray-500">

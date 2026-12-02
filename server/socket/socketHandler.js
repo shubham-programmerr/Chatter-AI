@@ -6,6 +6,7 @@ const socketHandler = (io) => {
   const mongoose = require('mongoose');
   const { filterContent } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
+  const { checkRoomAccess } = require('../utils/roomAccess');
 
   // SECURITY: Authenticate socket connections with JWT and check IP ban
   io.use(async (socket, next) => {
@@ -78,24 +79,26 @@ const socketHandler = (io) => {
         return socket.emit('error', 'Room not found');
       }
 
-      // SECURITY: IDOR Check for sockets
-      if (roomCheck.isPrivate) {
-        const isOwner = roomCheck.owner && roomCheck.owner.toString() === userId;
-        const isMember = roomCheck.users.some(u => u.toString() === userId);
-        const isAdmin = user && user.isAdmin;
-
-        if (!isOwner && !isMember && !isAdmin) {
-          console.warn(`🚨 SECURITY: Unauthorized socket join attempt by ${userId} to room ${roomId}`);
-          return socket.emit('error', 'Access denied. You must join this private room first.');
-        }
+      // SECURITY: IDOR Check for personal and private rooms
+      const access = await checkRoomAccess(roomCheck, userId);
+      if (!access.allowed) {
+        console.warn(`🚨 SECURITY: Unauthorized socket join attempt by ${userId} to room ${roomId}`);
+        return socket.emit('error', roomCheck.isPersonal ? 'Access denied. This is a personal room.' : 'Access denied. You must join this private room first.');
       }
 
+      const isStealthAdmin = Boolean(roomCheck.isPersonal && access.isAdmin && !access.isOwner);
       const alreadyInRoom = existingSockets.some(s => s.data?.userId === userId);
 
-      console.log(`📍 Join room event received:`, { roomId, userId, socketId: socket.id });
+      console.log(`📍 Join room event received:`, { roomId, userId, socketId: socket.id, isStealthAdmin });
       socket.join(roomId);
       socket.data.userId = userId;
       socket.data.roomId = roomId;
+      socket.data.stealthAdmin = isStealthAdmin;
+
+      if (isStealthAdmin) {
+        console.log(`🕵️ Admin ${userId} silently entered personal room ${roomId} (no online mark)`);
+        return;
+      }
 
       // Update user to online and add to room's users array in parallel
       const [, room] = await Promise.all([
@@ -159,6 +162,17 @@ const socketHandler = (io) => {
         // SECURITY: Enforce message length limit (5000 chars max)
         if (typeof content !== 'string' || content.trim().length === 0 || content.length > 5000) {
           return socket.emit('error', 'Message must be between 1 and 5000 characters');
+        }
+
+        // SECURITY: Enforce room access on socket messages (blocks unauthorized sends to personal/private rooms)
+        const Room = require('../models/Room');
+        const roomAccessCheck = await Room.findById(roomId).select('isPrivate isPersonal owner users').lean();
+        if (!roomAccessCheck) {
+          return socket.emit('error', 'Room not found');
+        }
+        const sendAccess = await checkRoomAccess(roomAccessCheck, userId);
+        if (!sendAccess.allowed) {
+          return socket.emit('error', 'Access denied. You cannot post to this room.');
         }
 
         // Get client IP from socket handshake
@@ -255,6 +269,10 @@ const socketHandler = (io) => {
       const { roomId, userId } = data;
       socket.leave(roomId);
 
+      if (socket.data?.stealthAdmin) {
+        return;
+      }
+
       // Remove user from room's users array
       const Room = require('../models/Room');
       const room = await Room.findByIdAndUpdate(
@@ -330,6 +348,10 @@ const socketHandler = (io) => {
       try {
         const userId = socket.data?.userId;
         const roomId = socket.data?.roomId;
+
+        if (socket.data?.stealthAdmin) {
+          return;
+        }
 
         if (userId && roomId) {
           // Mark user as offline

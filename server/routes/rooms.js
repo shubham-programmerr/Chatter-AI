@@ -4,6 +4,7 @@ const Room = require('../models/Room');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
+const { checkRoomAccess } = require('../utils/roomAccess');
 
 const isRoomOwnerOrAdmin = async (room, userId) => {
   if (!room || !userId) return false;
@@ -12,17 +13,22 @@ const isRoomOwnerOrAdmin = async (room, userId) => {
   return Boolean(user?.isAdmin);
 };
 
-// Get all rooms with pagination (requires auth)
+// Get all rooms with pagination (requires auth; hides other users' personal rooms unless admin)
 router.get('/', authMiddleware, async (req, res) => {
   try {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 15;
     const skip = (page - 1) * limit;
 
+    const requester = await User.findById(req.userId).select('isAdmin').lean();
+    const filter = requester?.isAdmin
+      ? {}
+      : { $or: [{ isPersonal: { $ne: true } }, { owner: req.userId }] };
+
     // Fetch total count and paginated rooms in parallel
     const [total, rooms] = await Promise.all([
-      Room.countDocuments(),
-      Room.find()
+      Room.countDocuments(filter),
+      Room.find(filter)
         .select('-password')
         .populate('users', 'username isOnline')
         .populate('owner', 'username')
@@ -59,18 +65,15 @@ router.get('/:id', authMiddleware, async (req, res) => {
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    // SECURITY: IDOR Check - If room is private, user must be a member, owner, or admin
-    if (room.isPrivate) {
-      const isOwner = room.owner && room.owner._id.toString() === req.userId;
-      const isMember = room.users.some(u => u._id.toString() === req.userId);
-
-      if (!isOwner && !isMember) {
-        const user = await User.findById(req.userId).select('isAdmin').lean();
-        if (!user?.isAdmin) {
-          console.warn(`🚨 SECURITY: Unauthorized room access attempt by ${req.userId} to room ${room._id}`);
-          return res.status(403).json({ error: 'Access denied. You must join this private room first.' });
-        }
-      }
+    // SECURITY: IDOR Check - enforce personal and private room access rules
+    const access = await checkRoomAccess(room, req.userId);
+    if (!access.allowed) {
+      console.warn(`🚨 SECURITY: Unauthorized room access attempt by ${req.userId} to room ${room._id}`);
+      return res.status(403).json({
+        error: room.isPersonal
+          ? 'Access denied. This is a personal room.'
+          : 'Access denied. You must join this private room first.'
+      });
     }
 
     res.json(room);
@@ -83,15 +86,17 @@ router.get('/:id', authMiddleware, async (req, res) => {
 // Create a new room
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    console.log('✨ Creating room:', { userId: req.userId, isPrivate: req.body.isPrivate, hasPassword: !!req.body.password });
+    console.log('✨ Creating room:', { userId: req.userId, isPrivate: req.body.isPrivate, isPersonal: req.body.isPersonal, hasPassword: !!req.body.password });
 
-    const { name, description, isPrivate, password } = req.body;
+    const { name, description, isPrivate, isPersonal, password } = req.body;
+    const personalRoom = Boolean(isPersonal);
+    const privateRoom = personalRoom ? true : Boolean(isPrivate);
 
-    // Hash password if provided and room is private
+    // Hash password if provided and room is private (not used for strict personal rooms)
     let hashedPassword = null;
     let passwordProtected = false;
     
-    if (isPrivate && password) {
+    if (!personalRoom && privateRoom && password) {
       hashedPassword = await hashRoomPassword(password);
       passwordProtected = true;
     }
@@ -99,7 +104,8 @@ router.post('/', authMiddleware, async (req, res) => {
     const room = await Room.create({
       name,
       description,
-      isPrivate: isPrivate || false,
+      isPrivate: privateRoom,
+      isPersonal: personalRoom,
       password: hashedPassword,
       passwordProtected,
       owner: req.userId,
@@ -150,8 +156,13 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
     
     console.log('👤 Is owner?', isOwner, '| Is admin?', isAdmin, '| Is member?', isMember);
 
-    // If private, check password OR owner OR admin OR already a member
-    if (room.isPrivate) {
+    // Strict personal rooms: only owner and admins can enter (admins join stealthily without appearing in room.users)
+    if (room.isPersonal) {
+      if (!isOwner && !isAdmin) {
+        console.log('🛡️ Personal room - owner/admin only');
+        return res.status(403).json({ error: 'This is a personal room. Only the owner can enter.' });
+      }
+    } else if (room.isPrivate) {
       if (isOwner) {
         console.log('✅ Owner can always join private room');
       } else if (isAdmin) {
@@ -178,14 +189,15 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
       }
     }
 
-    // Add user to room if not already there
+    // Add user to room unless stealth admin viewing someone else's personal room
+    const isStealthAdmin = Boolean(room.isPersonal && isAdmin && !isOwner);
     const userExists = room.users.some(u => u._id.toString() === req.userId);
-    if (!userExists) {
+    if (!isStealthAdmin && !userExists) {
       room.users.push(req.userId);
       await room.save();
       console.log('✅ User added to room');
     } else {
-      console.log('ℹ️ User already in room');
+      console.log(isStealthAdmin ? '🕵️ Stealth admin enter (no online mark added)' : 'ℹ️ User already in room');
     }
 
     // Re-populate after save
@@ -219,9 +231,17 @@ router.put('/:id', authMiddleware, async (req, res) => {
       return res.status(403).json({ error: 'Only room owner or admin can update room settings' });
     }
 
-    const { isPrivate, description, name, password, removePassword, botConfig } = req.body;
+    const { isPrivate, isPersonal, description, name, password, removePassword, botConfig } = req.body;
 
     if (isPrivate !== undefined) room.isPrivate = isPrivate;
+    if (isPersonal !== undefined) {
+      room.isPersonal = Boolean(isPersonal);
+      if (room.isPersonal) {
+        room.isPrivate = true;
+        room.password = null;
+        room.passwordProtected = false;
+      }
+    }
     if (description !== undefined) room.description = description;
     if (name !== undefined) room.name = name;
     if (botConfig && typeof botConfig === 'object') {
