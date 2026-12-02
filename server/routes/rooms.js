@@ -4,7 +4,7 @@ const Room = require('../models/Room');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
-const { checkRoomAccess } = require('../utils/roomAccess');
+const { checkRoomAccess, canCreatePersonalRoom } = require('../utils/roomAccess');
 
 const isRoomOwnerOrAdmin = async (room, userId) => {
   if (!room || !userId) return false;
@@ -90,6 +90,9 @@ router.post('/', authMiddleware, async (req, res) => {
 
     const { name, description, isPrivate, isPersonal, password } = req.body;
     const personalRoom = Boolean(isPersonal);
+    if (personalRoom && !(await canCreatePersonalRoom(req.userId))) {
+      return res.status(403).json({ error: 'Personal rooms are restricted to authorized accounts only.' });
+    }
     const privateRoom = personalRoom ? true : Boolean(isPrivate);
 
     // Hash password if provided and room is private (not used for strict personal rooms)
@@ -235,7 +238,11 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     if (isPrivate !== undefined) room.isPrivate = isPrivate;
     if (isPersonal !== undefined) {
-      room.isPersonal = Boolean(isPersonal);
+      const nextPersonal = Boolean(isPersonal);
+      if (nextPersonal && !room.isPersonal && !(await canCreatePersonalRoom(req.userId))) {
+        return res.status(403).json({ error: 'Personal rooms are restricted to authorized accounts only.' });
+      }
+      room.isPersonal = nextPersonal;
       if (room.isPersonal) {
         room.isPrivate = true;
         room.password = null;

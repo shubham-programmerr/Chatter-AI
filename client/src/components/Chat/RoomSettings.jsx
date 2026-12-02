@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { useAuth } from '../../context/AuthContext';
+import { getCustomBranding } from '../../utils/customBranding';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
 const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
+  const { user } = useAuth();
+  const canConfigurePersonal = getCustomBranding(user?.email).canCreatePersonalRoom || Boolean(room.isPersonal);
   // Get initial password from localStorage only (never from room.password which is hashed)
   const getInitialPassword = () => {
     const stored = localStorage.getItem(`room_password_${room._id}`);
@@ -238,33 +242,35 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
             />
           </div>
 
-          {/* Personal Room Toggle */}
-          <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-4 rounded-lg border border-indigo-200">
-            <label className="flex items-center gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                name="isPersonal"
-                checked={formData.isPersonal}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setFormData((prev) => ({
-                    ...prev,
-                    isPersonal: checked,
-                    isPrivate: checked ? true : prev.isPrivate,
-                    roomPassword: checked ? '' : prev.roomPassword
-                  }));
-                }}
-                className="w-5 h-5 cursor-pointer accent-indigo-600"
-              />
-              <span className="flex items-center gap-2 text-sm font-semibold text-indigo-800">
-                <span>🛡️</span>
-                <span>Personal Room (Strictly Only Me)</span>
-              </span>
-            </label>
-            <p className="text-xs text-indigo-700 mt-2 ml-8">
-              Hidden from all other users — nobody else can see or enter this room
-            </p>
-          </div>
+          {/* Personal Room Toggle (restricted to authorized custom users or existing personal rooms) */}
+          {canConfigurePersonal && (
+            <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-4 rounded-lg border border-indigo-200">
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  name="isPersonal"
+                  checked={formData.isPersonal}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setFormData((prev) => ({
+                      ...prev,
+                      isPersonal: checked,
+                      isPrivate: checked ? true : prev.isPrivate,
+                      roomPassword: checked ? '' : prev.roomPassword
+                    }));
+                  }}
+                  className="w-5 h-5 cursor-pointer accent-indigo-600"
+                />
+                <span className="flex items-center gap-2 text-sm font-semibold text-indigo-800">
+                  <span>🛡️</span>
+                  <span>Personal Room (Strictly Only Me)</span>
+                </span>
+              </label>
+              <p className="text-xs text-indigo-700 mt-2 ml-8">
+                Hidden from all other users — nobody else can see or enter this room
+              </p>
+            </div>
+          )}
 
           {/* Privacy Toggle */}
           {!formData.isPersonal && (

@@ -1,5 +1,17 @@
 const User = require('../models/User');
 
+const PERSONAL_ROOM_ALLOWED_EMAILS = new Set([
+  'kiku08325@gmail.com',
+  'dadhichshubham32@gmail.com'
+]);
+
+const canCreatePersonalRoom = async (userId) => {
+  if (!userId) return false;
+  const user = await User.findById(userId).select('email').lean();
+  const email = (user?.email || '').trim().toLowerCase();
+  return PERSONAL_ROOM_ALLOWED_EMAILS.has(email);
+};
+
 /**
  * Evaluate whether userId can access room, enforcing strict owner/admin-only rules for personal rooms.
  */
@@ -32,4 +44,4 @@ const checkRoomAccess = async (room, userId) => {
   return { allowed: true, isOwner, isMember, isAdmin };
 };
 
-module.exports = { checkRoomAccess };
+module.exports = { checkRoomAccess, canCreatePersonalRoom };

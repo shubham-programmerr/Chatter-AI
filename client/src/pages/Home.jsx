@@ -64,7 +64,7 @@ const Home = () => {
   const submitCreateRoom = async (forcePersonal = null) => {
     setError('');
     setIsCreating(true);
-    const personalMode = forcePersonal !== null ? forcePersonal : isPersonal;
+    const personalMode = branding.canCreatePersonalRoom && (forcePersonal !== null ? forcePersonal : isPersonal);
     const privateMode = personalMode ? true : isPrivate;
 
     try {
@@ -269,37 +269,39 @@ const Home = () => {
               )}
 
               <form onSubmit={handleCreateRoom} className="space-y-4 md:space-y-5">
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !isPersonal;
-                      setIsPersonal(next);
-                      if (next) {
-                        setIsPrivate(true);
-                        setRoomPassword('');
-                      }
-                    }}
-                    className={`w-full flex items-center justify-between gap-2 p-3 md:p-3.5 rounded-lg border-2 transition text-left ${
-                      isPersonal
-                        ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white border-indigo-600 shadow-md'
-                        : 'bg-gradient-to-r from-indigo-50 to-purple-50 text-gray-700 border-indigo-200 hover:border-indigo-400'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 text-xs md:text-sm font-semibold">
-                      <span>🛡️</span>
-                      <span>Personal Room (Only Me)</span>
-                    </span>
-                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${isPersonal ? 'bg-white text-indigo-700' : 'bg-indigo-100 text-indigo-700'}`}>
-                      {isPersonal ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
-                  {isPersonal && (
-                    <p className="text-xs text-indigo-700 font-medium px-1">
-                      🔐 Hidden from everyone else — no other user can see or enter this room.
-                    </p>
-                  )}
-                </div>
+                {branding.canCreatePersonalRoom && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !isPersonal;
+                        setIsPersonal(next);
+                        if (next) {
+                          setIsPrivate(true);
+                          setRoomPassword('');
+                        }
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 p-3 md:p-3.5 rounded-lg border-2 transition text-left ${
+                        isPersonal
+                          ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white border-indigo-600 shadow-md'
+                          : 'bg-gradient-to-r from-indigo-50 to-purple-50 text-gray-700 border-indigo-200 hover:border-indigo-400'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 text-xs md:text-sm font-semibold">
+                        <span>🛡️</span>
+                        <span>Personal Room (Only Me)</span>
+                      </span>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${isPersonal ? 'bg-white text-indigo-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                        {isPersonal ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                    {isPersonal && (
+                      <p className="text-xs text-indigo-700 font-medium px-1">
+                        🔐 Hidden from everyone else — no other user can see or enter this room.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2">
@@ -375,7 +377,7 @@ const Home = () => {
                   >
                     {isCreating ? '🔄 Creating...' : isPersonal ? '🛡️ Create Personal Room' : '➕ Create Room'}
                   </button>
-                  {!isPersonal && (
+                  {branding.canCreatePersonalRoom && !isPersonal && (
                     <button
                       type="button"
                       disabled={isCreating || !roomName.trim()}
