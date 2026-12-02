@@ -68,7 +68,7 @@ const parseBotCommand = (prompt) => {
   }
 
   // Set custom room persona/style
-  const personaMatch = clean.match(/^(?:set\s+(?:persona|rule|style)|always\s+(?:reply|speak|talk|respond)\s+(?:in|like|as)|act\s+as|speak\s+in|behave\s+like)\s+(.+)/i);
+  const personaMatch = clean.match(/^(?:set\s+(?:persona|rule|style)|always\s+(?:reply|speak|talk|respond)\s+(?:in|like|as)|act\s+as|(?:speak|talk|reply)\s+in|behave\s+like)\s+(.+)/i);
   if (personaMatch && personaMatch[1]) {
     return {
       type: 'set_persona',
@@ -256,7 +256,7 @@ const sendAutoWelcome = async ({ io, room, user }) => {
             messages: [
               {
                 role: 'system',
-                content: `You are ChatterAI welcoming a user who just joined chat room #${room.name}. Write 1 short, friendly welcome sentence addressed to ${username}.${personaNote}`
+                content: `You are ChatterAI welcoming a user who just joined chat room #${room.name}. Write 1 short, friendly welcome sentence addressed to ${username}. If the room style asks for Hinglish, write conversational Hindi in Roman/English script (not Devanagari).${personaNote}`
               },
               { role: 'user', content: `${username} joined #${room.name}. Welcome them!` }
             ]

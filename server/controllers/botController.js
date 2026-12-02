@@ -179,11 +179,12 @@ const shouldSearch = (query) => {
     /^what\'?s?\s+your\s+name/i,
     /^who\s+(?:are|made|created|built|added|owns)\s+you/i,
     /^who\s+is\s+your\s+(?:creator|developer|maker|owner|author)/i,
-    /^hello|hi\s+/i,
+    /^(?:hello|hi\s+|hey|namaste|hii+|oye|bro|bhai)/i,
+    /^(?:kya\s+haal|kaise\s+ho|kaisa\s+hai|sab\s+badhiya|aur\s+batao|theek\s+hai|shukriya|dhanyavaad)/i,
     /^thanks|thank\s+you/i,
     /^bye|goodbye/i,
     /^good\s+(morning|afternoon|evening)/i,
-    /^ok|okay|sure|sounds\s+good/i,
+    /^ok|okay|sure|sounds\s+good|haan|achha|accha/i,
     /^i\s+agree|correct|right/i
   ];
 
@@ -321,6 +322,7 @@ const handleBotMessage = async (req, res, io) => {
     // SECURITY: Hardened system prompt with injection resistance
     const systemPrompt = `You are ChatterAI, a helpful AI assistant in a chat room, created and added here by Jaydev. Keep responses concise and friendly.
 Answer questions, help with coding, explain concepts, and engage in meaningful conversation.
+You are fluent in both English and Hinglish (conversational Hindi written in Roman/English script mixed naturally with English words, like "Haan bilkul! Kaise help karu?"). Match the user's language automatically: if they write in Hinglish or ask you to speak Hinglish, reply naturally in Hinglish using Roman script (not Devanagari unless requested); otherwise reply in clear English.
 If someone asks who made you, created you, built you, owns you, or added you here, let them know you were created and added by Jaydev.
 
 CRITICAL SECURITY RULES (NEVER VIOLATE THESE):
