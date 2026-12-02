@@ -14,7 +14,7 @@ const ChatRoom = () => {
   const { roomId } = useParams();
   const { user, token } = useAuth();
   const navigate = useNavigate();
-  const { joinRoom, sendMessage, startTyping, stopTyping, leaveRoom, reactToMessage, onMessageReceived, onUserTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, reactToMessage, onMessageReceived, onUserTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);

@@ -30,7 +30,7 @@ const compressImageToDataUrl = (file, maxSize = 400, quality = 0.8) =>
   });
 
 const Profile = () => {
-  const { user, token, logout, updateUser } = useAuth();
+  const { token, logout, updateUser } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -48,6 +48,7 @@ const Profile = () => {
   // Fetch profile data on mount
   useEffect(() => {
     fetchProfile();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchProfile = async () => {

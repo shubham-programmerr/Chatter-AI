@@ -61,28 +61,29 @@ const Home = () => {
     }
   };
 
-  const handleCreateRoom = async (e) => {
-    e.preventDefault();
+  const submitCreateRoom = async (forcePersonal = null) => {
     setError('');
     setIsCreating(true);
+    const personalMode = forcePersonal !== null ? forcePersonal : isPersonal;
+    const privateMode = personalMode ? true : isPrivate;
 
     try {
-      console.log('✨ Creating room with:', { roomName, roomDescription, isPrivate, isPersonal, hasPassword: !!roomPassword });
-      const response = await axios.post(
+      console.log('✨ Creating room with:', { roomName, roomDescription, isPrivate: privateMode, isPersonal: personalMode, hasPassword: !!roomPassword });
+      await axios.post(
         `${API_URL}/rooms`,
         {
           name: roomName,
           description: roomDescription,
-          isPrivate: isPersonal ? true : isPrivate,
-          isPersonal,
-          password: !isPersonal && isPrivate ? (roomPassword || undefined) : undefined
+          isPrivate: privateMode,
+          isPersonal: personalMode,
+          password: !personalMode && privateMode ? (roomPassword || undefined) : undefined
         },
         {
           headers: { Authorization: `Bearer ${token}` }
         }
       );
 
-      console.log('✅ Room created:', response.data);
+      console.log('✅ Room created');
       setRoomName('');
       setRoomDescription('');
       setIsPrivate(false);
@@ -98,6 +99,11 @@ const Home = () => {
     } finally {
       setIsCreating(false);
     }
+  };
+
+  const handleCreateRoom = async (e) => {
+    e.preventDefault();
+    await submitCreateRoom();
   };
 
   const handleJoinRoom = async (roomId, passwordProtected = false) => {
@@ -118,7 +124,7 @@ const Home = () => {
         }
       }
 
-      const response = await axios.post(
+      await axios.post(
         `${API_URL}/rooms/${roomId}/join`,
         { password },
         {
@@ -263,6 +269,38 @@ const Home = () => {
               )}
 
               <form onSubmit={handleCreateRoom} className="space-y-4 md:space-y-5">
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !isPersonal;
+                      setIsPersonal(next);
+                      if (next) {
+                        setIsPrivate(true);
+                        setRoomPassword('');
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 p-3 md:p-3.5 rounded-lg border-2 transition text-left ${
+                      isPersonal
+                        ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white border-indigo-600 shadow-md'
+                        : 'bg-gradient-to-r from-indigo-50 to-purple-50 text-gray-700 border-indigo-200 hover:border-indigo-400'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-xs md:text-sm font-semibold">
+                      <span>🛡️</span>
+                      <span>Personal Room (Only Me)</span>
+                    </span>
+                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${isPersonal ? 'bg-white text-indigo-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                      {isPersonal ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                  {isPersonal && (
+                    <p className="text-xs text-indigo-700 font-medium px-1">
+                      🔐 Hidden from everyone else — no other user can see or enter this room.
+                    </p>
+                  )}
+                </div>
+
                 <div>
                   <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2">
                     Room Name
@@ -286,57 +324,25 @@ const Home = () => {
                     onChange={(e) => setRoomDescription(e.target.value)}
                     placeholder="What's this room for?"
                     className="w-full border border-gray-300 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition resize-none bg-gray-50 text-base md:text-sm"
-                    rows="4"
+                    rows="3"
                   />
                 </div>
 
-                <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !isPersonal;
-                      setIsPersonal(next);
-                      if (next) {
-                        setIsPrivate(true);
-                        setRoomPassword('');
-                      }
-                    }}
-                    className={`w-full flex items-center justify-between gap-2 p-3 md:p-4 rounded-lg border-2 transition text-left ${
-                      isPersonal
-                        ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white border-indigo-600 shadow-md'
-                        : 'bg-gradient-to-r from-indigo-50 to-purple-50 text-gray-700 border-indigo-200 hover:border-indigo-400'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 text-xs md:text-sm font-semibold">
-                      <span>🛡️</span>
-                      <span>Personal Room (Only Me)</span>
-                    </span>
-                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${isPersonal ? 'bg-white text-indigo-700' : 'bg-indigo-100 text-indigo-700'}`}>
-                      {isPersonal ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
-                  {isPersonal && (
-                    <p className="text-xs text-indigo-700 font-medium px-1">
-                      🔐 Hidden from everyone else — no other user can see or enter this room.
-                    </p>
-                  )}
-
-                  {!isPersonal && (
-                    <div className="flex items-center gap-3 bg-gradient-to-r from-purple-50 to-pink-50 p-3 md:p-4 rounded-lg border border-purple-200">
-                      <input
-                        type="checkbox"
-                        id="isPrivate"
-                        checked={isPrivate}
-                        onChange={(e) => setIsPrivate(e.target.checked)}
-                        className="w-5 h-5 cursor-pointer accent-purple-600"
-                      />
-                      <label htmlFor="isPrivate" className="flex items-center gap-2 cursor-pointer text-xs md:text-sm font-semibold text-gray-700">
-                        <span>🔒</span>
-                        <span>Make this room private</span>
-                      </label>
-                    </div>
-                  )}
-                </div>
+                {!isPersonal && (
+                  <div className="flex items-center gap-3 bg-gradient-to-r from-purple-50 to-pink-50 p-3 md:p-4 rounded-lg border border-purple-200">
+                    <input
+                      type="checkbox"
+                      id="isPrivate"
+                      checked={isPrivate}
+                      onChange={(e) => setIsPrivate(e.target.checked)}
+                      className="w-5 h-5 cursor-pointer accent-purple-600"
+                    />
+                    <label htmlFor="isPrivate" className="flex items-center gap-2 cursor-pointer text-xs md:text-sm font-semibold text-gray-700">
+                      <span>🔒</span>
+                      <span>Make this room private</span>
+                    </label>
+                  </div>
+                )}
 
                 {isPrivate && !isPersonal && (
                   <div className="bg-gradient-to-r from-blue-50 to-cyan-50 p-3 md:p-4 rounded-lg border border-blue-200">
@@ -357,13 +363,29 @@ const Home = () => {
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={isCreating}
-                  className="w-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white font-semibold py-2 md:py-3 rounded-lg transition shadow-md hover:shadow-lg disabled:opacity-50 transform hover:scale-105 active:scale-95 text-sm md:text-base"
-                >
-                  {isCreating ? '🔄 Creating...' : '➕ Create Room'}
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="submit"
+                    disabled={isCreating}
+                    className={`w-full text-white font-semibold py-2 md:py-3 rounded-lg transition shadow-md hover:shadow-lg disabled:opacity-50 transform hover:scale-105 active:scale-95 text-sm md:text-base ${
+                      isPersonal
+                        ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'
+                        : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700'
+                    }`}
+                  >
+                    {isCreating ? '🔄 Creating...' : isPersonal ? '🛡️ Create Personal Room' : '➕ Create Room'}
+                  </button>
+                  {!isPersonal && (
+                    <button
+                      type="button"
+                      disabled={isCreating || !roomName.trim()}
+                      onClick={() => submitCreateRoom(true)}
+                      className="w-full bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-semibold py-2 md:py-2.5 rounded-lg transition shadow-sm hover:shadow-md disabled:opacity-50 text-xs md:text-sm"
+                    >
+                      🛡️ Create Personal Room (Only Me)
+                    </button>
+                  )}
+                </div>
               </form>
             </div>
           </div>

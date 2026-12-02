@@ -16,7 +16,6 @@ const Admin = () => {
   const [moderationStats, setModerationStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [moderationPage, setModerationPage] = useState(1);
 
   // Redirect if not admin
   useEffect(() => {
