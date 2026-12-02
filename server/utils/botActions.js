@@ -15,22 +15,25 @@ const getGroqClient = () => {
   return new Groq({ apiKey: process.env.GROQ_API_KEY });
 };
 
-const isDegenerateReply = (text, minLength = 2) => {
+const isDegenerateReply = (text, minLength = 2, { allowDevanagari = true } = {}) => {
   if (!text || text.length < minLength) return true;
   // Detect hallucinated dot/ellipsis spam like ".. … …... … ..."
   if (/(?:[.…]{2,}\s*){3,}/.test(text)) return true;
+  // Reject unexpected Devanagari script when caller expects Romanized Hinglish / English
+  if (!allowDevanagari && /[\u0900-\u097F]/.test(text)) return true;
   return false;
 };
 
 /**
- * Call Groq with primary -> fallback models, clean temperature, and gibberish protection.
+ * Call Groq with primary -> fallback models, clean temperature, and gibberish/script protection.
  */
 const generateBotCompletion = async ({
   messages,
   maxTokens = 700,
   temperature = 0.65,
   minLength = 2,
-  models = MODEL_PRIORITY
+  models = MODEL_PRIORITY,
+  allowDevanagari = true
 }) => {
   const client = getGroqClient();
   if (!client) {
@@ -54,7 +57,7 @@ const generateBotCompletion = async ({
         .replace(/<think>[\s\S]*?<\/think>/gi, '')
         .trim();
 
-      if (!isDegenerateReply(content, minLength)) {
+      if (!isDegenerateReply(content, minLength, { allowDevanagari })) {
         return content;
       }
       console.warn(`⚠️ Degenerate output from ${model}, trying fallback model...`);

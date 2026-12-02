@@ -96,6 +96,28 @@ const extractFact = (message) => {
   return fact;
 };
 
+const areFactsSimilar = (factA, factB) => {
+  const normalizedA = normalizeFact(factA);
+  const normalizedB = normalizeFact(factB);
+  if (!normalizedA || !normalizedB) return false;
+  if (normalizedA === normalizedB) return true;
+  if (
+    Math.min(normalizedA.length, normalizedB.length) >= 12 &&
+    (normalizedA.includes(normalizedB) || normalizedB.includes(normalizedA))
+  ) {
+    return true;
+  }
+
+  const kwA = extractKeywords(factA);
+  const kwB = extractKeywords(factB);
+  if (kwA.length < 2 || kwB.length < 2) return false;
+
+  const setB = new Set(kwB);
+  const sharedCount = kwA.filter((kw) => setB.has(kw)).length;
+  const overlapRatio = sharedCount / Math.min(kwA.length, kwB.length);
+  return sharedCount >= 2 && overlapRatio >= 0.65;
+};
+
 // Save a learned fact with duplicate detection
 const saveLearningFact = async (roomId, fact, userId = null, category = null, importance = 2) => {
   try {
@@ -110,15 +132,7 @@ const saveLearningFact = async (roomId, fact, userId = null, category = null, im
       .limit(100)
       .lean();
 
-    const duplicate = existingFacts.find((item) => {
-      const normalizedOld = normalizeFact(item.fact);
-      if (!normalizedOld) return false;
-      if (normalizedOld === normalizedNew) return true;
-      return (
-        Math.min(normalizedOld.length, normalizedNew.length) >= 12 &&
-        (normalizedOld.includes(normalizedNew) || normalizedNew.includes(normalizedOld))
-      );
-    });
+    const duplicate = existingFacts.find((item) => areFactsSimilar(item.fact, cleanFact));
 
     if (duplicate) {
       return await BotLearning.findByIdAndUpdate(
