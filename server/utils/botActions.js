@@ -8,9 +8,58 @@ const ALLOWED_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥
 const WELCOME_COOLDOWN_MS = 5 * 60 * 1000;
 const welcomeCooldowns = new Map();
 
+const MODEL_PRIORITY = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+
 const getGroqClient = () => {
   if (!process.env.GROQ_API_KEY) return null;
   return new Groq({ apiKey: process.env.GROQ_API_KEY });
+};
+
+const isDegenerateReply = (text, minLength = 2) => {
+  if (!text || text.length < minLength) return true;
+  // Detect hallucinated dot/ellipsis spam like ".. … …... … ..."
+  if (/(?:[.…]{2,}\s*){3,}/.test(text)) return true;
+  return false;
+};
+
+/**
+ * Call Groq with primary -> fallback models, clean temperature, and gibberish protection.
+ */
+const generateBotCompletion = async ({ messages, maxTokens = 700, temperature = 0.65, minLength = 2 }) => {
+  const client = getGroqClient();
+  if (!client) {
+    const err = new Error('GROQ_API_KEY is not configured');
+    err.code = 'MISSING_GROQ_KEY';
+    throw err;
+  }
+
+  let lastError = null;
+  for (const model of MODEL_PRIORITY) {
+    try {
+      const response = await client.chat.completions.create({
+        model,
+        max_tokens: maxTokens,
+        temperature,
+        ...(model.startsWith('openai/') ? { reasoning_effort: 'low' } : {}),
+        messages
+      });
+
+      let content = (response.choices[0]?.message?.content || '')
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .trim();
+
+      if (!isDegenerateReply(content, minLength)) {
+        return content;
+      }
+      console.warn(`⚠️ Degenerate output from ${model}, trying fallback model...`);
+    } catch (err) {
+      lastError = err;
+      console.warn(`⚠️ Model ${model} failed (${err.status || err.message}), trying fallback...`);
+    }
+  }
+
+  if (lastError) throw lastError;
+  return "Sorry, main abhi properly reply nahi bana paaya. Please ek baar phir try karo!";
 };
 
 /**
@@ -146,8 +195,7 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
     }
 
     case 'summarize': {
-      const client = getGroqClient();
-      if (!client) return '⚠️ Bot service is not configured (missing GROQ_API_KEY).';
+      if (!process.env.GROQ_API_KEY) return '⚠️ Bot service is not configured (missing GROQ_API_KEY).';
 
       const recentMessages = await Message.find({ room: room._id })
         .populate('sender', 'username')
@@ -167,10 +215,9 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
         })
         .join('\n');
 
-      const response = await client.chat.completions.create({
-        model: 'openai/gpt-oss-20b',
-        max_tokens: 600,
-        reasoning_effort: 'low',
+      const summary = await generateBotCompletion({
+        maxTokens: 600,
+        temperature: 0.5,
         messages: [
           {
             role: 'system',
@@ -180,7 +227,6 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
         ]
       });
 
-      const summary = response.choices[0]?.message?.content?.trim();
       return summary ? `📝 **Chat Summary for #${room.name}:**\n${summary}` : '⚠️ Could not summarize the conversation right now.';
     }
 
@@ -243,16 +289,14 @@ const sendAutoWelcome = async ({ io, room, user }) => {
         welcomeText = `👋 Welcome ${username}! ${welcomeText}`;
       }
     } else {
-      const client = getGroqClient();
-      if (client) {
+      if (process.env.GROQ_API_KEY) {
         try {
           const personaNote = room.botConfig.customPersona
             ? ` Room style preference: ${room.botConfig.customPersona}.`
             : '';
-          const response = await client.chat.completions.create({
-            model: 'openai/gpt-oss-20b',
-            max_tokens: 150,
-            reasoning_effort: 'low',
+          welcomeText = await generateBotCompletion({
+            maxTokens: 160,
+            temperature: 0.7,
             messages: [
               {
                 role: 'system',
@@ -261,7 +305,6 @@ const sendAutoWelcome = async ({ io, room, user }) => {
               { role: 'user', content: `${username} joined #${room.name}. Welcome them!` }
             ]
           });
-          welcomeText = response.choices[0]?.message?.content?.trim() || '';
         } catch (err) {
           console.log('⚠️ AI auto-welcome fallback used:', err.message);
         }
@@ -301,14 +344,11 @@ const pickReactionEmoji = async (content) => {
   if (/\b(party|celebrate|birthday|won|win|yay)\b|🎉/.test(lower)) return '🎉';
   if (/\b(bravo|well done|clap|proud)\b|👏/.test(lower)) return '👏';
 
-  const client = getGroqClient();
-  if (!client) return '👍';
-
   try {
-    const response = await client.chat.completions.create({
-      model: 'openai/gpt-oss-20b',
-      max_tokens: 40,
-      reasoning_effort: 'low',
+    const picked = await generateBotCompletion({
+      maxTokens: 40,
+      temperature: 0.3,
+      minLength: 1,
       messages: [
         {
           role: 'system',
@@ -317,7 +357,6 @@ const pickReactionEmoji = async (content) => {
         { role: 'user', content: content.substring(0, 300) }
       ]
     });
-    const picked = response.choices[0]?.message?.content?.trim() || '';
     const found = ALLOWED_REACTION_EMOJIS.find((e) => picked.includes(e));
     return found || '👍';
   } catch {
@@ -357,5 +396,8 @@ module.exports = {
   executeRoomCommand,
   sendAutoWelcome,
   maybeAutoReact,
-  canManageRoomBot
+  canManageRoomBot,
+  generateBotCompletion,
+  isDegenerateReply,
+  pickReactionEmoji
 };

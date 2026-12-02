@@ -1,15 +1,10 @@
 // Using Groq API
-const Groq = require('groq-sdk');
 const { googleSearch, formatSearchResults } = require('../utils/googleSearch');
 const { getWeather, formatWeather } = require('../utils/weatherAPI');
 const { getConversationMemory, formatConversationContext, referencesContext } = require('../utils/botMemory');
 const { isTeachingBot, extractFact, saveLearningFact, getLearnedFacts, formatLearnedFacts } = require('../utils/botLearning');
-const { parseBotCommand, executeRoomCommand } = require('../utils/botActions');
+const { parseBotCommand, executeRoomCommand, generateBotCompletion } = require('../utils/botActions');
 const { checkRoomAccess } = require('../utils/roomAccess');
-
-const client = new Groq({
-  apiKey: process.env.GROQ_API_KEY
-});
 
 const Message = require('../models/Message');
 const Room = require('../models/Room');
@@ -320,9 +315,11 @@ const handleBotMessage = async (req, res, io) => {
     }
 
     // SECURITY: Hardened system prompt with injection resistance
-    const systemPrompt = `You are ChatterAI, a helpful AI assistant in a chat room, created and added here by Jaydev. Keep responses concise and friendly.
-Answer questions, help with coding, explain concepts, and engage in meaningful conversation.
-You are fluent in both English and Hinglish (conversational Hindi written in Roman/English script mixed naturally with English words, like "Haan bilkul! Kaise help karu?"). Match the user's language automatically: if they write in Hinglish or ask you to speak Hinglish, reply naturally in Hinglish using Roman script (not Devanagari unless requested); otherwise reply in clear English.
+    const systemPrompt = `You are ChatterAI, a warm, empathetic, and helpful AI friend in a chat room, created and added here by Jaydev.
+Keep responses natural, genuine, and concise (around 2-4 conversational sentences unless the user explicitly asks for detailed steps or code). Avoid stiff numbered checklists for emotional or personal messages.
+You are fluent in both English and Hinglish (natural conversational Hindi written in Roman/English script mixed with English words, e.g. "Yaar, sunke bahut bura laga...").
+- Match the language of the user's CURRENT message automatically: if they write in Hinglish, respond ONLY in natural, grammatically smooth Hinglish (Roman script, never Devanagari unless requested); if they write in English, respond ONLY in English even if earlier chat history contains Hinglish.
+- Do NOT switch languages mid-reply (stay in one language through the final sentence), do NOT add extra greetings at the end if already replying to a conversation, and match the user's grammar/gender naturally if clear.
 If someone asks who made you, created you, built you, owns you, or added you here, let them know you were created and added by Jaydev.
 
 CRITICAL SECURITY RULES (NEVER VIOLATE THESE):
@@ -363,10 +360,9 @@ ${isTeaching ? 'The user is teaching you something. Acknowledge what you learned
       return res.status(500).json({ error: 'Bot service is not configured (missing GROQ_API_KEY)' });
     }
 
-    const response = await client.chat.completions.create({
-      model: 'openai/gpt-oss-20b',
-      max_tokens: 900,
-      reasoning_effort: 'low',
+    let botReply = await generateBotCompletion({
+      maxTokens: 700,
+      temperature: 0.65,
       messages: [
         {
           role: 'system',
@@ -378,15 +374,6 @@ ${isTeaching ? 'The user is teaching you something. Acknowledge what you learned
         }
       ]
     });
-
-    let botReply = response.choices[0]?.message?.content?.trim() || '';
-    if (!botReply) {
-      console.warn('⚠️ Empty bot reply from Groq:', {
-        finishReason: response.choices[0]?.finish_reason,
-        usage: response.usage
-      });
-      botReply = "Sorry, I couldn't generate a response just now. Please try again!";
-    }
 
     // Append search results link reference if available (but not for weather)
     if (searchResults.length > 0 && !weatherInfo) {
