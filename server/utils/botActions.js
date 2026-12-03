@@ -208,7 +208,7 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
 
       const [roomWithMemory, recentMessages] = await Promise.all([
         Room.findById(room._id).select('+botMemory').lean(),
-        Message.find({ room: room._id })
+        Message.find({ room: room._id, senderUsername: { $ne: 'System' } })
           .populate('sender', 'username')
           .sort({ createdAt: -1 })
           .limit(60)

@@ -99,6 +99,70 @@ const filterContent = (content) => {
   }
 };
 
+const IPBan = require('../models/IPBan');
+const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
+
+const PROFANITY_BAN_THRESHOLD = 3;
+
+/**
+ * Record a profanity violation and activate an IP ban once threshold is reached
+ * (never banning 'unknown' IPs or platform admins).
+ */
+const handleProfanityViolation = async ({ ipAddress, userId, username, isAdmin = false }) => {
+  const clientIP = (ipAddress || 'unknown').trim() || 'unknown';
+  let ipBanRecord = await IPBan.findOne({ ipAddress: clientIP });
+
+  if (!ipBanRecord) {
+    ipBanRecord = new IPBan({
+      ipAddress: clientIP,
+      userId,
+      username,
+      reason: 'profanity',
+      violationCount: 1,
+      isActive: false
+    });
+  } else {
+    ipBanRecord.violationCount += 1;
+    ipBanRecord.userId = userId || ipBanRecord.userId;
+    ipBanRecord.username = username || ipBanRecord.username;
+    ipBanRecord.reason = 'profanity';
+  }
+
+  const violationCount = ipBanRecord.violationCount;
+  const shouldActivateBan = !isAdmin && clientIP !== 'unknown' && violationCount >= PROFANITY_BAN_THRESHOLD;
+
+  if (shouldActivateBan) {
+    ipBanRecord.isActive = true;
+    ipBanRecord.bannedAt = new Date();
+  }
+
+  await ipBanRecord.save();
+
+  if (shouldActivateBan) {
+    invalidateIPBanCache();
+  }
+
+  let warningMessage = '';
+  if (violationCount === 1) {
+    warningMessage = '⚠️ Warning: Profanity detected and censored. Further violations may result in a ban.';
+  } else if (violationCount === 2) {
+    warningMessage = '⚠️ Second warning: Please avoid profanity. Continued violations will result in an IP ban.';
+  } else if (shouldActivateBan) {
+    warningMessage = `🚫 You have exceeded the profanity limit (${violationCount} violations). Your IP has been banned.`;
+  } else {
+    warningMessage = `🚫 Profanity limit exceeded (${violationCount} violations). Please avoid inappropriate language.`;
+  }
+
+  return {
+    ipBanRecord,
+    violationCount,
+    isBanned: Boolean(shouldActivateBan || ipBanRecord.isActive),
+    warningMessage
+  };
+};
+
 module.exports = {
-  filterContent
+  filterContent,
+  handleProfanityViolation,
+  PROFANITY_BAN_THRESHOLD
 };

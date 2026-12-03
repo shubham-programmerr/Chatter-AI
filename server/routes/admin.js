@@ -262,6 +262,7 @@ router.post('/moderation/unban-ip', adminMiddleware, async (req, res) => {
       { ipAddress },
       { 
         isActive: false,
+        violationCount: 0,
         unbannedAt: new Date()
       },
       { returnDocument: 'after' }

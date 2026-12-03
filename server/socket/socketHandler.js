@@ -4,7 +4,7 @@ const socketHandler = (io) => {
   const IPBan = require('../models/IPBan');
   const jwt = require('jsonwebtoken');
   const mongoose = require('mongoose');
-  const { filterContent } = require('../utils/contentFilter');
+  const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
   const { checkRoomAccess } = require('../utils/roomAccess');
 
@@ -180,13 +180,23 @@ const socketHandler = (io) => {
                          socket.conn.remoteAddress || 
                          'unknown').trim();
 
+        // Get sender info
+        const sender = await User.findById(userId).select('username isAdmin').lean();
+        const senderUsername = sender?.username || 'Anonymous';
+
+        // Block already-connected banned non-admin sockets immediately
+        if (!sender?.isAdmin && clientIP !== 'unknown') {
+          const activeBan = await IPBan.findOne({ ipAddress: clientIP, isActive: true }).select('reason').lean();
+          if (activeBan) {
+            socket.emit('error', '⛔ Your IP address has been banned due to policy violations.');
+            setTimeout(() => socket.disconnect(true), 100);
+            return;
+          }
+        }
+
         // Filter content for profanity
         const filterResult = filterContent(content);
         console.log(`📝 MESSAGE via SOCKET: Content: "${content}" | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'} | IP: ${clientIP}`);
-
-        // Get sender info
-        const sender = await User.findById(userId).lean();
-        const senderUsername = sender?.username || 'Anonymous';
 
         // Save message to DB
         const message = await Message.create({
@@ -203,35 +213,14 @@ const socketHandler = (io) => {
         // Handle profanity detection
         if (filterResult.isFlagged) {
           console.warn(`🚨 PROFANITY DETECTED: User: ${senderUsername} (${userId}) | IP: ${clientIP} | Words: ${filterResult.flaggedWords.join(', ')}`);
-          
-          // Track IP violations
-          const IPBan = require('../models/IPBan');
-          let ipBanRecord = await IPBan.findOne({ ipAddress: clientIP });
-          if (!ipBanRecord) {
-            ipBanRecord = await IPBan.create({
-              ipAddress: clientIP,
-              userId: userId,
-              username: senderUsername,
-              reason: 'profanity',
-              violationCount: 1
-            });
-          } else {
-            ipBanRecord.violationCount += 1;
-            await ipBanRecord.save();
-          }
 
-          // Send bot warning message
-          const violationCount = ipBanRecord.violationCount;
-          let warningMessage = '';
-          if (violationCount === 1) {
-            warningMessage = `⚠️ Warning: Profanity detected and censored. Further violations may result in a ban.`;
-          } else if (violationCount === 2) {
-            warningMessage = `⚠️ Second warning: Please avoid profanity. Continued violations will result in an IP ban.`;
-          } else if (violationCount >= 3) {
-            warningMessage = `🚫 You have exceeded the profanity limit (${violationCount} violations). Your IP will be banned.`;
-          }
+          const { warningMessage, isBanned } = await handleProfanityViolation({
+            ipAddress: clientIP,
+            userId,
+            username: senderUsername,
+            isAdmin: Boolean(sender?.isAdmin)
+          });
 
-          // Create bot warning message
           const botMessage = await Message.create({
             room: roomId,
             sender: null,
@@ -242,9 +231,12 @@ const socketHandler = (io) => {
           });
 
           await botMessage.populate('sender', 'username avatar profilePicture');
-
-          // Emit bot warning to room
           io.to(roomId).emit('messageReceived', botMessage);
+
+          if (isBanned && !sender?.isAdmin) {
+            socket.emit('error', '🚫 Your IP has been banned due to repeated profanity violations.');
+            setTimeout(() => socket.disconnect(true), 250);
+          }
         }
 
         await message.populate('sender', 'username avatar profilePicture');

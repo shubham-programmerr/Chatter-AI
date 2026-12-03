@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Message = require('../models/Message');
 const authMiddleware = require('../middleware/authMiddleware');
-const { filterContent } = require('../utils/contentFilter');
+const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
 const { checkRoomAccess } = require('../utils/roomAccess');
 
 // Get messages in a room with pagination
@@ -105,48 +105,26 @@ router.post('/', authMiddleware, async (req, res) => {
     // Log flagged messages
     if (filterResult.isFlagged) {
       console.warn(`🚨 PROFANITY DETECTED: User: ${senderUsername} (${req.userId}) | IP: ${req.clientIP} | Words: ${filterResult.flaggedWords.join(', ')}`);
-      
-      // Track user violations for potential IP banning
-      const IPBan = require('../models/IPBan');
-      let ipBanRecord = await IPBan.findOne({ ipAddress: req.clientIP });
-      if (!ipBanRecord) {
-        ipBanRecord = await IPBan.create({
-          ipAddress: req.clientIP,
-          userId: req.userId,
-          username: senderUsername,
-          reason: 'profanity',
-          violationCount: 1
-        });
-      } else {
-        ipBanRecord.violationCount += 1;
-        await ipBanRecord.save();
-      }
 
-      // Send bot warning message
-      const violationCount = ipBanRecord.violationCount;
-      let warningMessage = '';
-      if (violationCount === 1) {
-        warningMessage = `⚠️ Warning: Profanity detected and censored. Further violations may result in a ban.`;
-      } else if (violationCount === 2) {
-        warningMessage = `⚠️ Second warning: Please avoid profanity. Continued violations will result in an IP ban.`;
-      } else if (violationCount >= 3) {
-        warningMessage = `🚫 You have exceeded the profanity limit (${violationCount} violations). Your IP will be banned.`;
-      }
+      const { warningMessage } = await handleProfanityViolation({
+        ipAddress: req.clientIP,
+        userId: req.userId,
+        username: senderUsername,
+        isAdmin: Boolean(sender?.isAdmin)
+      });
 
-      // Create bot warning message
       const botMessage = await Message.create({
         room,
-        sender: null, // Bot message
+        sender: null,
         senderUsername: 'System',
         content: warningMessage,
         isBot: true,
         ipAddress: req.clientIP
       });
 
-      // Emit bot warning via socket if available
-      const io = require('../socket/socketHandler');
+      const io = req.app.get('io');
       if (io) {
-        io.to(room.toString()).emit('newMessage', botMessage);
+        io.to(room.toString()).emit('messageReceived', botMessage);
       }
     }
 

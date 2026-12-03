@@ -32,10 +32,14 @@ const googleSearch = async (query) => {
       if (ddgResponse.data.RelatedTopics && ddgResponse.data.RelatedTopics.length > 0) {
         ddgResponse.data.RelatedTopics.slice(0, 3).forEach((topic, index) => {
           if (topic.Text && topic.FirstURL) {
+            const rawUrl = topic.FirstURL.trim();
+            const link = /^https?:\/\//i.test(rawUrl)
+              ? rawUrl
+              : `https://duckduckgo.com${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
             results.push({
               title: topic.Text.substring(0, 60),
               description: topic.Text.substring(0, 150),
-              link: 'https://duckduckgo.com' + topic.FirstURL
+              link
             });
           }
         });

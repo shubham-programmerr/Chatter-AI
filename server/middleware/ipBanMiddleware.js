@@ -51,6 +51,7 @@ const ipBanMiddleware = async (req, res, next) => {
       if (bannedIP) {
         console.warn(`🚫 BLOCKED: Access attempt from banned IP: ${ip} (User: ${bannedIP.username}, Reason: ${bannedIP.reason})`);
         return res.status(403).json({
+          isBanned: true,
           error: 'Access Denied',
           message: 'Your IP address has been banned due to policy violations. Contact support for appeal.'
         });
