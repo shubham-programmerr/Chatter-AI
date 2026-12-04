@@ -35,7 +35,7 @@ const ReactionSection = ({
             key={idx}
             type="button"
             onClick={() => onSelectEmoji(reaction.emoji)}
-            className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-gray-100 hover:bg-gray-200 transition text-xs border border-gray-200 hover:border-gray-300"
+            className="flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-gray-100 hover:bg-gray-200 transition text-sm md:text-xs border border-gray-200 hover:border-gray-300"
             title={getReactionTooltip(reaction)}
           >
             <span>{reaction.emoji}</span>
@@ -49,7 +49,7 @@ const ReactionSection = ({
       <button
         type="button"
         onClick={onTogglePicker}
-        className="opacity-70 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition p-1 rounded hover:bg-gray-200 text-sm"
+        className="opacity-70 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition p-1 rounded hover:bg-gray-200 text-base"
         title="Add reaction"
         aria-label="Add emoji reaction"
       >
@@ -94,9 +94,9 @@ const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }
             </div>
           </div>
           <div className="flex flex-col w-full min-w-0">
-            <p className="text-xs font-bold text-purple-600 mb-0.5">ChatterAI</p>
-            <div className="bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 px-3 py-1.5 md:py-2 rounded-2xl rounded-tl-sm shadow-sm border border-purple-100">
-              <p className="break-words whitespace-pre-wrap text-sm md:text-sm leading-relaxed">{message.content}</p>
+            <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">ChatterAI</p>
+            <div className="bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 px-3.5 py-2 rounded-2xl rounded-tl-sm shadow-sm border border-purple-100">
+              <p className="break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed">{message.content}</p>
             </div>
             <p className="text-xs text-gray-400 mt-0.5">{formatTime(message.createdAt)}</p>
             <ReactionSection
@@ -133,12 +133,12 @@ const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }
         </div>
         <div className={`flex flex-col min-w-0 ${isCurrentUser ? 'items-end' : 'flex-1'}`}>
           {!isCurrentUser && (
-            <p className="text-xs font-bold text-gray-700 mb-0.5">
+            <p className="text-sm md:text-xs font-bold text-gray-700 mb-0.5">
               {message.sender?.username || 'Unknown'}
             </p>
           )}
           <div
-            className={`px-3 py-1.5 md:py-2 rounded-2xl shadow-sm text-sm md:text-sm max-w-full ${
+            className={`px-3.5 py-2 rounded-2xl shadow-sm text-[17px] md:text-base max-w-full ${
               isCurrentUser
                 ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white rounded-br-none'
                 : 'bg-white text-gray-900 rounded-bl-none border border-gray-200'

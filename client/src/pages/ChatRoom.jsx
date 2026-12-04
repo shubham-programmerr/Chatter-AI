@@ -501,7 +501,7 @@ const ChatRoom = () => {
             {/* Mobile menu button */}
             <button
               onClick={() => setSidebarOpen(true)}
-              className="md:hidden text-gray-600 hover:text-gray-800 p-1 -ml-1 flex-shrink-0"
+              className="md:hidden text-gray-600 hover:text-gray-800 p-1 -ml-1 flex-shrink-0 text-xl"
               aria-label="Open online users"
             >
               ☰
@@ -509,7 +509,7 @@ const ChatRoom = () => {
 
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 md:gap-3 flex-wrap">
-                <h1 className="text-base md:text-xl font-bold text-gray-800 truncate">
+                <h1 className="text-xl font-bold text-gray-800 truncate">
                   #{room.name}
                 </h1>
                 {room.isPersonal ? (
@@ -517,10 +517,10 @@ const ChatRoom = () => {
                     🛡️ Personal
                   </span>
                 ) : room.isPrivate ? (
-                  <span className="text-sm md:text-lg" title="Private room">🔒</span>
+                  <span className="text-base md:text-lg" title="Private room">🔒</span>
                 ) : null}
               </div>
-              <div className="flex items-center gap-2 mt-0.5 flex-wrap text-xs md:text-sm">
+              <div className="flex items-center gap-2 mt-0.5 flex-wrap text-sm">
                 <p className="text-gray-500 truncate">
                   👤 <span className="font-semibold text-gray-700">{room.owner?.username || 'Unknown'}</span>
                 </p>
@@ -553,7 +553,7 @@ const ChatRoom = () => {
                 </>
               )}
               <div className="text-right flex items-center gap-1 md:gap-2">
-                <p className="text-xs md:text-sm text-gray-600 font-semibold">
+                <p className="text-sm text-gray-600 font-semibold">
                   👥 <span>{room.users?.length || 0}</span>
                 </p>
               </div>
