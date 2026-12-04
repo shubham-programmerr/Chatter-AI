@@ -154,7 +154,7 @@ const Home = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-gradient-to-br from-blue-50 to-purple-50">
+      <div className="flex items-center justify-center min-h-dvh-screen bg-gradient-to-br from-blue-50 to-purple-50">
         <div className="text-center">
           <div className="mb-4 inline-block">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
@@ -166,28 +166,28 @@ const Home = () => {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
+    <div className="min-h-dvh-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
       {/* Header */}
-      <header className="bg-white shadow-lg border-b border-gray-200">
-        <div className="max-w-7xl mx-auto px-4 md:px-6 py-4 md:py-6">
-          <div className="flex justify-between items-center gap-4">
-            <div className="flex items-center gap-2 md:gap-3 min-w-0">
-              <div className="text-2xl md:text-3xl flex-shrink-0">💬</div>
+      <header className="bg-white shadow-lg border-b border-gray-200 sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-3 md:px-6 py-3 md:py-6">
+          <div className="flex justify-between items-center gap-2 md:gap-4">
+            <div className="flex items-center gap-1.5 md:gap-3 min-w-0">
+              <div className="text-xl md:text-3xl flex-shrink-0">💬</div>
               <div className="min-w-0">
-                <h1 className="text-2xl md:text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate">
+                <h1 className="text-xl md:text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate">
                   {branding.appTitle}
                 </h1>
                 <p className="text-xs text-gray-500 font-medium hidden md:block">{branding.subtitle}</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 md:gap-6 flex-shrink-0">
+            <div className="flex items-center gap-1.5 md:gap-4 lg:gap-6 flex-shrink-0">
               <div className="flex items-center gap-2 md:gap-3">
                 <UserAvatar
                   src={user?.profilePicture}
                   alt={user?.username}
-                  imgClassName="w-9 h-9 md:w-10 md:h-10 rounded-full object-cover border-2 border-blue-200 shadow-sm cursor-pointer hover:scale-105 transition"
-                  fallbackClassName="w-9 h-9 md:w-10 md:h-10 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100"
+                  imgClassName="w-8 h-8 md:w-10 md:h-10 rounded-full object-cover border-2 border-blue-200 shadow-sm cursor-pointer hover:scale-105 transition"
+                  fallbackClassName="w-8 h-8 md:w-10 md:h-10 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100"
                   buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 flex-shrink-0"
                   onClick={() => navigate('/profile')}
                   title={getCustomAvatarUrl(user) ? 'Your profile' : 'Add your profile picture'}
@@ -202,7 +202,7 @@ const Home = () => {
               {user?.isAdmin && (
                 <button
                   onClick={() => navigate('/admin')}
-                  className="bg-purple-500 hover:bg-purple-600 text-white px-3 md:px-5 py-2 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base flex-shrink-0"
+                  className="bg-purple-500 hover:bg-purple-600 text-white px-2.5 md:px-5 py-1.5 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base flex-shrink-0"
                   title="Admin Panel"
                 >
                   <span className="inline md:hidden">⚙️</span>
@@ -212,7 +212,7 @@ const Home = () => {
 
               <button
                 onClick={() => navigate('/profile')}
-                className="bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 text-white px-3 md:px-5 py-2 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-sm md:text-base flex-shrink-0"
+                className="bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 text-white px-2.5 md:px-5 py-1.5 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-sm md:text-base flex-shrink-0"
                 title="Edit profile"
               >
                 <span className="inline md:hidden">👤</span>
@@ -221,7 +221,7 @@ const Home = () => {
 
               <button
                 onClick={handleLogout}
-                className="bg-red-500 hover:bg-red-600 text-white px-3 md:px-5 py-2 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base flex-shrink-0"
+                className="bg-red-500 hover:bg-red-600 text-white px-2.5 md:px-5 py-1.5 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base flex-shrink-0"
                 title="Logout"
               >
                 <span className="inline md:hidden">🚪</span>

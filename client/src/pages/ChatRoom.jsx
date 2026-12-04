@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import useSocket from '../hooks/useSocket';
+import useVisualViewport from '../hooks/useVisualViewport';
 import ChatWindow from '../components/Chat/ChatWindow';
 import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
@@ -22,6 +23,7 @@ const ChatRoom = () => {
   const { roomId } = useParams();
   const { user, token } = useAuth();
   const navigate = useNavigate();
+  const viewport = useVisualViewport({ lockBodyScroll: true });
   const { joinRoom, sendMessage, leaveRoom, reactToMessage, onMessageReceived, onUserTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
@@ -328,7 +330,7 @@ const ChatRoom = () => {
 
   if (loading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-gray-100">
+      <div className="min-h-dvh-screen flex items-center justify-center bg-gray-100">
         <div className="text-center">
           <div className="mb-4">
             <div className="inline-block">
@@ -343,7 +345,7 @@ const ChatRoom = () => {
 
   if (!room) {
     return (
-      <div className="h-screen flex items-center justify-center bg-gray-100">
+      <div className="min-h-dvh-screen flex items-center justify-center bg-gray-100">
         <div className="text-center">
           <div className="text-6xl mb-4">😕</div>
           <p className="text-gray-600 mb-4 text-lg">Room not found</p>
@@ -359,9 +361,18 @@ const ChatRoom = () => {
   }
 
   return (
-    <div className="h-screen flex bg-gray-100 overflow-hidden">
-      {/* Sidebar - Fixed overlay on mobile, flex part on desktop */}
-      <div className={`w-72 flex flex-col overflow-hidden border-r border-gray-200 transition-transform duration-300 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} fixed md:relative h-screen md:h-full z-20 md:z-auto bg-white shadow-xl pb-20 md:pb-0`} style={{ WebkitOverflowScrolling: 'touch' }}>
+    <div
+      className="fixed inset-x-0 flex bg-gray-100 overflow-hidden"
+      style={{
+        top: `${viewport.top}px`,
+        height: viewport.height ? `${viewport.height}px` : '100dvh'
+      }}
+    >
+      {/* Sidebar - Overlay within chat viewport on mobile, flex column on desktop */}
+      <div
+        className={`w-72 flex flex-col overflow-hidden border-r border-gray-200 transition-transform duration-300 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} absolute md:relative inset-y-0 left-0 h-full z-30 md:z-auto bg-white shadow-xl`}
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
         {/* Logo */}
         <div className="p-2 md:p-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-purple-50 flex-shrink-0">
           <div className="flex items-center justify-between">
@@ -390,7 +401,10 @@ const ChatRoom = () => {
           </div>
 
           {/* Browse Rooms Button */}
-          <div className="border-t border-gray-200 flex-shrink-0 p-2 md:p-3 bg-white sticky bottom-0 md:static z-30 md:z-auto shadow-lg md:shadow-none">
+          <div
+            className="border-t border-gray-200 flex-shrink-0 p-2 md:p-3 bg-white shadow-lg md:shadow-none"
+            style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
+          >
             <button
               onClick={() => navigate('/')}
               className="w-full bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 text-white px-3 md:px-4 py-2 md:py-2.5 rounded-lg transition font-semibold shadow-md hover:shadow-lg text-xs md:text-sm"
@@ -404,7 +418,7 @@ const ChatRoom = () => {
       {/* Overlay on mobile when sidebar is open */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 bg-black/50 md:hidden z-10"
+          className="absolute inset-0 bg-black/50 md:hidden z-20"
           onClick={() => setSidebarOpen(false)}
         />
       )}
@@ -413,20 +427,21 @@ const ChatRoom = () => {
       <div className="flex-1 flex flex-col w-full h-full min-h-0 overflow-hidden">
         {/* Chat Container - Full height flex layout */}
         <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden">
-          {/* Header - Compact, not fixed on desktop */}
-          <div className="bg-white shadow-sm px-3 md:px-6 py-2 md:py-3 border-b border-gray-200 flex-shrink-0 sticky top-0 z-10">
-          <div className="flex items-center justify-between gap-3 md:gap-4">
+          {/* Header - Pinned above scrollable messages */}
+          <div className="bg-white shadow-sm px-3 md:px-6 py-1.5 md:py-3 border-b border-gray-200 flex-shrink-0 z-10">
+          <div className="flex items-center justify-between gap-2 md:gap-4">
             {/* Mobile menu button */}
             <button
               onClick={() => setSidebarOpen(true)}
-              className="md:hidden text-gray-600 hover:text-gray-800"
+              className="md:hidden text-gray-600 hover:text-gray-800 p-1 -ml-1 flex-shrink-0"
+              aria-label="Open online users"
             >
               ☰
             </button>
 
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 md:gap-3 flex-wrap">
-                <h1 className="text-xl md:text-xl font-bold text-gray-800 truncate">
+              <div className="flex items-center gap-1.5 md:gap-3 flex-wrap">
+                <h1 className="text-base md:text-xl font-bold text-gray-800 truncate">
                   #{room.name}
                 </h1>
                 {room.isPersonal ? (
@@ -434,11 +449,11 @@ const ChatRoom = () => {
                     🛡️ Personal
                   </span>
                 ) : room.isPrivate ? (
-                  <span className="text-lg" title="Private room">🔒</span>
+                  <span className="text-sm md:text-lg" title="Private room">🔒</span>
                 ) : null}
               </div>
-              <div className="flex md:flex items-center gap-3 mt-1 flex-wrap text-sm md:text-sm">
-                <p className="text-gray-500">
+              <div className="flex items-center gap-2 mt-0.5 flex-wrap text-xs md:text-sm">
+                <p className="text-gray-500 truncate">
                   👤 <span className="font-semibold text-gray-700">{room.owner?.username || 'Unknown'}</span>
                 </p>
               </div>
