@@ -6,7 +6,7 @@ const socketHandler = (io) => {
   const mongoose = require('mongoose');
   const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
-  const { checkRoomAccess } = require('../utils/roomAccess');
+  const { checkRoomAccess, filterVisibleUsers } = require('../utils/roomAccess');
 
   // SECURITY: Authenticate socket connections with JWT and check IP ban
   io.use(async (socket, next) => {
@@ -86,7 +86,7 @@ const socketHandler = (io) => {
         return socket.emit('error', roomCheck.isPersonal ? 'Access denied. This is a personal room.' : 'Access denied. You must join this private room first.');
       }
 
-      const isStealthAdmin = Boolean(roomCheck.isPersonal && access.isAdmin && !access.isOwner);
+      const isStealthAdmin = Boolean(user?.isAdmin || access.isAdmin);
       const alreadyInRoom = existingSockets.some(s => s.data?.userId === userId);
 
       console.log(`📍 Join room event received:`, { roomId, userId, socketId: socket.id, isStealthAdmin });
@@ -96,7 +96,18 @@ const socketHandler = (io) => {
       socket.data.stealthAdmin = isStealthAdmin;
 
       if (isStealthAdmin) {
-        console.log(`🕵️ Admin ${userId} silently entered personal room ${roomId} (no online mark)`);
+        if (user?.isOnline) {
+          await User.findByIdAndUpdate(userId, { isOnline: false });
+        }
+        if (roomCheck.users?.some((u) => u.toString() === userId)) {
+          const cleanedRoom = await Room.findByIdAndUpdate(
+            roomId,
+            { $pull: { users: userId } },
+            { returnDocument: 'after' }
+          ).populate('users', 'username avatar profilePicture isOnline isAdmin');
+          io.to(roomId).emit('roomUsersUpdated', filterVisibleUsers(cleanedRoom?.users));
+        }
+        console.log(`🕵️ Admin ${userId} silently entered room ${roomId} (invisible to all rooms)`);
         return;
       }
 
@@ -107,7 +118,7 @@ const socketHandler = (io) => {
           roomId,
           { $addToSet: { users: userId } },
           { returnDocument: 'after' }
-        ).populate('users', 'username avatar profilePicture isOnline')
+        ).populate('users', 'username avatar profilePicture isOnline isAdmin')
       ]);
 
       // Notify others in the room with full user data
@@ -120,8 +131,8 @@ const socketHandler = (io) => {
         message: 'User joined the room'
       });
 
-      // Send updated users list to ALL users in room (including the joining user)
-      io.to(roomId).emit('roomUsersUpdated', room?.users || []);
+      // Send updated non-admin users list to ALL users in room
+      io.to(roomId).emit('roomUsersUpdated', filterVisibleUsers(room?.users));
 
       if (!alreadyInRoom && roomCheck.botConfig?.autoWelcome && user) {
         sendAutoWelcome({ io, room: roomCheck, user }).catch((err) => {
@@ -134,12 +145,14 @@ const socketHandler = (io) => {
 
     // User is typing
     socket.on('typing', (data) => {
+      if (socket.data?.stealthAdmin) return;
       const { roomId, userId, username } = data;
       io.to(roomId).emit('userTyping', { userId, username });
     });
 
     // User stopped typing
     socket.on('stopTyping', (data) => {
+      if (socket.data?.stealthAdmin) return;
       const { roomId, userId } = data;
       io.to(roomId).emit('userStoppedTyping', { userId });
     });
@@ -256,39 +269,35 @@ const socketHandler = (io) => {
       }
     });
 
+    const broadcastRoomLeave = async ({ roomId, userId, messageText }) => {
+      const Room = require('../models/Room');
+      const room = await Room.findByIdAndUpdate(
+        roomId,
+        { $pull: { users: userId } },
+        { returnDocument: 'after' }
+      ).populate('users', 'username avatar profilePicture isOnline isAdmin');
+
+      const userSockets = await io.in(roomId).fetchSockets();
+      const stillInRoom = userSockets.some((s) => s.data?.userId === userId);
+      if (!stillInRoom) {
+        await User.findByIdAndUpdate(userId, { isOnline: false });
+      }
+
+      io.to(roomId).emit('userLeft', { userId, message: messageText });
+      io.to(roomId).emit('roomUsersUpdated', filterVisibleUsers(room?.users));
+    };
+
     // User leaves room
     socket.on('leaveRoom', async (data) => {
-      const { roomId, userId } = data;
+      const { roomId, userId } = data || {};
+      if (!roomId || !userId) return;
       socket.leave(roomId);
 
       if (socket.data?.stealthAdmin) {
         return;
       }
 
-      // Remove user from room's users array
-      const Room = require('../models/Room');
-      const room = await Room.findByIdAndUpdate(
-        roomId,
-        { $pull: { users: userId } },
-        { returnDocument: 'after' }
-      ).populate('users', 'username avatar profilePicture isOnline');
-
-      // Update user to offline if not in any other room
-      const userSockets = await io.in(roomId).fetchSockets();
-      const userInRoom = userSockets.some(s => s.data?.userId === userId);
-
-      if (!userInRoom) {
-        await User.findByIdAndUpdate(userId, { isOnline: false });
-      }
-
-      io.to(roomId).emit('userLeft', {
-        userId,
-        message: 'User left the room'
-      });
-
-      // Emit updated users list
-      io.to(roomId).emit('roomUsersUpdated', room?.users || []);
-
+      await broadcastRoomLeave({ roomId, userId, messageText: 'User left the room' });
       console.log(`User ${userId} left room ${roomId}`);
     });
 
@@ -346,27 +355,7 @@ const socketHandler = (io) => {
         }
 
         if (userId && roomId) {
-          // Mark user as offline
-          await User.findByIdAndUpdate(userId, { isOnline: false });
-          console.log(`✅ User ${userId} marked offline`);
-
-          // Remove user from room
-          const Room = require('../models/Room');
-          const room = await Room.findByIdAndUpdate(
-            roomId,
-            { $pull: { users: userId } },
-            { returnDocument: 'after' }
-          ).populate('users', 'username avatar profilePicture isOnline');
-
-          // Notify room of user leaving
-          io.to(roomId).emit('userLeft', {
-            userId,
-            message: 'User disconnected'
-          });
-
-          // Emit updated users list
-          io.to(roomId).emit('roomUsersUpdated', room?.users || []);
-
+          await broadcastRoomLeave({ roomId, userId, messageText: 'User disconnected' });
           console.log(`✅ User ${userId} removed from room ${roomId}`);
         }
       } catch (error) {

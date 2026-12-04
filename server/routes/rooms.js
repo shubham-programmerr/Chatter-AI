@@ -4,7 +4,14 @@ const Room = require('../models/Room');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
-const { checkRoomAccess, canCreatePersonalRoom } = require('../utils/roomAccess');
+const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers } = require('../utils/roomAccess');
+
+const sanitizeRoomUsers = (roomDoc) => {
+  if (!roomDoc) return roomDoc;
+  const obj = typeof roomDoc.toObject === 'function' ? roomDoc.toObject() : { ...roomDoc };
+  obj.users = filterVisibleUsers(obj.users);
+  return obj;
+};
 
 const isRoomOwnerOrAdmin = async (room, userId) => {
   if (!room || !userId) return false;
@@ -30,7 +37,7 @@ router.get('/', authMiddleware, async (req, res) => {
       Room.countDocuments(filter),
       Room.find(filter)
         .select('-password')
-        .populate('users', 'username isOnline')
+        .populate('users', 'username isOnline isAdmin')
         .populate('owner', 'username')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -38,9 +45,10 @@ router.get('/', authMiddleware, async (req, res) => {
         .lean()
     ]);
 
-    console.log('⚡ Rooms fetched:', rooms.length, 'Page:', page, 'Total:', total, 'Time: O(1) query');
+    const visibleRooms = rooms.map(sanitizeRoomUsers);
+    console.log('⚡ Rooms fetched:', visibleRooms.length, 'Page:', page, 'Total:', total, 'Time: O(1) query');
     res.json({
-      rooms,
+      rooms: visibleRooms,
       pagination: {
         total,
         page,
@@ -59,7 +67,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
   try {
     const room = await Room.findById(req.params.id)
       .select('-password')
-      .populate('users', 'username avatar profilePicture isOnline')
+      .populate('users', 'username avatar profilePicture isOnline isAdmin')
       .populate('owner', 'username')
       .lean();
 
@@ -76,7 +84,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
       });
     }
 
-    res.json(room);
+    res.json(sanitizeRoomUsers(room));
   } catch (error) {
     console.error('❌ Fetch room error:', error);
     res.status(500).json({ error: 'Failed to fetch room' });
@@ -104,6 +112,9 @@ router.post('/', authMiddleware, async (req, res) => {
       passwordProtected = true;
     }
 
+    const creator = await User.findById(req.userId).select('isAdmin').lean();
+    const isCreatorAdmin = Boolean(creator?.isAdmin);
+
     const room = await Room.create({
       name,
       description,
@@ -112,17 +123,17 @@ router.post('/', authMiddleware, async (req, res) => {
       password: hashedPassword,
       passwordProtected,
       owner: req.userId,
-      users: [req.userId]  // Always add owner to users
+      users: isCreatorAdmin ? [] : [req.userId]  // Admins stay invisible in all rooms
     });
 
     // Populate after creating (don't return password)
-    await room.populate('users', 'username avatar isOnline');
+    await room.populate('users', 'username avatar isOnline isAdmin');
     await room.populate('owner', 'username');
 
     console.log('✅ Room created:', { roomId: room._id, isPrivate: room.isPrivate, passwordProtected });
     
     // Send response - include password for room owner
-    const roomData = room.toObject();
+    const roomData = sanitizeRoomUsers(room);
     if (password && room.owner._id.toString() === req.userId) {
       roomData.password = password; // Send plain text password to owner only
     } else {
@@ -141,7 +152,7 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
     console.log('📍 Join room attempt:', { roomId: req.params.id, userId: req.userId, hasPassword: !!req.body.password });
 
     const room = await Room.findById(req.params.id)
-      .populate('users', 'username avatar isOnline')
+      .populate('users', 'username avatar isOnline isAdmin')
       .populate('owner', 'username');
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -152,14 +163,13 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
     const isOwner = room.owner && room.owner._id.toString() === req.userId;
     
     // Check if user is an admin
-    const User = require('../models/User');
     const user = await User.findById(req.userId);
-    const isAdmin = user && user.isAdmin;
+    const isAdmin = Boolean(user && user.isAdmin);
     const isMember = room.users.some(u => u._id.toString() === req.userId);
     
     console.log('👤 Is owner?', isOwner, '| Is admin?', isAdmin, '| Is member?', isMember);
 
-    // Strict personal rooms: only owner and admins can enter (admins join stealthily without appearing in room.users)
+    // Strict personal rooms: only owner and admins can enter
     if (room.isPersonal) {
       if (!isOwner && !isAdmin) {
         console.log('🛡️ Personal room - owner/admin only');
@@ -169,7 +179,7 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
       if (isOwner) {
         console.log('✅ Owner can always join private room');
       } else if (isAdmin) {
-        console.log('✅ Admin can always join private room');
+        console.log('✅ Admin can always join private room stealthily');
       } else if (isMember) {
         console.log('✅ Existing member can re-enter private room without password');
       } else if (room.passwordProtected) {
@@ -192,30 +202,30 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
       }
     }
 
-    // Add user to room unless stealth admin viewing someone else's personal room
-    const isStealthAdmin = Boolean(room.isPersonal && isAdmin && !isOwner);
+    // Admins enter ALL rooms stealthily (never added to room.users; remove stale entry if present)
+    const isStealthAdmin = isAdmin;
     const userExists = room.users.some(u => u._id.toString() === req.userId);
-    if (!isStealthAdmin && !userExists) {
+    if (isStealthAdmin) {
+      if (userExists) {
+        room.users = room.users.filter(u => u._id.toString() !== req.userId);
+        await room.save();
+      }
+      console.log('🕵️ Stealth admin enter (no online/member visibility in any room)');
+    } else if (!userExists) {
       room.users.push(req.userId);
       await room.save();
       console.log('✅ User added to room');
     } else {
-      console.log(isStealthAdmin ? '🕵️ Stealth admin enter (no online mark added)' : 'ℹ️ User already in room');
+      console.log('ℹ️ User already in room');
     }
 
     // Re-populate after save
-    await room.populate('users', 'username avatar isOnline');
+    await room.populate('users', 'username avatar isOnline isAdmin');
     await room.populate('owner', 'username');
     console.log('✅ Room returned');
     
-    // Send response - include password for room owner
-    const roomData = room.toObject();
-    if (room.owner._id.toString() === req.userId && room.password) {
-      // Don't send hashed password, owner won't need it for join
-      delete roomData.password;
-    } else {
-      delete roomData.password;
-    }
+    const roomData = sanitizeRoomUsers(room);
+    delete roomData.password;
     res.json(roomData);
   } catch (error) {
     console.error('❌ Join room error:', error);
@@ -282,11 +292,11 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     await room.save();
 
-    await room.populate('users', 'username avatar isOnline');
+    await room.populate('users', 'username avatar isOnline isAdmin');
     await room.populate('owner', 'username');
 
     // Send response - include plain text password for room owner
-    const roomData = room.toObject();
+    const roomData = sanitizeRoomUsers(room);
     if (plainTextPassword) {
       roomData.password = plainTextPassword; // Send plain text password to owner only
     } else {
@@ -334,10 +344,12 @@ router.post('/:id/leave', authMiddleware, async (req, res) => {
       { returnDocument: 'after' }
     );
 
-    await room.populate('users', 'username avatar isOnline');
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    await room.populate('users', 'username avatar isOnline isAdmin');
     await room.populate('owner', 'username');
 
-    res.json(room);
+    res.json(sanitizeRoomUsers(room));
   } catch (error) {
     res.status(500).json({ error: 'Failed to leave room' });
   }

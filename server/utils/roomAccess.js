@@ -24,24 +24,32 @@ const checkRoomAccess = async (room, userId) => {
   const isOwner = Boolean(room.owner && (room.owner._id || room.owner).toString() === uid);
   const isMember = Array.isArray(room.users) && room.users.some((u) => (u._id || u).toString() === uid);
 
-  let isAdmin = false;
+  const user = await User.findById(uid).select('isAdmin').lean();
+  const isAdmin = Boolean(user?.isAdmin);
+
   if (room.isPersonal) {
-    if (!isOwner) {
-      const user = await User.findById(uid).select('isAdmin').lean();
-      isAdmin = Boolean(user?.isAdmin);
-    }
     return { allowed: isOwner || isAdmin, isOwner, isMember, isAdmin };
   }
 
   if (room.isPrivate) {
-    if (!isOwner && !isMember) {
-      const user = await User.findById(uid).select('isAdmin').lean();
-      isAdmin = Boolean(user?.isAdmin);
-    }
     return { allowed: isOwner || isMember || isAdmin, isOwner, isMember, isAdmin };
   }
 
   return { allowed: true, isOwner, isMember, isAdmin };
 };
 
-module.exports = { checkRoomAccess, canCreatePersonalRoom };
+/**
+ * Strip admin accounts from visible room user lists so admins stay invisible in all rooms.
+ */
+const filterVisibleUsers = (users) => {
+  if (!Array.isArray(users)) return [];
+  return users
+    .filter((u) => u && !u.isAdmin)
+    .map((u) => {
+      const obj = typeof u.toObject === 'function' ? u.toObject() : { ...u };
+      delete obj.isAdmin;
+      return obj;
+    });
+};
+
+module.exports = { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers };

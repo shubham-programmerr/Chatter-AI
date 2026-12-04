@@ -488,7 +488,7 @@ const Home = () => {
                               : room.passwordProtected ? 'Password protected - enter password to join' : ''
                           }
                         >
-                          {room.users.some(u => u._id === user?._id) ? 'Enter' : room.passwordProtected ? '🔐 Join' : 'Join'}
+                          {room.users.some(u => u._id === user?._id) || user?.isAdmin ? 'Enter' : room.passwordProtected ? '🔐 Join' : 'Join'}
                         </button>
                       </div>
                     </div>
