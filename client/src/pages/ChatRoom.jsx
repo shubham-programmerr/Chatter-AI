@@ -39,6 +39,8 @@ const ChatRoom = () => {
   const [passwordGate, setPasswordGate] = useState(null);
   const [privacyPasswordModal, setPrivacyPasswordModal] = useState(false);
   const [privacyModalError, setPrivacyModalError] = useState('');
+  const [pendingMention, setPendingMention] = useState(null);
+  const mentionNonceRef = useRef(0);
   const initialProfilesRef = useRef({});
   const branding = getCustomBranding(user?.email);
 
@@ -214,6 +216,17 @@ const ChatRoom = () => {
 
     return unsubscribe;
   }, [onMessageReactionUpdated]);
+
+  const handleConsumePendingMention = useCallback(() => {
+    setPendingMention(null);
+  }, []);
+
+  const handleMentionFromSidebar = useCallback((targetUser) => {
+    if (!targetUser?.username) return;
+    mentionNonceRef.current += 1;
+    setPendingMention({ username: targetUser.username, key: mentionNonceRef.current });
+    setSidebarOpen(false);
+  }, []);
 
   const handleReact = (messageId, emoji) => {
     if (!roomId || !user?._id || String(messageId).startsWith('tmp-')) return;
@@ -465,7 +478,12 @@ const ChatRoom = () => {
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           {/* Online Users - Main focus of sidebar */}
           <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y min-h-0 bg-gradient-to-b from-blue-50 to-white pb-2">
-            <OnlineUsers users={enrichedOnlineUsers} onViewProfile={setPreviewProfile} />
+            <OnlineUsers
+              users={enrichedOnlineUsers}
+              currentUserId={user?._id}
+              onViewProfile={setPreviewProfile}
+              onMentionUser={handleMentionFromSidebar}
+            />
           </div>
 
           {/* Browse Rooms Button */}
@@ -579,6 +597,9 @@ const ChatRoom = () => {
               messages={messagesWithDPs}
               typing={typing}
               currentUser={user}
+              onlineUsers={enrichedOnlineUsers}
+              pendingMention={pendingMention}
+              onPendingMentionConsumed={handleConsumePendingMention}
               onSendMessage={handleSendMessage}
               onReact={handleReact}
               onViewProfile={setPreviewProfile}

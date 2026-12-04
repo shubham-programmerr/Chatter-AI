@@ -1,11 +1,97 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import MessageBubble from './MessageBubble';
 import TypingIndicator from './TypingIndicator';
+import { UserAvatar } from '../Common/DemoPersonAvatar';
+import {
+  applyMentionSelection,
+  filterMentionSuggestions,
+  findActiveMentionQuery,
+  getOnlineMentionTargets
+} from '../../utils/mentions';
 
-const ChatWindow = ({ messages, typing, currentUser, onSendMessage, onReact, onViewProfile }) => {
+const ChatWindow = ({
+  messages,
+  typing,
+  currentUser,
+  onlineUsers = [],
+  pendingMention = null,
+  onPendingMentionConsumed,
+  onSendMessage,
+  onReact,
+  onViewProfile
+}) => {
   const [input, setInput] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
+  const [manualPickerOpen, setManualPickerOpen] = useState(false);
+  const [dismissedQuery, setDismissedQuery] = useState(null);
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+  const inputRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const isNearBottomRef = useRef(true);
+
+  const onlineTargets = useMemo(
+    () => getOnlineMentionTargets(onlineUsers, currentUser?._id),
+    [onlineUsers, currentUser?._id]
+  );
+
+  const knownMentionNames = useMemo(() => {
+    const names = new Set();
+    onlineUsers.forEach((u) => {
+      if (u?.username) names.add(u.username);
+    });
+    messages.forEach((m) => {
+      if (m?.sender?.username) names.add(m.sender.username);
+      if (m?.senderUsername && m.senderUsername !== 'System' && !m.isBot) {
+        names.add(m.senderUsername);
+      }
+    });
+    return Array.from(names);
+  }, [onlineUsers, messages]);
+
+  const activeMention = useMemo(
+    () => findActiveMentionQuery(input, cursorPos),
+    [input, cursorPos]
+  );
+
+  const mentionQueryKey = activeMention ? `${activeMention.start}:${activeMention.query}` : null;
+  const isTypingMention = Boolean(activeMention && dismissedQuery !== mentionQueryKey);
+  const showMentionMenu = manualPickerOpen || isTypingMention;
+
+  const filteredMembers = useMemo(() => {
+    if (!showMentionMenu) return [];
+    const query = isTypingMention ? activeMention.query : '';
+    return filterMentionSuggestions(onlineTargets, query);
+  }, [showMentionMenu, isTypingMention, activeMention, onlineTargets]);
+
+  const showBotOption = useMemo(() => {
+    if (!showMentionMenu) return false;
+    const query = isTypingMention ? activeMention.query.trim().toLowerCase() : '';
+    return !query || 'bot'.includes(query) || 'chatterai'.includes(query);
+  }, [showMentionMenu, isTypingMention, activeMention]);
+
+  const suggestionItems = useMemo(() => {
+    const items = filteredMembers.map((u) => ({
+      type: 'user',
+      key: u._id || u.username,
+      username: u.username,
+      profilePicture: u.profilePicture
+    }));
+    if (showBotOption) {
+      items.push({
+        type: 'bot',
+        key: '__bot__',
+        username: 'bot',
+        label: 'ChatterAI 🤖',
+        subtitle: 'Ask AI bot'
+      });
+    }
+    return items;
+  }, [filteredMembers, showBotOption]);
+
+  useEffect(() => {
+    setHighlightedIndex(0);
+  }, [mentionQueryKey, manualPickerOpen, filteredMembers.length]);
 
   const scrollToBottom = useCallback(() => {
     const container = messagesContainerRef.current;
@@ -40,12 +126,78 @@ const ChatWindow = ({ messages, typing, currentUser, onSendMessage, onReact, onV
     return () => observer.disconnect();
   }, [scrollToBottom]);
 
+  const insertMentionUsername = useCallback(
+    (username, preferActiveQuery = true) => {
+      const currentPos = inputRef.current?.selectionStart ?? cursorPos;
+      const match = preferActiveQuery ? findActiveMentionQuery(input, currentPos) : null;
+      const { nextText, nextCursor } = applyMentionSelection(input, match, username, currentPos);
+
+      setInput(nextText);
+      setCursorPos(nextCursor);
+      setManualPickerOpen(false);
+      setDismissedQuery(null);
+
+      requestAnimationFrame(() => {
+        if (inputRef.current) {
+          inputRef.current.focus();
+          inputRef.current.setSelectionRange(nextCursor, nextCursor);
+        }
+      });
+    },
+    [input, cursorPos]
+  );
+
+  // Consume quick `@` mentions triggered from OnlineUsers sidebar
+  useEffect(() => {
+    if (!pendingMention?.username) return;
+    insertMentionUsername(pendingMention.username, true);
+    onPendingMentionConsumed?.();
+  }, [pendingMention, insertMentionUsername, onPendingMentionConsumed]);
+
+  const handleInputChange = (e) => {
+    const nextValue = e.target.value;
+    const nextPos = e.target.selectionStart ?? nextValue.length;
+    setInput(nextValue);
+    setCursorPos(nextPos);
+    setDismissedQuery(null);
+  };
+
+  const syncCursorPosition = (e) => {
+    const pos = e.target.selectionStart ?? e.target.value.length;
+    setCursorPos(pos);
+  };
+
+  const handleKeyDown = (e) => {
+    if (!showMentionMenu || suggestionItems.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev + 1) % suggestionItems.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev - 1 + suggestionItems.length) % suggestionItems.length);
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      const chosen = suggestionItems[highlightedIndex] || suggestionItems[0];
+      if (chosen) {
+        e.preventDefault();
+        insertMentionUsername(chosen.username, isTypingMention);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setManualPickerOpen(false);
+      if (mentionQueryKey) setDismissedQuery(mentionQueryKey);
+    }
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (input.trim()) {
       isNearBottomRef.current = true;
       onSendMessage(input);
       setInput('');
+      setCursorPos(0);
+      setManualPickerOpen(false);
+      setDismissedQuery(null);
       requestAnimationFrame(scrollToBottom);
     }
   };
@@ -74,6 +226,8 @@ const ChatWindow = ({ messages, typing, currentUser, onSendMessage, onReact, onV
                 message={msg}
                 isCurrentUser={msg.sender?._id === currentUser?._id}
                 isBot={msg.isBot}
+                currentUsername={currentUser?.username}
+                knownMentionNames={knownMentionNames}
                 onReact={onReact}
                 onViewProfile={onViewProfile}
               />
@@ -89,21 +243,117 @@ const ChatWindow = ({ messages, typing, currentUser, onSendMessage, onReact, onV
 
       {/* Input Area - Pinned cleanly above keyboard / bottom nav bar */}
       <div
-        className="border-t border-gray-200 px-2.5 py-2 md:p-4 bg-white shadow-lg flex-shrink-0 z-10"
+        className="relative border-t border-gray-200 px-2.5 py-2 md:p-4 bg-white shadow-lg flex-shrink-0 z-10"
         style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
       >
+        {/* @Mention Suggestions Popup */}
+        {showMentionMenu && (
+          <div className="absolute bottom-full left-2 right-2 md:left-4 md:right-4 max-w-2xl mx-auto mb-1.5 bg-white border border-gray-200 rounded-xl shadow-2xl overflow-hidden z-30">
+            <div className="flex items-center justify-between px-3 py-1.5 bg-gradient-to-r from-blue-50 to-purple-50 border-b border-gray-100">
+              <span className="text-xs font-bold text-gray-700">
+                @ Mention online member ({filteredMembers.length})
+              </span>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setManualPickerOpen(false);
+                  if (mentionQueryKey) setDismissedQuery(mentionQueryKey);
+                }}
+                className="text-gray-400 hover:text-gray-700 text-xs font-bold px-1.5 py-0.5 rounded"
+                aria-label="Close mention suggestions"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="max-h-48 overflow-y-auto overscroll-contain touch-pan-y divide-y divide-gray-100">
+              {filteredMembers.length === 0 && !showBotOption ? (
+                <p className="px-3 py-3 text-xs md:text-sm text-gray-500 text-center">
+                  No matching online members in this room
+                </p>
+              ) : (
+                <>
+                  {filteredMembers.length === 0 && (
+                    <p className="px-3 py-2 text-xs text-gray-500 bg-gray-50/70">
+                      No other members online in this room right now
+                    </p>
+                  )}
+                  {suggestionItems.map((item, idx) => {
+                    const active = idx === highlightedIndex;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insertMentionUsername(item.username, isTypingMention)}
+                        className={`w-full flex items-center gap-2.5 px-3 py-2 text-left transition ${
+                          active ? 'bg-blue-50 text-blue-700' : 'hover:bg-gray-50 text-gray-800'
+                        }`}
+                      >
+                        {item.type === 'bot' ? (
+                          <div className="flex items-center justify-center h-7 w-7 rounded-full bg-gradient-to-br from-violet-400 to-purple-600 text-white text-sm font-bold flex-shrink-0">
+                            🤖
+                          </div>
+                        ) : (
+                          <UserAvatar
+                            src={item.profilePicture}
+                            alt={item.username}
+                            imgClassName="w-7 h-7 rounded-full object-cover border border-gray-200 flex-shrink-0"
+                            fallbackClassName="w-7 h-7 border border-gray-200 flex-shrink-0"
+                          />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-semibold truncate">
+                            @{item.username}
+                          </p>
+                          <p className="text-xs text-gray-500 truncate">
+                            {item.type === 'bot' ? item.subtitle : '● Online in room'}
+                          </p>
+                        </div>
+                        <span className="text-xs text-blue-600 font-semibold flex-shrink-0">Tag</span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-1 md:space-y-2 max-w-7xl mx-auto">
-          <div className="flex gap-2 md:gap-3">
+          <div className="flex items-center gap-1.5 md:gap-2.5">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setManualPickerOpen((prev) => !prev);
+                setDismissedQuery(null);
+              }}
+              className={`w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center font-bold text-base transition flex-shrink-0 border ${
+                showMentionMenu
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                  : 'bg-gray-100 hover:bg-blue-50 text-blue-600 border-gray-200'
+              }`}
+              title={`Mention online member (${onlineTargets.length} online)`}
+              aria-label="Mention online member"
+            >
+              @
+            </button>
             <input
+              ref={inputRef}
               type="text"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={handleInputChange}
+              onClick={syncCursorPosition}
+              onKeyUp={syncCursorPosition}
+              onKeyDown={handleKeyDown}
               onFocus={() => {
                 if (isNearBottomRef.current) {
                   setTimeout(scrollToBottom, 120);
                 }
               }}
-              placeholder="Type a message..."
+              placeholder="Type a message or @ to mention..."
               className="flex-1 min-w-0 border border-gray-300 rounded-full px-3.5 md:px-4 py-2 md:py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm"
             />
             <button
@@ -114,7 +364,7 @@ const ChatWindow = ({ messages, typing, currentUser, onSendMessage, onReact, onV
             </button>
           </div>
           <p className="text-sm md:text-xs text-gray-500 flex items-center gap-1 px-1 hidden md:flex">
-            <span>💡</span> <span className="hidden lg:inline">Tip: Type @bot to get AI assistance</span>
+            <span>💡</span> <span className="hidden lg:inline">Tip: Type @ to mention online members or @bot for AI assistance</span>
           </p>
         </form>
       </div>

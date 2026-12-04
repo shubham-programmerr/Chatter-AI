@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { UserAvatar } from '../Common/DemoPersonAvatar';
+import { splitMessageWithMentions } from '../../utils/mentions';
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🎉'];
 
@@ -19,6 +20,23 @@ const getReactionTooltip = (reaction) => {
   }
   return names.join(', ');
 };
+
+const renderMessageText = (segments, isCurrentUser) =>
+  segments.map((seg, idx) => {
+    if (!seg.isMention) {
+      return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
+    }
+    const pillClass = isCurrentUser
+      ? 'bg-white/25 text-white font-semibold px-1 py-0.5 rounded'
+      : seg.isSelf
+      ? 'bg-amber-200 text-amber-950 font-bold px-1 py-0.5 rounded'
+      : 'bg-blue-100 text-blue-800 font-semibold px-1 py-0.5 rounded';
+    return (
+      <span key={idx} className={pillClass}>
+        {seg.text}
+      </span>
+    );
+  });
 
 const ReactionSection = ({
   reactions,
@@ -76,8 +94,22 @@ const ReactionSection = ({
   </div>
 );
 
-const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }) => {
+const MessageBubble = ({
+  message,
+  isCurrentUser,
+  isBot,
+  currentUsername = '',
+  knownMentionNames = [],
+  onReact,
+  onViewProfile
+}) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
+
+  const segments = useMemo(
+    () => splitMessageWithMentions(message.content, knownMentionNames, currentUsername),
+    [message.content, knownMentionNames, currentUsername]
+  );
+  const mentionsMe = !isCurrentUser && segments.some((seg) => seg.isMention && seg.isSelf);
 
   const handleReaction = (emoji) => {
     onReact(message._id, emoji);
@@ -95,8 +127,14 @@ const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }
           </div>
           <div className="flex flex-col w-full min-w-0">
             <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">ChatterAI</p>
-            <div className="bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 px-3.5 py-2 rounded-2xl rounded-tl-sm shadow-sm border border-purple-100">
-              <p className="break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed">{message.content}</p>
+            <div
+              className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 px-3.5 py-2 rounded-2xl rounded-tl-sm shadow-sm border ${
+                mentionsMe ? 'border-amber-300 ring-1 ring-amber-200' : 'border-purple-100'
+              }`}
+            >
+              <p className="break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed">
+                {renderMessageText(segments, false)}
+              </p>
             </div>
             <p className="text-xs text-gray-400 mt-0.5">{formatTime(message.createdAt)}</p>
             <ReactionSection
@@ -141,10 +179,14 @@ const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }
             className={`px-3.5 py-2 rounded-2xl shadow-sm text-[17px] md:text-base max-w-full ${
               isCurrentUser
                 ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white rounded-br-none'
+                : mentionsMe
+                ? 'bg-amber-50/70 text-gray-900 rounded-bl-none border border-amber-300 ring-1 ring-amber-200'
                 : 'bg-white text-gray-900 rounded-bl-none border border-gray-200'
             }`}
           >
-            <p className="break-words whitespace-pre-wrap leading-relaxed">{message.content}</p>
+            <p className="break-words whitespace-pre-wrap leading-relaxed">
+              {renderMessageText(segments, isCurrentUser)}
+            </p>
           </div>
           <p className="text-xs text-gray-400 mt-0.5">{formatTime(message.createdAt)}</p>
           <ReactionSection
