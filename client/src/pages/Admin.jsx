@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
+import DemoPersonAvatar from '../components/Common/DemoPersonAvatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -322,17 +323,18 @@ const Admin = () => {
                     <tr key={u._id} className="hover:bg-gray-50 transition">
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
-                          {u.profilePicture || u.avatar ? (
+                          {u.profilePicture ? (
                             <img
-                              src={u.profilePicture || u.avatar}
+                              src={u.profilePicture}
                               alt={u.username}
                               referrerPolicy="no-referrer"
                               className="w-10 h-10 rounded-full object-cover border border-gray-200 shadow-sm"
                             />
                           ) : (
-                            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-100 to-purple-100 flex items-center justify-center text-blue-600 font-bold border border-gray-200 shadow-sm">
-                              {u.username.charAt(0).toUpperCase()}
-                            </div>
+                            <DemoPersonAvatar
+                              className="w-10 h-10 border border-gray-200 shadow-sm"
+                              iconClassName="w-6 h-6"
+                            />
                           )}
                           <span className="font-medium text-gray-800">{u.username}</span>
                         </div>

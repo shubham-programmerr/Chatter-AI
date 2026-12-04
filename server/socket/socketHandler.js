@@ -17,7 +17,7 @@ const socketHandler = (io) => {
     const summary = {
       _id: userDoc._id,
       username: userDoc.username,
-      avatar: userDoc.avatar,
+      avatar: '',
       profilePicture: userDoc.profilePicture,
       isAdmin: Boolean(userDoc.isAdmin)
     };
@@ -172,7 +172,8 @@ const socketHandler = (io) => {
         _id: user._id,
         userId: user._id,
         username: user.username,
-        avatar: user.avatar,
+        avatar: '',
+        profilePicture: user.profilePicture || '',
         isOnline: true,
         message: 'User joined the room'
       });

@@ -1,17 +1,11 @@
 import React, { useEffect, useState } from 'react';
-
-const AVATAR_GRADIENTS = [
-  'from-blue-400 to-blue-600',
-  'from-green-400 to-green-600',
-  'from-pink-400 to-pink-600',
-  'from-orange-400 to-orange-600'
-];
+import DemoPersonAvatar from '../Common/DemoPersonAvatar';
 
 const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [imgError, setImgError] = useState(false);
 
-  const rawSenderDp = message.sender?.profilePicture || message.sender?.avatar || null;
+  const rawSenderDp = message.sender?.profilePicture || null;
   useEffect(() => {
     setImgError(false);
   }, [rawSenderDp]);
@@ -111,7 +105,6 @@ const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }
   const senderName = message.sender?.username || message.senderUsername || 'User';
   const rawDpUrl = getUserDP();
   const dpUrl = imgError ? null : rawDpUrl;
-  const gradientClass = AVATAR_GRADIENTS[(senderName.charCodeAt(0) || 0) % AVATAR_GRADIENTS.length];
 
   return (
     <div className={`flex mb-2 md:mb-3 animate-fadeIn group ${isCurrentUser ? 'justify-end' : 'justify-start'}`}>
@@ -120,7 +113,7 @@ const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }
           {dpUrl ? (
             <button
               type="button"
-              onClick={() => onViewProfile?.({ username: senderName, dpUrl, gradientClass })}
+              onClick={() => onViewProfile?.({ username: senderName, dpUrl })}
               className="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 hover:scale-110 active:scale-95 transition cursor-pointer block"
               title={`View ${senderName}'s DP`}
               aria-label={`View ${senderName}'s profile picture`}
@@ -134,11 +127,7 @@ const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }
               />
             </button>
           ) : (
-            <div
-              className={`flex items-center justify-center h-7 w-7 md:h-7 md:w-7 rounded-full bg-gradient-to-br ${gradientClass} text-white text-xs font-bold shadow-md`}
-            >
-              {senderName[0]?.toUpperCase() || 'U'}
-            </div>
+            <DemoPersonAvatar className="h-7 w-7 md:h-7 md:w-7 shadow-md border-2 border-white" />
           )}
         </div>
         <div className={`flex flex-col ${isCurrentUser ? '' : 'flex-1'}`}>

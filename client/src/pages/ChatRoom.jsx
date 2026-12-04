@@ -5,6 +5,7 @@ import useSocket from '../hooks/useSocket';
 import ChatWindow from '../components/Chat/ChatWindow';
 import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
+import DemoPersonAvatar from '../components/Common/DemoPersonAvatar';
 import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 
@@ -209,7 +210,6 @@ const ChatRoom = () => {
       sender: {
         _id: user._id,
         username: user.username,
-        avatar: user.avatar,
         profilePicture: user.profilePicture
       },
       senderUsername: user.username,
@@ -290,11 +290,10 @@ const ChatRoom = () => {
 
   const userDPs = useMemo(() => {
     const profilePics = {};
-    const avatars = {};
     const record = (id, prof) => {
-      if (!id || !prof) return;
-      if (prof.profilePicture) profilePics[id] = prof.profilePicture;
-      if (prof.avatar) avatars[id] = prof.avatar;
+      if (id && prof?.profilePicture) {
+        profilePics[id] = prof.profilePicture;
+      }
     };
 
     Object.entries(initialProfilesRef.current || {}).forEach(([id, prof]) => record(id, prof));
@@ -302,7 +301,7 @@ const ChatRoom = () => {
     (room?.users || []).forEach((u) => record(u._id, u));
     messages.forEach((m) => record(m.sender?._id, m.sender));
 
-    return { ...avatars, ...profilePics };
+    return profilePics;
   }, [messages, room?.users, user]);
 
   const messagesWithDPs = useMemo(
@@ -531,11 +530,10 @@ const ChatRoom = () => {
                 />
               ) : (
                 <>
-                  <div
-                    className={`w-36 h-36 rounded-full bg-gradient-to-br ${previewProfile.gradientClass || 'from-blue-400 to-blue-600'} flex items-center justify-center text-white text-5xl font-bold shadow-lg`}
-                  >
-                    {previewProfile.username?.[0]?.toUpperCase() || 'U'}
-                  </div>
+                  <DemoPersonAvatar
+                    className="w-36 h-36 shadow-lg"
+                    iconClassName="w-20 h-20"
+                  />
                   <p className="text-xs text-gray-500 mt-4">No profile photo uploaded yet</p>
                 </>
               )}

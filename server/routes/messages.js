@@ -43,7 +43,7 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
         senderDocs.forEach((u) => {
           profiles[u._id.toString()] = {
             username: u.username,
-            avatar: u.avatar || '',
+            avatar: '',
             profilePicture: u.profilePicture || ''
           };
         });

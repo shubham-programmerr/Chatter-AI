@@ -57,7 +57,7 @@ const register = async (req, res) => {
       username: user.username,
       email: user.email,
       isAdmin: user.isAdmin,
-      avatar: user.avatar,
+      avatar: '',
       profilePicture: user.profilePicture,
       token
     });
@@ -104,7 +104,7 @@ const login = async (req, res) => {
       username: user.username,
       email: user.email,
       isAdmin: user.isAdmin,
-      avatar: user.avatar,
+      avatar: '',
       profilePicture: user.profilePicture,
       token
     });
@@ -130,7 +130,7 @@ const googleLogin = async (req, res) => {
     });
 
     const payload = ticket.getPayload();
-    const { email, name, picture, sub: googleId } = payload;
+    const { email, sub: googleId } = payload;
 
     // Single optimized query: check by googleId OR email
     let user = await User.findOne({
@@ -154,8 +154,7 @@ const googleLogin = async (req, res) => {
       user = await User.create({
         username,
         email,
-        googleId,
-        avatar: picture // Store Google profile picture
+        googleId
       });
     } else if (!user.googleId) {
       // Link Google ID to existing user (only if not already linked)
@@ -175,7 +174,7 @@ const googleLogin = async (req, res) => {
       _id: user._id,
       username: user.username,
       email: user.email,
-      avatar: user.avatar,
+      avatar: '',
       profilePicture: user.profilePicture,
       isAdmin: user.isAdmin,
       token

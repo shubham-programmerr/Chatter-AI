@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
+import DemoPersonAvatar from '../components/Common/DemoPersonAvatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -64,8 +65,8 @@ const Profile = () => {
         dob: res.data.dob ? res.data.dob.split('T')[0] : ''
       });
       
-      if (res.data.profilePicture || res.data.avatar) {
-        setPreviewPic(res.data.profilePicture || res.data.avatar);
+      if (res.data.profilePicture) {
+        setPreviewPic(res.data.profilePicture);
       }
       setLoading(false);
     } catch (err) {
@@ -149,11 +150,11 @@ const Profile = () => {
       updateUser({
         username: res.data.username,
         email: res.data.email,
-        avatar: res.data.avatar,
+        avatar: '',
         profilePicture: res.data.profilePicture
       });
-      if (res.data.profilePicture || res.data.avatar) {
-        setPreviewPic(res.data.profilePicture || res.data.avatar);
+      if (res.data.profilePicture) {
+        setPreviewPic(res.data.profilePicture);
       }
       setSuccess('Profile updated successfully! 🎉');
       console.log('✅ Profile updated:', res.data);
@@ -232,9 +233,10 @@ const Profile = () => {
                     className="w-32 h-32 rounded-full object-cover border-4 border-blue-200 shadow-lg"
                   />
                 ) : (
-                  <div className="w-32 h-32 rounded-full bg-gradient-to-br from-blue-400 to-purple-400 flex items-center justify-center text-white text-5xl border-4 border-blue-200 shadow-lg">
-                    👤
-                  </div>
+                  <DemoPersonAvatar
+                    className="w-32 h-32 border-4 border-blue-200 shadow-lg"
+                    iconClassName="w-16 h-16"
+                  />
                 )}
               </div>
               <div className="flex-1">

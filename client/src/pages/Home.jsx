@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
+import DemoPersonAvatar from '../components/Common/DemoPersonAvatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -181,9 +182,9 @@ const Home = () => {
 
             <div className="flex items-center gap-2 md:gap-6 flex-shrink-0">
               <div className="flex items-center gap-2 md:gap-3">
-                {(user?.profilePicture || user?.avatar) ? (
+                {user?.profilePicture ? (
                   <img
-                    src={user.profilePicture || user.avatar}
+                    src={user.profilePicture}
                     alt={user.username}
                     referrerPolicy="no-referrer"
                     onClick={() => navigate('/profile')}
@@ -191,13 +192,12 @@ const Home = () => {
                     title="Your profile"
                   />
                 ) : (
-                  <div
+                  <DemoPersonAvatar
                     onClick={() => navigate('/profile')}
-                    className="w-9 h-9 md:w-10 md:h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white font-bold text-sm shadow-sm cursor-pointer hover:scale-105 transition"
+                    className="w-9 h-9 md:w-10 md:h-10 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100"
                     title="Add your profile picture"
-                  >
-                    {user?.username?.[0]?.toUpperCase() || 'U'}
-                  </div>
+                    ariaLabel="Add your profile picture"
+                  />
                 )}
                 <div className="text-right hidden sm:block">
                   <p className="text-xs md:text-sm text-gray-600">Welcome back</p>

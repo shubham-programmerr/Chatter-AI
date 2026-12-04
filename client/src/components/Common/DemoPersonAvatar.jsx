@@ -1,0 +1,44 @@
+import React from 'react';
+
+const DemoPersonAvatar = ({
+  className = 'w-8 h-8',
+  iconClassName = 'w-3/5 h-3/5',
+  onClick,
+  title,
+  ariaLabel
+}) => {
+  const content = (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={`${iconClassName} text-slate-600`}
+    >
+      <path d="M12 12c2.761 0 5-2.239 5-5s-2.239-5-5-5-5 2.239-5 5 2.239 5 5 5zm0 2c-3.866 0-7 2.239-7 5v1a1 1 0 001 1h12a1 1 0 001-1v-1c0-2.761-3.134-5-7-5z" />
+    </svg>
+  );
+
+  const baseClasses = `inline-flex items-center justify-center rounded-full bg-gradient-to-br from-slate-200 to-slate-300 flex-shrink-0 ${className}`;
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        title={title}
+        aria-label={ariaLabel || title}
+        className={`${baseClasses} focus:outline-none focus:ring-2 focus:ring-blue-400`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className={baseClasses} title={title} aria-label={ariaLabel || title || 'Demo user avatar'}>
+      {content}
+    </div>
+  );
+};
+
+export default DemoPersonAvatar;
