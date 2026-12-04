@@ -30,6 +30,21 @@ const invalidateIPBanCache = () => {
   cacheExpiresAt = 0;
 };
 
+const isIPBannedFast = async (ip) => {
+  const normalized = (ip || 'unknown').trim();
+  if (!normalized || normalized === 'unknown') return null;
+
+  const bannedSet = await getActiveBannedIPs();
+  if (!bannedSet.has(normalized)) return null;
+
+  const bannedIP = await IPBan.findOne({ ipAddress: normalized, isActive: true }).select('username reason').lean();
+  if (!bannedIP) {
+    invalidateIPBanCache();
+    return null;
+  }
+  return bannedIP;
+};
+
 /**
  * Middleware to check if IP address is banned
  * Blocks access if IP is in the ban list
@@ -45,18 +60,14 @@ const ipBanMiddleware = async (req, res, next) => {
     // Store IP in request for later use
     req.clientIP = ip;
 
-    const bannedSet = await getActiveBannedIPs();
-    if (bannedSet.has(ip)) {
-      const bannedIP = await IPBan.findOne({ ipAddress: ip, isActive: true }).select('username reason').lean();
-      if (bannedIP) {
-        console.warn(`🚫 BLOCKED: Access attempt from banned IP: ${ip} (User: ${bannedIP.username}, Reason: ${bannedIP.reason})`);
-        return res.status(403).json({
-          isBanned: true,
-          error: 'Access Denied',
-          message: 'Your IP address has been banned due to policy violations. Contact support for appeal.'
-        });
-      }
-      invalidateIPBanCache();
+    const bannedIP = await isIPBannedFast(ip);
+    if (bannedIP) {
+      console.warn(`🚫 BLOCKED: Access attempt from banned IP: ${ip} (User: ${bannedIP.username}, Reason: ${bannedIP.reason})`);
+      return res.status(403).json({
+        isBanned: true,
+        error: 'Access Denied',
+        message: 'Your IP address has been banned due to policy violations. Contact support for appeal.'
+      });
     }
 
     next();
@@ -72,3 +83,4 @@ const ipBanMiddleware = async (req, res, next) => {
 
 module.exports = ipBanMiddleware;
 module.exports.invalidateIPBanCache = invalidateIPBanCache;
+module.exports.isIPBannedFast = isIPBannedFast;

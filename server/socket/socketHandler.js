@@ -1,5 +1,6 @@
 const socketHandler = (io) => {
   const User = require('../models/User');
+  const Room = require('../models/Room');
   const Message = require('../models/Message');
   const IPBan = require('../models/IPBan');
   const jwt = require('jsonwebtoken');
@@ -7,6 +8,39 @@ const socketHandler = (io) => {
   const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
   const { checkRoomAccess, filterVisibleUsers } = require('../utils/roomAccess');
+  const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
+
+  const USER_CACHE_TTL_MS = 30 * 1000;
+
+  const cacheSocketUser = (socket, userDoc) => {
+    if (!userDoc) return null;
+    const summary = {
+      _id: userDoc._id,
+      username: userDoc.username,
+      avatar: userDoc.avatar,
+      profilePicture: userDoc.profilePicture,
+      isAdmin: Boolean(userDoc.isAdmin)
+    };
+    socket.data.userCache = summary;
+    socket.data.userCacheAt = Date.now();
+    socket.data.isAdmin = summary.isAdmin;
+    return summary;
+  };
+
+  const getSocketUserSummary = async (socket, userId) => {
+    const cached = socket.data?.userCache;
+    if (
+      cached &&
+      cached._id?.toString() === userId.toString() &&
+      Date.now() - (socket.data.userCacheAt || 0) < USER_CACHE_TTL_MS
+    ) {
+      return cached;
+    }
+    const fresh = await User.findById(userId)
+      .select('username avatar profilePicture isAdmin')
+      .lean();
+    return cacheSocketUser(socket, fresh);
+  };
 
   // SECURITY: Authenticate socket connections with JWT and check IP ban
   io.use(async (socket, next) => {
@@ -48,24 +82,22 @@ const socketHandler = (io) => {
   io.on('connection', (socket) => {
     console.log(`✅ User connected: ${socket.id} (userId: ${socket.data.authenticatedUserId})`);
 
-    // Enforce IP ban immediately after listeners attach so banned non-admin tabs get logged out at once
+    // Enforce IP ban immediately after listeners attach and warm user cache
     const connectedIP = socket.data.clientIP;
-    if (connectedIP && connectedIP !== 'unknown') {
-      Promise.all([
-        IPBan.findOne({ ipAddress: connectedIP, isActive: true }).select('reason').lean(),
-        User.findById(socket.data.authenticatedUserId).select('isAdmin').lean()
-      ])
-        .then(([bannedIP, connectedUser]) => {
-          socket.data.isAdmin = Boolean(connectedUser?.isAdmin);
-          if (bannedIP && !connectedUser?.isAdmin) {
-            console.warn(`🚫 SOCKET: Banned IP detected on connect: ${connectedIP} (Reason: ${bannedIP.reason})`);
-            disconnectBannedSocket(socket);
-          }
-        })
-        .catch((err) => {
-          console.log('⚠️ Error checking IP ban in Socket.io:', err.message);
-        });
-    }
+    Promise.all([
+      isIPBannedFast(connectedIP),
+      User.findById(socket.data.authenticatedUserId).select('username avatar profilePicture isAdmin').lean()
+    ])
+      .then(([bannedIP, connectedUser]) => {
+        cacheSocketUser(socket, connectedUser);
+        if (bannedIP && !connectedUser?.isAdmin) {
+          console.warn(`🚫 SOCKET: Banned IP detected on connect: ${connectedIP} (Reason: ${bannedIP.reason})`);
+          disconnectBannedSocket(socket);
+        }
+      })
+      .catch((err) => {
+        console.log('⚠️ Error checking IP ban in Socket.io:', err.message);
+      });
 
     // User joins a room
     socket.on('joinRoom', async (data) => {
@@ -81,10 +113,9 @@ const socketHandler = (io) => {
         return socket.emit('error', 'User ID mismatch');
       }
 
-      const Room = require('../models/Room');
       const [roomCheck, user, existingSockets] = await Promise.all([
         Room.findById(roomId),
-        User.findById(userId),
+        User.findById(userId).select('username avatar profilePicture isAdmin isOnline').lean(),
         io.in(roomId).fetchSockets()
       ]);
 
@@ -92,8 +123,10 @@ const socketHandler = (io) => {
         return socket.emit('error', 'Room not found');
       }
 
-      // SECURITY: IDOR Check for personal and private rooms
-      const access = await checkRoomAccess(roomCheck, userId);
+      cacheSocketUser(socket, user);
+
+      // SECURITY: IDOR Check for personal and private rooms (reuse preloaded user)
+      const access = await checkRoomAccess(roomCheck, userId, user);
       if (!access.allowed) {
         console.warn(`🚨 SECURITY: Unauthorized socket join attempt by ${userId} to room ${roomId}`);
         return socket.emit('error', roomCheck.isPersonal ? 'Access denied. This is a personal room.' : 'Access denied. You must join this private room first.');
@@ -173,7 +206,7 @@ const socketHandler = (io) => {
     // Send message
     socket.on('sendMessage', async (data) => {
       try {
-        const { roomId, userId, content, isBot } = data;
+        const { roomId, userId, content, isBot, clientMsgId } = data;
 
         // SECURITY: Validate inputs
         if (!roomId || !userId || !content || !isValidObjectId(roomId) || !isValidObjectId(userId)) {
@@ -190,33 +223,34 @@ const socketHandler = (io) => {
           return socket.emit('error', 'Message must be between 1 and 5000 characters');
         }
 
-        // SECURITY: Enforce room access on socket messages (blocks unauthorized sends to personal/private rooms)
-        const Room = require('../models/Room');
-        const roomAccessCheck = await Room.findById(roomId).select('isPrivate isPersonal owner users').lean();
+        const clientIP = (socket.data.clientIP ||
+                         socket.handshake.headers['x-forwarded-for']?.split(',')[0] ||
+                         socket.conn.remoteAddress ||
+                         'unknown').trim();
+
+        // Fetch room access (+autoReact flag), cached sender summary, and cached IP ban check in parallel
+        const [roomAccessCheck, sender, activeBan] = await Promise.all([
+          Room.findById(roomId).select('isPrivate isPersonal owner users botConfig.autoReact').lean(),
+          getSocketUserSummary(socket, userId),
+          isIPBannedFast(clientIP)
+        ]);
+
         if (!roomAccessCheck) {
           return socket.emit('error', 'Room not found');
         }
-        const sendAccess = await checkRoomAccess(roomAccessCheck, userId);
+
+        // SECURITY: Enforce room access using preloaded sender (0 extra DB queries)
+        const sendAccess = await checkRoomAccess(roomAccessCheck, userId, sender);
         if (!sendAccess.allowed) {
           return socket.emit('error', 'Access denied. You cannot post to this room.');
         }
 
-        // Get client IP from socket handshake
-        const clientIP = (socket.handshake.headers['x-forwarded-for']?.split(',')[0] || 
-                         socket.conn.remoteAddress || 
-                         'unknown').trim();
-
-        // Get sender info
-        const sender = await User.findById(userId).select('username isAdmin').lean();
         const senderUsername = sender?.username || 'Anonymous';
 
         // Block already-connected banned non-admin sockets immediately
-        if (!sender?.isAdmin && clientIP !== 'unknown') {
-          const activeBan = await IPBan.findOne({ ipAddress: clientIP, isActive: true }).select('reason').lean();
-          if (activeBan) {
-            disconnectBannedSocket(socket);
-            return;
-          }
+        if (!sender?.isAdmin && activeBan) {
+          disconnectBannedSocket(socket);
+          return;
         }
 
         // Filter content for profanity
@@ -235,10 +269,28 @@ const socketHandler = (io) => {
           flaggedWords: filterResult.flaggedWords
         });
 
-        await message.populate('sender', 'username avatar profilePicture');
+        // Attach cached sender in-memory (no extra populate DB round-trip); send Base64 DP only once per room per socket
+        if (!socket.data.dpSentRooms) {
+          socket.data.dpSentRooms = new Set();
+        }
+        const includeDp = !socket.data.dpSentRooms.has(roomId);
+        socket.data.dpSentRooms.add(roomId);
 
-        // Broadcast censored/clean message to room
-        io.to(roomId).emit('messageReceived', message);
+        const messagePayload = {
+          ...message.toObject(),
+          ...(clientMsgId ? { clientMsgId } : {}),
+          sender: sender
+            ? {
+                _id: sender._id,
+                username: sender.username,
+                avatar: sender.avatar,
+                ...(includeDp && sender.profilePicture ? { profilePicture: sender.profilePicture } : {})
+              }
+            : null
+        };
+
+        // Broadcast censored/clean message to room immediately
+        io.to(roomId).emit('messageReceived', messagePayload);
 
         // Handle profanity detection after user message so warning appears in chronological order
         if (filterResult.isFlagged) {
@@ -260,7 +312,6 @@ const socketHandler = (io) => {
             ipAddress: clientIP
           });
 
-          await botMessage.populate('sender', 'username avatar profilePicture');
           io.to(roomId).emit('messageReceived', botMessage);
 
           if (isBanned && !sender?.isAdmin) {
@@ -273,9 +324,14 @@ const socketHandler = (io) => {
           }
         }
 
-        // Trigger bot auto-reaction on normal user messages if enabled for room
-        if (!filterResult.isFlagged && !isBot && !content.trim().toLowerCase().startsWith('@bot')) {
-          maybeAutoReact({ io, roomId, message }).catch((err) => {
+        // Trigger bot auto-reaction only when autoReact is enabled for the room
+        if (
+          !filterResult.isFlagged &&
+          !isBot &&
+          roomAccessCheck.botConfig?.autoReact &&
+          !content.trim().toLowerCase().startsWith('@bot')
+        ) {
+          maybeAutoReact({ io, roomId, message, botConfig: roomAccessCheck.botConfig }).catch((err) => {
             console.error('❌ Auto-react async error:', err.message);
           });
         }

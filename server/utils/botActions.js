@@ -384,11 +384,11 @@ const pickReactionEmoji = async (content) => {
   }
 };
 
-const maybeAutoReact = async ({ io, roomId, message }) => {
+const maybeAutoReact = async ({ io, roomId, message, botConfig = null }) => {
   try {
     if (!io || !roomId || !message || message.isBot || message.isFlagged) return;
-    const room = await Room.findById(roomId).select('botConfig').lean();
-    if (!room?.botConfig?.autoReact) return;
+    const cfg = botConfig || (await Room.findById(roomId).select('botConfig').lean())?.botConfig;
+    if (!cfg?.autoReact) return;
 
     const emoji = await pickReactionEmoji(message.content);
     const msgDoc = await Message.findById(message._id);

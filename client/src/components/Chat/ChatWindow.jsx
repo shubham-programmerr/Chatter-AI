@@ -7,12 +7,12 @@ const ChatWindow = ({ messages, typing, currentUser, onSendMessage, onReact, onV
   const messagesEndRef = useRef(null);
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
   };
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+  }, [messages.length, typing.length]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -37,7 +37,7 @@ const ChatWindow = ({ messages, typing, currentUser, onSendMessage, onReact, onV
           <>
             {messages.map((msg) => (
               <MessageBubble
-                key={msg._id}
+                key={msg.clientMsgId || msg._id}
                 message={msg}
                 isCurrentUser={msg.sender?._id === currentUser?._id}
                 isBot={msg.isBot}

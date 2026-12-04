@@ -60,12 +60,13 @@ const useSocket = () => {
     socketRef.current?.emit('joinRoom', { roomId, userId });
   }, []);
 
-  const sendMessage = useCallback((roomId, userId, content, isBot = false) => {
+  const sendMessage = useCallback((roomId, userId, content, isBot = false, clientMsgId = null) => {
     socketRef.current?.emit('sendMessage', {
       roomId,
       userId,
       content,
-      isBot
+      isBot,
+      ...(clientMsgId ? { clientMsgId } : {})
     });
   }, []);
 

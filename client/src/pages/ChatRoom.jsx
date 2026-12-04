@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import useSocket from '../hooks/useSocket';
@@ -25,6 +25,7 @@ const ChatRoom = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
+  const initialProfilesRef = useRef({});
   const branding = getCustomBranding(user?.email);
 
   useEffect(() => {
@@ -60,6 +61,7 @@ const ChatRoom = () => {
           setMessages(data);
         } else {
           const profiles = data.profiles || {};
+          initialProfilesRef.current = profiles;
           const hydrated = (data.messages || []).map((msg) => {
             const senderId = msg.sender?._id;
             if (!senderId || !profiles[senderId]) return msg;
@@ -96,11 +98,25 @@ const ChatRoom = () => {
     };
   }, [isConnected, roomId, user?._id, joinRoom, leaveRoom]);
 
-  // Listen for new messages
+  // Listen for new messages (reconciling optimistic pending sends seamlessly)
   useEffect(() => {
     const unsubscribe = onMessageReceived((message) => {
-      console.log('📨 New message received:', message);
-      setMessages((prev) => [...prev, message]);
+      setMessages((prev) => {
+        if (message?.clientMsgId) {
+          const idx = prev.findIndex(
+            (m) => m.clientMsgId === message.clientMsgId || m._id === message.clientMsgId
+          );
+          if (idx !== -1) {
+            const next = [...prev];
+            next[idx] = message;
+            return next;
+          }
+        }
+        if (message?._id && prev.some((m) => m._id === message._id)) {
+          return prev;
+        }
+        return [...prev, message];
+      });
     });
 
     return unsubscribe;
@@ -174,41 +190,58 @@ const ChatRoom = () => {
   }, [onMessageReactionUpdated]);
 
   const handleReact = (messageId, emoji) => {
-    if (!roomId || !user?._id) return;
+    if (!roomId || !user?._id || String(messageId).startsWith('tmp-')) return;
     reactToMessage(roomId, messageId, emoji, user._id);
   };
 
   const handleSendMessage = (content) => {
-    if (!content.trim() || !roomId || !user?._id) return;
+    const trimmed = content.trim();
+    if (!trimmed || !roomId || !user?._id) return;
 
-    const isBotMessage = content.trim().toLowerCase().startsWith('@bot');
-    console.log('📨 Message sent:', { content, isBotMessage });
+    const isBotMessage = trimmed.toLowerCase().startsWith('@bot');
+    const clientMsgId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    // Optimistic UI update so the message appears instantaneously for the sender
+    const optimisticMessage = {
+      _id: clientMsgId,
+      clientMsgId,
+      room: roomId,
+      sender: {
+        _id: user._id,
+        username: user.username,
+        avatar: user.avatar,
+        profilePicture: user.profilePicture
+      },
+      senderUsername: user.username,
+      content: trimmed,
+      isBot: false,
+      reactions: [],
+      createdAt: new Date().toISOString(),
+      isPending: true
+    };
+    setMessages((prev) => [...prev, optimisticMessage]);
+
+    // Emit socket message right away
+    sendMessage(roomId, user._id, trimmed, false, clientMsgId);
 
     if (isBotMessage) {
       setBotError('');
-      // Call bot API
-      console.log('🤖 Calling bot API...');
       axios.post(
         `${API_URL}/bot/chat`,
         {
           roomId,
           userId: user._id,
-          messageContent: content
+          messageContent: trimmed
         },
         {
           headers: { Authorization: `Bearer ${token}` }
         }
-      ).then(res => {
-        console.log('✅ Bot API response:', res.data);
-      }).catch(error => {
+      ).catch(error => {
         const errorMsg = error.response?.data?.error || error.message || 'Failed to get bot response';
         console.error('❌ Bot API error:', error.response?.data || error.message);
         setBotError(`🤖 Bot error: ${errorMsg}`);
       });
     }
-
-    // Send regular message
-    sendMessage(roomId, user._id, content, false);
   };
 
   const canManageRoom = Boolean(
@@ -257,13 +290,36 @@ const ChatRoom = () => {
 
   const userDPs = useMemo(() => {
     const map = {};
+    Object.entries(initialProfilesRef.current || {}).forEach(([id, prof]) => {
+      const dp = prof?.profilePicture || prof?.avatar;
+      if (id && dp) map[id] = dp;
+    });
+    if (user?._id && (user.profilePicture || user.avatar)) {
+      map[user._id] = user.profilePicture || user.avatar;
+    }
+    (room?.users || []).forEach((u) => {
+      const dp = u.profilePicture || u.avatar;
+      if (u._id && dp) map[u._id] = dp;
+    });
     messages.forEach((m) => {
       const id = m.sender?._id;
       const dp = m.sender?.profilePicture || m.sender?.avatar;
       if (id && dp) map[id] = dp;
     });
     return map;
-  }, [messages]);
+  }, [messages, room?.users, user?._id, user?.profilePicture, user?.avatar]);
+
+  const messagesWithDPs = useMemo(
+    () =>
+      messages.map((m) => {
+        const id = m.sender?._id;
+        if (id && !m.sender?.profilePicture && userDPs[id]) {
+          return { ...m, sender: { ...m.sender, profilePicture: userDPs[id] } };
+        }
+        return m;
+      }),
+    [messages, userDPs]
+  );
 
   const enrichedOnlineUsers = useMemo(
     () => (room?.users || []).map((u) => (userDPs[u._id] && !u.profilePicture ? { ...u, profilePicture: userDPs[u._id] } : u)),
@@ -437,7 +493,7 @@ const ChatRoom = () => {
               </div>
             )}
             <ChatWindow
-              messages={messages}
+              messages={messagesWithDPs}
               typing={typing}
               currentUser={user}
               onSendMessage={handleSendMessage}
