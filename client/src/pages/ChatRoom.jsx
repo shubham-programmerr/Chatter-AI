@@ -5,11 +5,18 @@ import useSocket from '../hooks/useSocket';
 import ChatWindow from '../components/Chat/ChatWindow';
 import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
-import DemoPersonAvatar from '../components/Common/DemoPersonAvatar';
+import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
+import { getCustomAvatarUrl, sanitizeAvatarUrl } from '../utils/avatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
+
+const resolveEntityDp = (entity, userDPs) => {
+  if (!entity) return entity;
+  const dp = getCustomAvatarUrl(entity) || (entity._id ? userDPs[entity._id] : '') || '';
+  return (entity.profilePicture || '') === dp ? entity : { ...entity, profilePicture: dp };
+};
 
 const ChatRoom = () => {
   const { roomId } = useParams();
@@ -210,7 +217,7 @@ const ChatRoom = () => {
       sender: {
         _id: user._id,
         username: user.username,
-        profilePicture: user.profilePicture
+        profilePicture: sanitizeAvatarUrl(user.profilePicture) || ''
       },
       senderUsername: user.username,
       content: trimmed,
@@ -291,8 +298,9 @@ const ChatRoom = () => {
   const userDPs = useMemo(() => {
     const profilePics = {};
     const record = (id, prof) => {
-      if (id && prof?.profilePicture) {
-        profilePics[id] = prof.profilePicture;
+      const customUrl = getCustomAvatarUrl(prof);
+      if (id && customUrl) {
+        profilePics[id] = customUrl;
       }
     };
 
@@ -307,17 +315,14 @@ const ChatRoom = () => {
   const messagesWithDPs = useMemo(
     () =>
       messages.map((m) => {
-        const id = m.sender?._id;
-        if (id && !m.sender?.profilePicture && userDPs[id]) {
-          return { ...m, sender: { ...m.sender, profilePicture: userDPs[id] } };
-        }
-        return m;
+        const nextSender = resolveEntityDp(m.sender, userDPs);
+        return nextSender === m.sender ? m : { ...m, sender: nextSender };
       }),
     [messages, userDPs]
   );
 
   const enrichedOnlineUsers = useMemo(
-    () => (room?.users || []).map((u) => (userDPs[u._id] && !u.profilePicture ? { ...u, profilePicture: userDPs[u._id] } : u)),
+    () => (room?.users || []).map((u) => resolveEntityDp(u, userDPs)),
     [room?.users, userDPs]
   );
 
@@ -521,21 +526,15 @@ const ChatRoom = () => {
               </button>
             </div>
             <div className="p-6 flex flex-col items-center justify-center bg-gray-50">
-              {previewProfile.dpUrl ? (
-                <img
-                  src={previewProfile.dpUrl}
-                  alt={previewProfile.username}
-                  referrerPolicy="no-referrer"
-                  className="max-h-80 w-full object-contain rounded-xl shadow-md bg-white"
-                />
-              ) : (
-                <>
-                  <DemoPersonAvatar
-                    className="w-36 h-36 shadow-lg"
-                    iconClassName="w-20 h-20"
-                  />
-                  <p className="text-xs text-gray-500 mt-4">No profile photo uploaded yet</p>
-                </>
+              <UserAvatar
+                src={previewProfile.dpUrl}
+                alt={previewProfile.username}
+                imgClassName="max-h-80 w-full object-contain rounded-xl shadow-md bg-white"
+                fallbackClassName="w-36 h-36 shadow-lg"
+                iconClassName="w-20 h-20"
+              />
+              {!sanitizeAvatarUrl(previewProfile.dpUrl) && (
+                <p className="text-xs text-gray-500 mt-4">No profile photo uploaded yet</p>
               )}
             </div>
           </div>

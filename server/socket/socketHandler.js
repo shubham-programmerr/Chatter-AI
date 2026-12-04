@@ -8,6 +8,7 @@ const socketHandler = (io) => {
   const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
   const { checkRoomAccess, filterVisibleUsers } = require('../utils/roomAccess');
+  const { sanitizeProfilePicture } = require('../utils/avatarFilter');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 
   const USER_CACHE_TTL_MS = 30 * 1000;
@@ -18,7 +19,7 @@ const socketHandler = (io) => {
       _id: userDoc._id,
       username: userDoc.username,
       avatar: '',
-      profilePicture: userDoc.profilePicture,
+      profilePicture: sanitizeProfilePicture(userDoc.profilePicture),
       isAdmin: Boolean(userDoc.isAdmin)
     };
     socket.data.userCache = summary;
@@ -173,7 +174,7 @@ const socketHandler = (io) => {
         userId: user._id,
         username: user.username,
         avatar: '',
-        profilePicture: user.profilePicture || '',
+        profilePicture: sanitizeProfilePicture(user.profilePicture),
         isOnline: true,
         message: 'User joined the room'
       });
@@ -278,8 +279,8 @@ const socketHandler = (io) => {
             ? {
                 _id: sender._id,
                 username: sender.username,
-                avatar: sender.avatar,
-                profilePicture: sender.profilePicture || ''
+                avatar: '',
+                profilePicture: sanitizeProfilePicture(sender.profilePicture)
               }
             : null
         };

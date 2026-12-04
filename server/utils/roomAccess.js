@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const { sanitizeUserAvatarFields } = require('./avatarFilter');
 
 const PERSONAL_ROOM_ALLOWED_EMAILS = new Set([
   'kiku08325@gmail.com',
@@ -46,7 +47,7 @@ const filterVisibleUsers = (users) => {
   return users
     .filter((u) => u && !u.isAdmin)
     .map((u) => {
-      const obj = typeof u.toObject === 'function' ? u.toObject() : { ...u };
+      const obj = sanitizeUserAvatarFields(u);
       delete obj.isAdmin;
       return obj;
     });

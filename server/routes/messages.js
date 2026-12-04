@@ -4,6 +4,7 @@ const Message = require('../models/Message');
 const authMiddleware = require('../middleware/authMiddleware');
 const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
 const { checkRoomAccess } = require('../utils/roomAccess');
+const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -44,7 +45,7 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
           profiles[u._id.toString()] = {
             username: u.username,
             avatar: '',
-            profilePicture: u.profilePicture || ''
+            profilePicture: sanitizeProfilePicture(u.profilePicture)
           };
         });
       }
@@ -59,7 +60,10 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
       .limit(limit)
       .lean(); // Use lean() for read-only queries (faster)
 
-    res.json(messages.reverse()); // Reverse to show oldest first
+    const sanitized = messages.reverse().map((m) =>
+      m.sender ? { ...m, sender: sanitizeUserAvatarFields(m.sender) } : m
+    );
+    res.json(sanitized); // Reverse to show oldest first
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch messages' });
   }

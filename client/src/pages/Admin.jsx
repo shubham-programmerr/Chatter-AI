@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
-import DemoPersonAvatar from '../components/Common/DemoPersonAvatar';
+import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -323,19 +323,13 @@ const Admin = () => {
                     <tr key={u._id} className="hover:bg-gray-50 transition">
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
-                          {u.profilePicture ? (
-                            <img
-                              src={u.profilePicture}
-                              alt={u.username}
-                              referrerPolicy="no-referrer"
-                              className="w-10 h-10 rounded-full object-cover border border-gray-200 shadow-sm"
-                            />
-                          ) : (
-                            <DemoPersonAvatar
-                              className="w-10 h-10 border border-gray-200 shadow-sm"
-                              iconClassName="w-6 h-6"
-                            />
-                          )}
+                          <UserAvatar
+                            src={u.profilePicture}
+                            alt={u.username}
+                            imgClassName="w-10 h-10 rounded-full object-cover border border-gray-200 shadow-sm"
+                            fallbackClassName="w-10 h-10 border border-gray-200 shadow-sm"
+                            iconClassName="w-6 h-6"
+                          />
                           <span className="font-medium text-gray-800">{u.username}</span>
                         </div>
                       </td>

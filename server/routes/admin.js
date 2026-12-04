@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Room = require('../models/Room');
 const Message = require('../models/Message');
 const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
+const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 
 // Get all users
 router.get('/users', adminMiddleware, async (req, res) => {
@@ -13,7 +14,7 @@ router.get('/users', adminMiddleware, async (req, res) => {
     console.log('📋 Admin fetching all users');
     const users = await User.find().select('-password').sort({ createdAt: -1 });
     console.log('✅ Total users:', users.length);
-    res.json(users);
+    res.json(users.map(sanitizeUserAvatarFields));
   } catch (error) {
     console.error('❌ Error fetching users:', error);
     res.status(500).json({ error: 'Failed to fetch users' });
@@ -105,7 +106,7 @@ router.put('/users/:id/make-admin', adminMiddleware, async (req, res) => {
     }
 
     console.log('✅ User promoted to admin:', user.username);
-    res.json(user);
+    res.json(sanitizeUserAvatarFields(user));
   } catch (error) {
     console.error('❌ Error promoting user:', error);
     res.status(500).json({ error: 'Failed to promote user' });
@@ -134,7 +135,7 @@ router.put('/users/:id/remove-admin', adminMiddleware, async (req, res) => {
     }
 
     console.log('✅ Admin removed from user:', user.username);
-    res.json(user);
+    res.json(sanitizeUserAvatarFields(user));
   } catch (error) {
     console.error('❌ Error removing admin:', error);
     res.status(500).json({ error: 'Failed to remove admin' });

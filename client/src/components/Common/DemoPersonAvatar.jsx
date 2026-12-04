@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { sanitizeAvatarUrl } from '../../utils/avatar';
 
 const DemoPersonAvatar = ({
   className = 'w-8 h-8',
@@ -39,6 +40,71 @@ const DemoPersonAvatar = ({
       {content}
     </div>
   );
+};
+
+/**
+ * Render a custom uploaded avatar image (never Google avatars), falling back to DemoPersonAvatar
+ * on missing URLs or load errors.
+ */
+export const UserAvatar = ({
+  src,
+  alt = 'User avatar',
+  imgClassName = 'w-8 h-8 rounded-full object-cover',
+  fallbackClassName = 'w-8 h-8',
+  iconClassName = 'w-3/5 h-3/5',
+  buttonClassName = 'rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 transition cursor-pointer flex-shrink-0',
+  onClick,
+  clickableFallback = true,
+  title,
+  ariaLabel
+}) => {
+  const [imgError, setImgError] = useState(false);
+  const safeSrc = useMemo(() => sanitizeAvatarUrl(src), [src]);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [safeSrc]);
+
+  const activeSrc = imgError ? null : safeSrc;
+
+  if (!activeSrc) {
+    return (
+      <DemoPersonAvatar
+        className={fallbackClassName}
+        iconClassName={iconClassName}
+        onClick={clickableFallback && onClick ? () => onClick(null) : undefined}
+        title={clickableFallback ? title : undefined}
+        ariaLabel={clickableFallback ? ariaLabel : undefined}
+      />
+    );
+  }
+
+  const image = (
+    <img
+      src={activeSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setImgError(true)}
+      className={imgClassName}
+      title={onClick ? undefined : title}
+    />
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={() => onClick(activeSrc)}
+        className={buttonClassName}
+        title={title}
+        aria-label={ariaLabel || title}
+      >
+        {image}
+      </button>
+    );
+  }
+
+  return image;
 };
 
 export default DemoPersonAvatar;

@@ -2,6 +2,7 @@ const User = require('../models/User');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
+const { sanitizeProfilePicture } = require('../utils/avatarFilter');
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
@@ -58,7 +59,7 @@ const register = async (req, res) => {
       email: user.email,
       isAdmin: user.isAdmin,
       avatar: '',
-      profilePicture: user.profilePicture,
+      profilePicture: sanitizeProfilePicture(user.profilePicture),
       token
     });
   } catch (error) {
@@ -105,7 +106,7 @@ const login = async (req, res) => {
       email: user.email,
       isAdmin: user.isAdmin,
       avatar: '',
-      profilePicture: user.profilePicture,
+      profilePicture: sanitizeProfilePicture(user.profilePicture),
       token
     });
   } catch (error) {
@@ -175,7 +176,7 @@ const googleLogin = async (req, res) => {
       username: user.username,
       email: user.email,
       avatar: '',
-      profilePicture: user.profilePicture,
+      profilePicture: sanitizeProfilePicture(user.profilePicture),
       isAdmin: user.isAdmin,
       token
     });

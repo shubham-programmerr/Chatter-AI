@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const authMiddleware = require('../middleware/authMiddleware');
 const User = require('../models/User');
+const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 
 // Get user profile
 router.get('/', authMiddleware, async (req, res) => {
@@ -14,7 +15,7 @@ router.get('/', authMiddleware, async (req, res) => {
     }
 
     console.log('✅ Profile fetched:', user.username);
-    res.json(user);
+    res.json(sanitizeUserAvatarFields(user));
   } catch (error) {
     console.error('❌ Failed to fetch profile:', error);
     res.status(500).json({ error: 'Failed to fetch profile' });
@@ -54,12 +55,17 @@ router.put('/', authMiddleware, async (req, res) => {
     if (email) user.email = email;
     if (phone !== undefined) user.phone = phone;
     if (dob) user.dob = new Date(dob);
-    if (profilePicture) user.profilePicture = profilePicture;
+    user.avatar = '';
+    if (profilePicture !== undefined) {
+      user.profilePicture = sanitizeProfilePicture(profilePicture);
+    } else if (user.profilePicture) {
+      user.profilePicture = sanitizeProfilePicture(user.profilePicture);
+    }
 
     await user.save();
     console.log('✅ Profile updated:', user.username);
 
-    const userObj = user.toObject();
+    const userObj = sanitizeUserAvatarFields(user);
     delete userObj.password;
     res.json(userObj);
   } catch (error) {

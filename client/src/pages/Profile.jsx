@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
-import DemoPersonAvatar from '../components/Common/DemoPersonAvatar';
+import { UserAvatar } from '../components/Common/DemoPersonAvatar';
+import { sanitizeAvatarUrl } from '../utils/avatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -65,9 +66,7 @@ const Profile = () => {
         dob: res.data.dob ? res.data.dob.split('T')[0] : ''
       });
       
-      if (res.data.profilePicture) {
-        setPreviewPic(res.data.profilePicture);
-      }
+      setPreviewPic(sanitizeAvatarUrl(res.data.profilePicture) || '');
       setLoading(false);
     } catch (err) {
       console.error('Failed to fetch profile:', err);
@@ -114,7 +113,7 @@ const Profile = () => {
     setSuccess('');
 
     try {
-      let profilePictureUrl = previewPic;
+      let profilePictureUrl = sanitizeAvatarUrl(previewPic) || '';
 
       // Upload compressed image if changed
       if (profilePic) {
@@ -147,15 +146,14 @@ const Profile = () => {
         }
       );
 
+      const cleanDp = sanitizeAvatarUrl(res.data.profilePicture) || '';
       updateUser({
         username: res.data.username,
         email: res.data.email,
         avatar: '',
-        profilePicture: res.data.profilePicture
+        profilePicture: cleanDp
       });
-      if (res.data.profilePicture) {
-        setPreviewPic(res.data.profilePicture);
-      }
+      setPreviewPic(cleanDp);
       setSuccess('Profile updated successfully! 🎉');
       console.log('✅ Profile updated:', res.data);
       setProfilePic(null);
@@ -224,20 +222,13 @@ const Profile = () => {
             <h2 className="text-xl font-bold text-gray-800 mb-6">Profile Picture</h2>
             <div className="flex items-center gap-6">
               <div className="relative">
-                {previewPic ? (
-                  <img
-                    src={previewPic}
-                    alt="Profile"
-                    referrerPolicy="no-referrer"
-                    onError={() => setPreviewPic('')}
-                    className="w-32 h-32 rounded-full object-cover border-4 border-blue-200 shadow-lg"
-                  />
-                ) : (
-                  <DemoPersonAvatar
-                    className="w-32 h-32 border-4 border-blue-200 shadow-lg"
-                    iconClassName="w-16 h-16"
-                  />
-                )}
+                <UserAvatar
+                  src={previewPic}
+                  alt="Profile"
+                  imgClassName="w-32 h-32 rounded-full object-cover border-4 border-blue-200 shadow-lg"
+                  fallbackClassName="w-32 h-32 border-4 border-blue-200 shadow-lg"
+                  iconClassName="w-16 h-16"
+                />
               </div>
               <div className="flex-1">
                 <label className="block mb-3">

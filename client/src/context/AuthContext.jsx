@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import jwtDecode from 'jwt-decode';
+import { sanitizeUserAvatar } from '../utils/avatar';
 
 const AuthContext = createContext();
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
@@ -41,8 +42,10 @@ export const AuthProvider = ({ children }) => {
 
     if (storedToken && storedUser && isTokenValid(storedToken)) {
       try {
+        const sanitized = sanitizeUserAvatar(JSON.parse(storedUser));
         setToken(storedToken);
-        setUser(JSON.parse(storedUser));
+        setUser(sanitized);
+        localStorage.setItem('user', JSON.stringify(sanitized));
       } catch {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
@@ -76,7 +79,7 @@ export const AuthProvider = ({ children }) => {
 
   const updateUser = (updates) => {
     setUser((prev) => {
-      const next = { ...(prev || {}), ...updates };
+      const next = sanitizeUserAvatar({ ...(prev || {}), ...updates });
       localStorage.setItem('user', JSON.stringify(next));
       return next;
     });
@@ -85,6 +88,23 @@ export const AuthProvider = ({ children }) => {
   // Immediate IP-ban enforcement via Socket.IO push & Axios 403 interceptor, plus 60s fallback poll
   useEffect(() => {
     if (!token) return;
+
+    let cancelled = false;
+    axios
+      .get(`${API_URL}/profile`, {
+        headers: { Authorization: `Bearer ${token}` },
+        timeout: 8000
+      })
+      .then((res) => {
+        if (cancelled || !res.data?._id) return;
+        const fresh = sanitizeUserAvatar(res.data);
+        setUser((prev) => {
+          const merged = sanitizeUserAvatar({ ...(prev || {}), ...fresh });
+          localStorage.setItem('user', JSON.stringify(merged));
+          return merged;
+        });
+      })
+      .catch(() => {});
 
     const handleSocketBan = (event) => {
       triggerBanLogout(event?.detail?.message);
@@ -139,6 +159,7 @@ export const AuthProvider = ({ children }) => {
     const interval = setInterval(checkIPBan, 60000);
 
     return () => {
+      cancelled = true;
       clearTimeout(initialTimeout);
       clearInterval(interval);
       window.removeEventListener('chatterai:ip-banned', handleSocketBan);
@@ -147,7 +168,8 @@ export const AuthProvider = ({ children }) => {
   }, [token, logout, triggerBanLogout]);
 
   const applyAuthSession = (data) => {
-    const { token: nextToken, ...userData } = data;
+    const { token: nextToken, ...rawUserData } = data;
+    const userData = sanitizeUserAvatar(rawUserData);
     setIpBanned(false);
     hasAlertedBanRef.current = false;
     setToken(nextToken);
