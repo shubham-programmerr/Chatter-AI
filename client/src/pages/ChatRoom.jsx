@@ -639,10 +639,9 @@ const ChatRoom = () => {
       <RoomPasswordModal
         isOpen={privacyPasswordModal}
         title="🔒 Make Room Private"
-        subtitle="Set a password so invited friends/members can enter this private room, or lock it to Owner-Only."
+        subtitle="Private rooms require a password. Set a password/PIN that members will use to join."
         confirmLabel="🔐 Make Private with Password"
-        allowEmpty={true}
-        emptyLabel="🔒 Owner-Only Private (No Password)"
+        allowEmpty={false}
         error={privacyModalError}
         submitting={togglingPrivacy}
         onSubmit={(pwd) => applyPrivacyUpdate(true, pwd)}

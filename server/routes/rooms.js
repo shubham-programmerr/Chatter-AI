@@ -114,7 +114,10 @@ router.post('/', authMiddleware, async (req, res) => {
     let hashedPassword = null;
     let passwordProtected = false;
     
-    if (!personalRoom && privateRoom && typeof password === 'string' && password.trim()) {
+    if (!personalRoom && privateRoom) {
+      if (typeof password !== 'string' || !password.trim()) {
+        return res.status(400).json({ error: 'Private rooms require a password. Please set a room password.' });
+      }
       hashedPassword = await hashRoomPassword(password);
       passwordProtected = Boolean(hashedPassword);
     }
@@ -277,25 +280,28 @@ router.put('/:id', authMiddleware, async (req, res) => {
       };
     }
 
-    // Handle password changes
+    // Handle password changes (all non-personal private rooms require a password)
     let plainTextPassword = null;
-    if (removePassword || room.isPersonal) {
+    if (room.isPersonal) {
       room.password = null;
       room.passwordProtected = false;
-      console.log('🔓 Password removed from room');
+      console.log('🛡️ Personal room updated without shared password');
     } else if (room.isPrivate === false) {
       // If making room public, clear password
       room.password = null;
       room.passwordProtected = false;
       console.log('🔓 Password removed - room is now public');
-    } else if (typeof password === 'string' && password.trim() && room.isPrivate) {
-      // Hash and set new password for private rooms (works even if isPrivate was already true)
+    } else if (typeof password === 'string' && password.trim()) {
       const trimmedPassword = password.trim();
       const hashedPassword = await hashRoomPassword(trimmedPassword);
       room.password = hashedPassword;
       room.passwordProtected = Boolean(hashedPassword);
-      plainTextPassword = trimmedPassword; // Store plain text to return to owner
+      plainTextPassword = trimmedPassword;
       console.log('🔐 Password set for private room');
+    } else if (removePassword) {
+      return res.status(400).json({ error: 'Private rooms require a password. Switch the room to Public to remove the password.' });
+    } else if (!room.password || !room.passwordProtected) {
+      return res.status(400).json({ error: 'Private rooms require a password. Please set a room password.' });
     }
 
     await room.save();

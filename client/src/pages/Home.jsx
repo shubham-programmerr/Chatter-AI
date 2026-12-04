@@ -68,12 +68,19 @@ const Home = () => {
 
   const submitCreateRoom = async (forcePersonal = null) => {
     setError('');
-    setIsCreating(true);
     const personalMode = branding.canCreatePersonalRoom && (forcePersonal !== null ? forcePersonal : isPersonal);
     const privateMode = personalMode ? true : isPrivate;
+    const trimmedPassword = roomPassword.trim();
+
+    if (!personalMode && privateMode && !trimmedPassword) {
+      setError('Private rooms require a password. Please enter a password or PIN.');
+      return;
+    }
+
+    setIsCreating(true);
 
     try {
-      console.log('✨ Creating room with:', { roomName, roomDescription, isPrivate: privateMode, isPersonal: personalMode, hasPassword: !!roomPassword });
+      console.log('✨ Creating room with:', { roomName, roomDescription, isPrivate: privateMode, isPersonal: personalMode, hasPassword: Boolean(trimmedPassword) });
       await axios.post(
         `${API_URL}/rooms`,
         {
@@ -81,7 +88,7 @@ const Home = () => {
           description: roomDescription,
           isPrivate: privateMode,
           isPersonal: personalMode,
-          password: !personalMode && privateMode ? (roomPassword || undefined) : undefined
+          password: !personalMode && privateMode ? trimmedPassword : undefined
         },
         {
           headers: { Authorization: `Bearer ${token}` }
@@ -366,7 +373,7 @@ const Home = () => {
                   <div className="bg-gradient-to-r from-blue-50 to-cyan-50 p-3 md:p-4 rounded-lg border border-blue-200">
                     <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
                       <span>🔐</span>
-                      <span>Room Password (for members to join)</span>
+                      <span>Room Password (Required)</span>
                     </label>
                     <div className="flex gap-2">
                       <input
@@ -374,6 +381,7 @@ const Home = () => {
                         value={roomPassword}
                         onChange={(e) => setRoomPassword(e.target.value)}
                         placeholder="Enter a PIN / password (e.g., 1234)"
+                        required
                         autoComplete="new-password"
                         className="flex-1 min-w-0 border border-blue-300 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-white text-base md:text-sm"
                       />
@@ -388,9 +396,7 @@ const Home = () => {
                       </button>
                     </div>
                     <p className="text-xs text-gray-600 mt-2">
-                      {roomPassword.trim()
-                        ? '✅ Anyone with this password can click 🔐 Join and enter it.'
-                        : '🔒 Leave empty for Owner-Only (Join button stays disabled for others until a password is set).'}
+                      🔑 Required — members with this password can click 🔐 Join and enter it.
                     </p>
                   </div>
                 )}
