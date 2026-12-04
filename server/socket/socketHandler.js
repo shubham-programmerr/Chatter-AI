@@ -9,6 +9,7 @@ const socketHandler = (io) => {
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
   const { checkRoomAccess, filterVisibleUsers } = require('../utils/roomAccess');
   const { sanitizeProfilePicture } = require('../utils/avatarFilter');
+  const { isBotTriggerMessage } = require('../utils/botTrigger');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 
   const USER_CACHE_TTL_MS = 30 * 1000;
@@ -325,7 +326,7 @@ const socketHandler = (io) => {
           !filterResult.isFlagged &&
           !isBot &&
           roomAccessCheck.botConfig?.autoReact &&
-          !content.trim().toLowerCase().startsWith('@bot')
+          !isBotTriggerMessage(content)
         ) {
           maybeAutoReact({ io, roomId, message, botConfig: roomAccessCheck.botConfig }).catch((err) => {
             console.error('❌ Auto-react async error:', err.message);

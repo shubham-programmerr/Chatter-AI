@@ -15,7 +15,7 @@ const BotMessage = ({ message }) => {
         </div>
         <div className="flex-1">
           <div className="flex items-center gap-2 mb-2">
-            <p className="font-bold text-transparent bg-gradient-to-r from-purple-600 to-violet-600 bg-clip-text">ChatterAI Bot</p>
+            <p className="font-bold text-transparent bg-gradient-to-r from-purple-600 to-violet-600 bg-clip-text">Rivo Bot</p>
             <span className="text-xs bg-gradient-to-r from-purple-100 to-violet-100 text-purple-700 px-2.5 py-1 rounded-full font-semibold">⚡ AI</span>
           </div>
           <div className="bg-gradient-to-br from-purple-50 to-violet-50 border border-purple-200 text-gray-900 px-4 py-3 rounded-2xl rounded-tl-sm shadow-sm hover:shadow-md transition-shadow">

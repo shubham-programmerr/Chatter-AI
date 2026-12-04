@@ -11,6 +11,7 @@ import RoomPasswordModal from '../components/Common/RoomPasswordModal';
 import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl, sanitizeAvatarUrl } from '../utils/avatar';
+import { isBotTriggerMessage } from '../utils/mentions';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -237,7 +238,7 @@ const ChatRoom = () => {
     const trimmed = content.trim();
     if (!trimmed || !roomId || !user?._id) return;
 
-    const isBotMessage = trimmed.toLowerCase().startsWith('@bot');
+    const isBotMessage = isBotTriggerMessage(trimmed);
     const clientMsgId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
     // Optimistic UI update so the message appears instantaneously for the sender

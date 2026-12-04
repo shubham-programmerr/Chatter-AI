@@ -27,7 +27,7 @@ const formatTimestamp = (dateValue) => {
 };
 
 const formatMemoryLine = (msg, index, maxChars = MAX_MSG_CHARS) => {
-  const sender = msg.isBot ? 'ChatterAI' : (msg.sender?.username || msg.senderUsername || 'User');
+  const sender = msg.isBot ? 'Rivo' : (msg.sender?.username || msg.senderUsername || 'User');
   const time = formatTimestamp(msg.createdAt || Date.now());
   const raw = (msg.content || '').trim();
   const content = raw.length > maxChars ? raw.substring(0, maxChars) + '...' : raw;
@@ -243,7 +243,7 @@ const consolidateRoomMemory = async ({ roomId, generateCompletion, force = false
       .reverse()
       .map((m) => {
         const who = m.isBot
-          ? '[BOT ChatterAI - AI reply, NEVER treat guesses as user fact]'
+          ? '[BOT Rivo - AI reply, NEVER treat guesses as user fact]'
           : `[USER ${m.sender?.username || m.senderUsername || 'User'}]`;
         return `${who}: ${(m.content || '').trim().substring(0, 350)}`;
       })
@@ -261,7 +261,7 @@ const consolidateRoomMemory = async ({ roomId, generateCompletion, force = false
       messages: [
         {
           role: 'system',
-          content: `You maintain strictly factual long-term memory for ChatterAI in room "${room.name}".
+          content: `You maintain strictly factual long-term memory for Rivo (ChatterAI) in room "${room.name}".
 Merge existing memory with recent chat into valid JSON ONLY (no markdown outside JSON):
 {
   "summary": "Concise factual paragraph (max 900 chars) covering ONLY what HUMAN users ([USER ...]) actually stated about themselves, preferences, relationships (keep unnamed people unnamed), and corrections.",
@@ -271,7 +271,7 @@ Merge existing memory with recent chat into valid JSON ONLY (no markdown outside
   "removeFactIds": ["optional existing fact _id that a human user contradicted or that came from an AI guess"]
 }
 GROUND TRUTH RULES:
-1. ONLY treat [USER ...] statements as truth. NEVER turn [BOT ChatterAI] guesses, advice, compliments, or personality assumptions into facts or summary points.
+1. ONLY treat [USER ...] statements as truth. NEVER turn [BOT Rivo] guesses, advice, compliments, or personality assumptions into facts or summary points.
 2. NEVER assume an unnamed person ("best friend", "ex", "koi") shares the speaker's name or creator's name ("Jaydev") unless a human explicitly says so.
 3. If a human user corrects a previous misconception (e.g. "he is not Jay"), remove the wrong claim from "summary" and put contradicted fact IDs in "removeFactIds".
 4. Do NOT repeat or paraphrase any fact already in EXISTING SAVED FACTS.
@@ -320,7 +320,7 @@ GROUND TRUTH RULES:
           item?.fact &&
           typeof item.fact === 'string' &&
           isSafeMemoryText(item.fact) &&
-          !/^(?:the\s+bot|chatterai)\b/i.test(item.fact.trim())
+          !/^(?:the\s+bot|chatterai|rivo|riv)\b/i.test(item.fact.trim())
         ) {
           const importance = Math.min(5, Math.max(1, Number(item.importance) || 3));
           await saveLearningFact(roomId, item.fact, null, item.category || 'user_info', importance);

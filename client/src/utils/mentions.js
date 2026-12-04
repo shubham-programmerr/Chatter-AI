@@ -1,5 +1,17 @@
 const escapeRegExp = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const EXPLICIT_BOT_TAG_RE = /(?:^|[^A-Za-z0-9_])@(?:bot|rivo|riv)\b/i;
+const NATURAL_BOT_NAME_RE = /\b(?:rivo|riv)\b/i;
+
+/**
+ * Return true when a chat message addresses the AI bot Rivo (`rivo`, `riv`, `@rivo`, `@riv`, or `@bot`).
+ */
+export const isBotTriggerMessage = (text) => {
+  if (typeof text !== 'string' || !text.trim()) return false;
+  const withoutLinksOrEmails = text.replace(/https?:\/\/\S+|\S+@\S+\.\S+/g, ' ');
+  return EXPLICIT_BOT_TAG_RE.test(withoutLinksOrEmails) || NATURAL_BOT_NAME_RE.test(withoutLinksOrEmails);
+};
+
 /**
  * Return other members currently online in the room (deduplicated by _id).
  */
@@ -97,7 +109,7 @@ export const splitMessageWithMentions = (content, knownUsernames = [], currentUs
 
   const normalizedNames = Array.from(
     new Set(
-      ['bot', currentUsername, ...(knownUsernames || [])]
+      ['rivo', 'riv', 'bot', currentUsername, ...(knownUsernames || [])]
         .filter((n) => typeof n === 'string' && n.trim().length > 0)
         .map((n) => n.trim())
     )
@@ -129,7 +141,7 @@ export const splitMessageWithMentions = (content, knownUsernames = [], currentUs
     segments.push({
       text: token,
       isMention: true,
-      isBot: mentionedName === 'bot',
+      isBot: mentionedName === 'bot' || mentionedName === 'rivo' || mentionedName === 'riv',
       isSelf: Boolean(selfLower && mentionedName === selfLower)
     });
 

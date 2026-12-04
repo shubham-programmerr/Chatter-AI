@@ -67,7 +67,7 @@ const ChatWindow = ({
   const showBotOption = useMemo(() => {
     if (!showMentionMenu) return false;
     const query = isTypingMention ? activeMention.query.trim().toLowerCase() : '';
-    return !query || 'bot'.includes(query) || 'chatterai'.includes(query);
+    return !query || 'rivo'.includes(query) || 'riv'.includes(query) || 'bot'.includes(query) || 'ai'.includes(query) || 'chatterai'.includes(query);
   }, [showMentionMenu, isTypingMention, activeMention]);
 
   const suggestionItems = useMemo(() => {
@@ -81,9 +81,9 @@ const ChatWindow = ({
       items.push({
         type: 'bot',
         key: '__bot__',
-        username: 'bot',
-        label: 'ChatterAI 🤖',
-        subtitle: 'Ask AI bot'
+        username: 'rivo',
+        label: 'Rivo 🤖',
+        subtitle: 'Or just say "rivo" / "riv" / @bot'
       });
     }
     return items;
@@ -305,7 +305,7 @@ const ChatWindow = ({
                         )}
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-semibold truncate">
-                            @{item.username}
+                            {item.type === 'bot' ? item.label : `@${item.username}`}
                           </p>
                           <p className="text-xs text-gray-500 truncate">
                             {item.type === 'bot' ? item.subtitle : '● Online in room'}
@@ -353,7 +353,7 @@ const ChatWindow = ({
                   setTimeout(scrollToBottom, 120);
                 }
               }}
-              placeholder="Type a message or @ to mention..."
+              placeholder="Message, @mention, or say riv / rivo..."
               className="flex-1 min-w-0 border border-gray-300 rounded-full px-3.5 md:px-4 py-2 md:py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm"
             />
             <button
@@ -364,7 +364,7 @@ const ChatWindow = ({
             </button>
           </div>
           <p className="text-sm md:text-xs text-gray-500 flex items-center gap-1 px-1 hidden md:flex">
-            <span>💡</span> <span className="hidden lg:inline">Tip: Type @ to mention online members or @bot for AI assistance</span>
+            <span>💡</span> <span className="hidden lg:inline">Tip: Say &quot;rivo&quot; / &quot;riv&quot; to talk to AI, or type @ to mention online members</span>
           </p>
         </form>
       </div>

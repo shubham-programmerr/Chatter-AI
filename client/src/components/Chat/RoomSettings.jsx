@@ -328,7 +328,7 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
           <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-4 rounded-lg border border-indigo-200 space-y-3">
             <p className="text-sm font-bold text-indigo-800 flex items-center gap-2">
               <span>🤖</span>
-              <span>ChatterAI Room Powers</span>
+              <span>Rivo AI Room Powers</span>
             </p>
             <label className="flex items-center gap-3 cursor-pointer">
               <input

@@ -200,7 +200,7 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
     case 'clear_persona': {
       room.botConfig.customPersona = '';
       await room.save();
-      return `✅ Cleared custom room style for #${room.name}. Back to default ChatterAI style.`;
+      return `✅ Cleared custom room style for #${room.name}. Back to default Rivo style.`;
     }
 
     case 'summarize': {
@@ -222,7 +222,7 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
       const transcript = recentMessages
         .reverse()
         .map((m) => {
-          const author = m.isBot ? 'ChatterAI' : (m.sender?.username || m.senderUsername || 'User');
+          const author = m.isBot ? 'Rivo' : (m.sender?.username || m.senderUsername || 'User');
           return `${author}: ${m.content.substring(0, 350)}`;
         })
         .join('\n');
@@ -254,17 +254,17 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
       const cfg = room.botConfig || {};
       const rollingActive = Boolean(roomWithMemory?.botMemory?.summary);
       return [
-        `🤖 **ChatterAI Powers in #${room.name}:**`,
+        `🤖 **Rivo Powers in #${room.name}:**`,
         `• 👋 Auto-Welcome on join: ${cfg.autoWelcome ? 'ON' : 'OFF'}${cfg.welcomeMessage ? ` ("${cfg.welcomeMessage}")` : ''}`,
         `• 😊 Auto-React to messages: ${cfg.autoReact ? 'ON' : 'OFF'}`,
         `• 🎭 Custom style/persona: ${cfg.customPersona ? `"${cfg.customPersona}"` : 'Default'}`,
         `• 🧠 Memory: 25 recent messages + older keyword recall + ${factsCount} learned fact(s)${rollingActive ? ' + rolling summary active' : ''}`,
         '',
-        '**Commands (owner/admin for settings):**',
-        '• `@bot welcome everyone who joins` / `@bot stop welcoming`',
-        '• `@bot enable auto react` / `@bot disable auto react`',
-        '• `@bot always reply in Hindi` / `@bot clear persona`',
-        '• `@bot remember <fact>` • `@bot summarize`'
+        '**Commands (owner/admin for settings — works with "rivo", "riv", @rivo, or @bot):**',
+        '• `rivo welcome everyone who joins` / `rivo stop welcoming`',
+        '• `rivo enable auto react` / `rivo disable auto react`',
+        '• `rivo always reply in Hindi` / `rivo clear persona`',
+        '• `rivo remember <fact>` • `rivo summarize`'
       ].join('\n');
     }
 
@@ -320,7 +320,7 @@ const sendAutoWelcome = async ({ io, room, user }) => {
             messages: [
               {
                 role: 'system',
-                content: `You are ChatterAI welcoming a user who just joined chat room #${room.name}. Write 1 short, friendly welcome sentence addressed to ${username}. If the room style asks for Hinglish, write conversational Hindi in Roman/English script (not Devanagari).${personaNote}`
+                content: `You are Rivo (also called Riv), the friendly ChatterAI assistant welcoming a user who just joined chat room #${room.name}. Write 1 short, friendly welcome sentence addressed to ${username}. If the room style asks for Hinglish, write conversational Hindi in Roman/English script (not Devanagari).${personaNote}`
               },
               { role: 'user', content: `${username} joined #${room.name}. Welcome them!` }
             ]
@@ -330,21 +330,21 @@ const sendAutoWelcome = async ({ io, room, user }) => {
         }
       }
       if (!welcomeText) {
-        welcomeText = `👋 Welcome to #${room.name}, ${username}! Glad you're here—feel free to say hi or mention @bot anytime.`;
+        welcomeText = `👋 Welcome to #${room.name}, ${username}! Glad you're here—just say "hi riv" or @rivo anytime to chat with me.`;
       }
     }
 
     const botMessage = await Message.create({
       room: roomId,
       sender: null,
-      senderUsername: 'ChatterAI 🤖',
+      senderUsername: 'Rivo 🤖',
       content: welcomeText,
       isBot: true
     });
 
     io.to(roomId).emit('messageReceived', {
       ...botMessage.toObject(),
-      username: 'ChatterAI 🤖'
+      username: 'Rivo 🤖'
     });
   } catch (error) {
     console.error('❌ Auto-welcome error:', error.message);

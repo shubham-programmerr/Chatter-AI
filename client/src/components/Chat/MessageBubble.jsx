@@ -12,7 +12,7 @@ const getReactionCount = (reaction) =>
 
 const getReactionTooltip = (reaction) => {
   const names = [];
-  if (reaction.botReacted) names.push('ChatterAI 🤖');
+  if (reaction.botReacted) names.push('Rivo 🤖');
   if (Array.isArray(reaction.users)) {
     reaction.users.filter(Boolean).forEach((u) => {
       if (u.username) names.push(u.username);
@@ -126,7 +126,7 @@ const MessageBubble = ({
             </div>
           </div>
           <div className="flex flex-col w-full min-w-0">
-            <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">ChatterAI</p>
+            <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">Rivo</p>
             <div
               className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 px-3.5 py-2 rounded-2xl rounded-tl-sm shadow-sm border ${
                 mentionsMe ? 'border-amber-300 ring-1 ring-amber-200' : 'border-purple-100'
