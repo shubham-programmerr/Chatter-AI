@@ -17,17 +17,16 @@ const RoomList = ({ rooms, currentRoomId, onJoinRoom }) => {
   }, [rooms, showAll]);
 
   const canJoinRoom = (room) => {
-    // Public rooms - everyone can join
-    if (!room.isPrivate) return true;
+    // Public rooms and password-protected private rooms are joinable
+    if (!room.isPrivate || room.passwordProtected || user?.isAdmin) return true;
 
-    // Private rooms - only owner can join (or anyone if they know the password)
     const isOwner = room.owner?._id === user?._id || room.owner?.toString?.() === user?._id;
-    return isOwner;
+    const isMember = Array.isArray(room.users) && room.users.some((u) => (u._id || u)?.toString?.() === user?._id);
+    return isOwner || isMember;
   };
 
   const handleRoomClick = (room) => {
     if (canJoinRoom(room)) {
-      // If room is password protected, pass that flag to the join handler
       if (onJoinRoom) {
         onJoinRoom(room._id, room.passwordProtected);
       } else {
@@ -60,7 +59,7 @@ const RoomList = ({ rooms, currentRoomId, onJoinRoom }) => {
                       ? 'text-gray-700 hover:bg-gray-100 group'
                       : 'text-gray-500 cursor-not-allowed bg-gray-50'
                   }`}
-                  title={!canJoin ? 'Private room - Owner only' : ''}
+                  title={!canJoin ? 'Private room (owner only - no password set)' : room.passwordProtected ? 'Password protected' : ''}
                 >
                   <div className="flex items-center gap-1 md:gap-1.5">
                     <p className={`font-semibold truncate flex-1 text-sm ${

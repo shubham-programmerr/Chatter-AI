@@ -5,6 +5,7 @@ import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl } from '../utils/avatar';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
+import RoomPasswordModal from '../components/Common/RoomPasswordModal';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -17,6 +18,8 @@ const Home = () => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isPersonal, setIsPersonal] = useState(false);
   const [roomPassword, setRoomPassword] = useState('');
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
+  const [passwordModal, setPasswordModal] = useState(null);
   const branding = getCustomBranding(user?.email);
 
   useEffect(() => {
@@ -108,42 +111,61 @@ const Home = () => {
     await submitCreateRoom();
   };
 
-  const handleJoinRoom = async (roomId, passwordProtected = false) => {
+  const submitJoinRoom = async (roomId, password = '') => {
+    await axios.post(
+      `${API_URL}/rooms/${roomId}/join`,
+      { password },
+      {
+        headers: { Authorization: `Bearer ${token}` }
+      }
+    );
+    navigate(`/chat/${roomId}`);
+  };
+
+  const handleJoinRoom = async (roomId, passwordProtected = false, roomTitle = '') => {
     try {
       setError('');
 
-      let password = '';
-      // If room is password protected, ask for password, unless user is an admin
+      // If room is password protected, open the in-page password prompt unless admin
       if (passwordProtected && !user?.isAdmin) {
-        password = prompt('🔐 This room is password protected.\nPlease enter the password:');
-        if (password === null) {
-          // User clicked cancel
-          return;
-        }
-        if (password.trim() === '') {
-          setError('Password cannot be empty');
-          return;
-        }
+        setPasswordModal({
+          roomId,
+          roomName: roomTitle,
+          error: '',
+          submitting: false
+        });
+        return;
       }
 
-      await axios.post(
-        `${API_URL}/rooms/${roomId}/join`,
-        { password },
-        {
-          headers: { Authorization: `Bearer ${token}` }
-        }
-      );
-      navigate(`/chat/${roomId}`);
+      await submitJoinRoom(roomId, '');
     } catch (err) {
       const errorMsg = err.response?.data?.error || 'Failed to join room';
-      
-      // If error suggests room settings changed, refresh rooms list and retry
+
       if (err.response?.status === 404) {
         await fetchRooms();
       }
-      
+
       setError(errorMsg);
       console.error('Failed to join room', errorMsg, err);
+    }
+  };
+
+  const handlePasswordModalSubmit = async (enteredPassword) => {
+    if (!passwordModal) return;
+    setPasswordModal((prev) => (prev ? { ...prev, error: '', submitting: true } : prev));
+
+    try {
+      await submitJoinRoom(passwordModal.roomId, enteredPassword);
+      setPasswordModal(null);
+    } catch (err) {
+      const errorMsg = err.response?.data?.error || 'Incorrect password. Access denied.';
+      if (err.response?.status === 404) {
+        await fetchRooms();
+        setPasswordModal(null);
+        setError(errorMsg);
+        return;
+      }
+      setPasswordModal((prev) => (prev ? { ...prev, error: errorMsg, submitting: false } : prev));
     }
   };
 
@@ -344,17 +366,31 @@ const Home = () => {
                   <div className="bg-gradient-to-r from-blue-50 to-cyan-50 p-3 md:p-4 rounded-lg border border-blue-200">
                     <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
                       <span>🔐</span>
-                      <span>Room Password (Optional)</span>
+                      <span>Room Password (for members to join)</span>
                     </label>
-                    <input
-                      type="password"
-                      value={roomPassword}
-                      onChange={(e) => setRoomPassword(e.target.value)}
-                      placeholder="Enter a PIN code (e.g., 1234)"
-                      className="w-full border border-blue-300 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-white text-base md:text-sm"
-                    />
+                    <div className="flex gap-2">
+                      <input
+                        type={showCreatePassword ? 'text' : 'password'}
+                        value={roomPassword}
+                        onChange={(e) => setRoomPassword(e.target.value)}
+                        placeholder="Enter a PIN / password (e.g., 1234)"
+                        autoComplete="new-password"
+                        className="flex-1 min-w-0 border border-blue-300 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-white text-base md:text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCreatePassword((prev) => !prev)}
+                        className="px-3 py-2 border border-blue-300 rounded-lg bg-white hover:bg-blue-50 text-sm text-gray-700 flex-shrink-0"
+                        title={showCreatePassword ? 'Hide password' : 'Show password'}
+                        aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showCreatePassword ? '🙈' : '👁️'}
+                      </button>
+                    </div>
                     <p className="text-xs text-gray-600 mt-2">
-                      💡 Leave empty for no password protection
+                      {roomPassword.trim()
+                        ? '✅ Anyone with this password can click 🔐 Join and enter it.'
+                        : '🔒 Leave empty for Owner-Only (Join button stays disabled for others until a password is set).'}
                     </p>
                   </div>
                 )}
@@ -403,90 +439,89 @@ const Home = () => {
             ) : (
               <>
                 <div className="space-y-3 md:space-y-4">
-                  {rooms.map((room) => (
-                    <div
-                      key={room._id}
-                      className="bg-white rounded-2xl shadow-md hover:shadow-xl transition border border-gray-200 hover:border-blue-300 p-4 md:p-6 group"
-                    >
-                      <div className="flex items-start justify-between mb-3 gap-2">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="text-lg md:text-xl font-bold text-gray-800 group-hover:text-blue-600 transition truncate">
-                              #{room.name}
-                            </h3>
-                            {room.isPersonal ? (
-                              <span className="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full" title="Personal room - strictly private">
-                                🛡️ Personal
-                              </span>
-                            ) : room.isPrivate ? (
-                              <span className="text-lg" title="Private room">🔒</span>
-                            ) : null}
-                          </div>
-                          <p className="text-gray-500 text-xs md:text-sm mt-1">
-                            👤 <span className="font-semibold">{room.owner?.username || 'Unknown'}</span>
-                          </p>
-                          {room.description && (
-                            <p className="text-gray-600 mt-2 text-xs md:text-sm leading-relaxed line-clamp-2">{room.description}</p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-100 gap-2 flex-wrap">
-                        <div className="flex items-center gap-2 md:gap-3 text-gray-600 flex-wrap">
-                          <div className="flex items-center gap-2">
-                            <span className="text-lg">👥</span>
-                            <span className="text-xs md:text-sm font-medium">
-                              {room.users.length} member{room.users.length !== 1 ? 's' : ''}
-                            </span>
-                          </div>
-                          {room.isPrivate && !room.users.some(u => u._id === user?._id) && (
-                            <div className="flex items-center gap-1 text-red-600 text-xs font-semibold bg-red-50 px-2 py-1 rounded">
-                              <span>🔐</span>
-                              <span>Private</span>
+                  {rooms.map((room) => {
+                    const isOwner = room.owner?._id === user?._id || room.owner?.toString?.() === user?._id;
+                    const isMember = room.users.some((u) => u._id === user?._id);
+                    const canEnterDirectly = isOwner || isMember || user?.isAdmin;
+                    const isLockedPrivate = room.isPrivate && !room.passwordProtected && !canEnterDirectly;
+
+                    return (
+                      <div
+                        key={room._id}
+                        className="bg-white rounded-2xl shadow-md hover:shadow-xl transition border border-gray-200 hover:border-blue-300 p-4 md:p-6 group"
+                      >
+                        <div className="flex items-start justify-between mb-3 gap-2">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h3 className="text-lg md:text-xl font-bold text-gray-800 group-hover:text-blue-600 transition truncate">
+                                #{room.name}
+                              </h3>
+                              {room.isPersonal ? (
+                                <span className="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full" title="Personal room - strictly private">
+                                  🛡️ Personal
+                                </span>
+                              ) : room.isPrivate ? (
+                                <span className="text-lg" title={room.passwordProtected ? 'Password-protected private room' : 'Private room'}>🔒</span>
+                              ) : null}
                             </div>
-                          )}
+                            <p className="text-gray-500 text-xs md:text-sm mt-1">
+                              👤 <span className="font-semibold">{room.owner?.username || 'Unknown'}</span>
+                            </p>
+                            {room.description && (
+                              <p className="text-gray-600 mt-2 text-xs md:text-sm leading-relaxed line-clamp-2">{room.description}</p>
+                            )}
+                          </div>
                         </div>
-                        <button
-                          onClick={() => {
-                            const isOwner = room.owner?._id === user?._id || room.owner?.toString?.() === user?._id;
-                            const isMember = room.users.some(u => u._id === user?._id);
-                            
-                            if (isOwner || isMember || user?.isAdmin) {
-                              navigate(`/chat/${room._id}`);
-                            } else {
-                              handleJoinRoom(room._id, room.passwordProtected);
+                        <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-100 gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 md:gap-3 text-gray-600 flex-wrap">
+                            <div className="flex items-center gap-2">
+                              <span className="text-lg">👥</span>
+                              <span className="text-xs md:text-sm font-medium">
+                                {room.users.length} member{room.users.length !== 1 ? 's' : ''}
+                              </span>
+                            </div>
+                            {room.isPrivate && !isMember && (
+                              room.passwordProtected ? (
+                                <div className="flex items-center gap-1 text-blue-700 text-xs font-semibold bg-blue-50 px-2 py-1 rounded">
+                                  <span>🔐</span>
+                                  <span>Password Protected</span>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1 text-red-600 text-xs font-semibold bg-red-50 px-2 py-1 rounded">
+                                  <span>🔒</span>
+                                  <span>Owner Only</span>
+                                </div>
+                              )
+                            )}
+                          </div>
+                          <button
+                            onClick={() => {
+                              if (canEnterDirectly) {
+                                navigate(`/chat/${room._id}`);
+                              } else {
+                                handleJoinRoom(room._id, room.passwordProtected, room.name);
+                              }
+                            }}
+                            disabled={isLockedPrivate}
+                            className={`text-white px-4 md:px-6 py-1.5 md:py-2 rounded-lg transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-xs md:text-sm flex-shrink-0 ${
+                              isLockedPrivate
+                                ? 'bg-gray-400 cursor-not-allowed opacity-50'
+                                : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700'
+                            }`}
+                            title={
+                              isLockedPrivate
+                                ? 'Private room with no password set (owner only)'
+                                : room.passwordProtected && !canEnterDirectly
+                                ? 'Enter room password to join'
+                                : ''
                             }
-                          }}
-                          disabled={
-                            room.isPrivate && 
-                            !room.users.some(u => u._id === user?._id) && 
-                            !room.passwordProtected &&
-                            (room.owner?._id !== user?._id && room.owner?.toString?.() !== user?._id) &&
-                            !user?.isAdmin
-                          }
-                          className={`text-white px-4 md:px-6 py-1.5 md:py-2 rounded-lg transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-xs md:text-sm flex-shrink-0 ${
-                            room.isPrivate && 
-                            !room.users.some(u => u._id === user?._id) && 
-                            !room.passwordProtected &&
-                            (room.owner?._id !== user?._id && room.owner?.toString?.() !== user?._id) &&
-                            !user?.isAdmin
-                              ? 'bg-gray-400 cursor-not-allowed opacity-50'
-                              : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700'
-                          }`}
-                          title={
-                            room.isPrivate && 
-                            !room.users.some(u => u._id === user?._id) && 
-                            !room.passwordProtected &&
-                            (room.owner?._id !== user?._id && room.owner?.toString?.() !== user?._id) &&
-                            !user?.isAdmin
-                              ? 'Private room - owner only'
-                              : room.passwordProtected ? 'Password protected - enter password to join' : ''
-                          }
-                        >
-                          {room.users.some(u => u._id === user?._id) || user?.isAdmin ? 'Enter' : room.passwordProtected ? '🔐 Join' : 'Join'}
-                        </button>
+                          >
+                            {canEnterDirectly ? 'Enter' : room.passwordProtected ? '🔐 Join' : 'Join'}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Pagination Controls */}
@@ -541,6 +576,17 @@ const Home = () => {
           </div>
         </div>
       </main>
+
+      <RoomPasswordModal
+        isOpen={Boolean(passwordModal)}
+        title={`🔐 Join #${passwordModal?.roomName || 'Room'}`}
+        subtitle="Enter the room password shared by the room owner."
+        confirmLabel="Unlock & Join"
+        error={passwordModal?.error || ''}
+        submitting={Boolean(passwordModal?.submitting)}
+        onSubmit={handlePasswordModalSubmit}
+        onClose={() => setPasswordModal(null)}
+      />
     </div>
   );
 };

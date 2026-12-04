@@ -77,10 +77,17 @@ router.get('/:id', authMiddleware, async (req, res) => {
     const access = await checkRoomAccess(room, req.userId);
     if (!access.allowed) {
       console.warn(`🚨 SECURITY: Unauthorized room access attempt by ${req.userId} to room ${room._id}`);
+      const requiresPassword = Boolean(!room.isPersonal && room.passwordProtected);
       return res.status(403).json({
         error: room.isPersonal
           ? 'Access denied. This is a personal room.'
-          : 'Access denied. You must join this private room first.'
+          : requiresPassword
+          ? 'This room is password protected. Please enter the password to join.'
+          : 'Access denied. You must join this private room first.',
+        requiresPassword,
+        isPrivate: Boolean(room.isPrivate),
+        isPersonal: Boolean(room.isPersonal),
+        roomName: room.isPersonal ? undefined : room.name
       });
     }
 
@@ -107,9 +114,9 @@ router.post('/', authMiddleware, async (req, res) => {
     let hashedPassword = null;
     let passwordProtected = false;
     
-    if (!personalRoom && privateRoom && password) {
+    if (!personalRoom && privateRoom && typeof password === 'string' && password.trim()) {
       hashedPassword = await hashRoomPassword(password);
-      passwordProtected = true;
+      passwordProtected = Boolean(hashedPassword);
     }
 
     const creator = await User.findById(req.userId).select('isAdmin').lean();
@@ -272,21 +279,22 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     // Handle password changes
     let plainTextPassword = null;
-    if (removePassword) {
+    if (removePassword || room.isPersonal) {
       room.password = null;
       room.passwordProtected = false;
       console.log('🔓 Password removed from room');
-    } else if (isPrivate === false) {
+    } else if (room.isPrivate === false) {
       // If making room public, clear password
       room.password = null;
       room.passwordProtected = false;
       console.log('🔓 Password removed - room is now public');
-    } else if (password && isPrivate) {
-      // Hash and set new password for private rooms
-      const hashedPassword = await hashRoomPassword(password);
+    } else if (typeof password === 'string' && password.trim() && room.isPrivate) {
+      // Hash and set new password for private rooms (works even if isPrivate was already true)
+      const trimmedPassword = password.trim();
+      const hashedPassword = await hashRoomPassword(trimmedPassword);
       room.password = hashedPassword;
-      room.passwordProtected = true;
-      plainTextPassword = password; // Store plain text to return to owner
+      room.passwordProtected = Boolean(hashedPassword);
+      plainTextPassword = trimmedPassword; // Store plain text to return to owner
       console.log('🔐 Password set for private room');
     }
 

@@ -3,13 +3,14 @@ const bcrypt = require('bcryptjs');
 // Hash a room password
 const hashRoomPassword = async (password) => {
   try {
-    if (!password || password.trim().length === 0) {
+    const raw = password.toString();
+    if (!raw || raw.trim().length === 0) {
       return null;
     }
 
     console.log('🔐 Hashing room password');
     const salt = await bcrypt.genSalt(10);
-    const hashed = await bcrypt.hash(password.toString(), salt);
+    const hashed = await bcrypt.hash(raw.trim(), salt);
     console.log('✅ Password hashed');
     return hashed;
   } catch (error) {
@@ -25,8 +26,12 @@ const verifyRoomPassword = async (enteredPassword, hashedPassword) => {
       return false;
     }
 
+    const candidate = enteredPassword.toString();
     console.log('🔐 Verifying room password');
-    const isMatch = await bcrypt.compare(enteredPassword.toString(), hashedPassword);
+    let isMatch = await bcrypt.compare(candidate, hashedPassword);
+    if (!isMatch && candidate.trim() !== candidate) {
+      isMatch = await bcrypt.compare(candidate.trim(), hashedPassword);
+    }
     console.log(isMatch ? '✅ Password verified' : '❌ Password incorrect');
     return isMatch;
   } catch (error) {

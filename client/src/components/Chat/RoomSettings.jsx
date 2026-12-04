@@ -31,6 +31,7 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [savedPassword, setSavedPassword] = useState('');
   const [showSavedPassword, setShowSavedPassword] = useState(false);
+  const [removePassword, setRemovePassword] = useState(false);
 
   // Load password from localStorage when component mounts or room changes
   useEffect(() => {
@@ -71,23 +72,28 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
         }
       };
 
-      // Only send password if it's been changed and is not empty
-      if (formData.roomPassword) {
-        updateData.password = formData.roomPassword;
+      const trimmedPassword = formData.roomPassword.trim();
+
+      if (removePassword && (!formData.isPrivate || !trimmedPassword)) {
+        updateData.removePassword = true;
+      }
+
+      // Only send password if non-empty
+      if (trimmedPassword) {
+        updateData.password = trimmedPassword;
       }
 
       // If making room public, remove password
       if (!formData.isPrivate && room.isPrivate) {
         updateData.password = null;
+        updateData.removePassword = true;
       }
 
-      // Handle password changes
-      if (!formData.isPrivate) {
-        // Clear password from localStorage when making room public
+      // Sync stored owner password hint cleanly
+      if (!formData.isPrivate || (removePassword && !trimmedPassword)) {
         localStorage.removeItem(`room_password_${room._id}`);
-      } else if (formData.roomPassword) {
-        // Store password in localStorage
-        localStorage.setItem(`room_password_${room._id}`, formData.roomPassword);
+      } else if (trimmedPassword) {
+        localStorage.setItem(`room_password_${room._id}`, trimmedPassword);
       }
 
       const response = await axios.put(
@@ -98,21 +104,18 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
         }
       );
 
-      // Save the password so user can see it after saving
-      if (formData.roomPassword) {
+      if (trimmedPassword && response.data.isPrivate) {
         onUpdate(response.data);
-        setSavedPassword(formData.roomPassword);
+        setSavedPassword(trimmedPassword);
         setShowSavedPassword(true);
-        // Store password in localStorage for persistence
-        localStorage.setItem(`room_password_${room._id}`, formData.roomPassword);
-        // Auto close after 8 seconds to give user time to copy
+        setRemovePassword(false);
+        localStorage.setItem(`room_password_${room._id}`, trimmedPassword);
         setTimeout(() => {
           onClose();
         }, 8000);
       } else {
         setSuccess('✅ Room settings updated successfully!');
         onUpdate(response.data);
-        // Close after 2 seconds if no password
         setTimeout(() => {
           onClose();
         }, 2000);
@@ -299,21 +302,43 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
             <div className="bg-gradient-to-r from-blue-50 to-cyan-50 p-4 rounded-lg border border-blue-200">
               <label className="block text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
                 <span>🔐</span>
-                <span>Room Password (Optional)</span>
+                <span>Room Password (for members to join)</span>
               </label>
               <input
                 type="text"
                 name="roomPassword"
                 value={formData.roomPassword}
-                onChange={handleChange}
-                placeholder="Enter a PIN (e.g., 1234) or leave empty"
+                onChange={(e) => {
+                  if (removePassword) setRemovePassword(false);
+                  handleChange(e);
+                }}
+                placeholder="Enter a PIN / password (e.g., 1234)"
                 autoComplete="off"
                 spellCheck="false"
                 className="w-full border border-blue-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-white text-sm font-semibold"
               />
               <p className="text-xs text-gray-600 mt-2">
-                💡 Leave empty for no password, or set a PIN that users must enter to join
+                {room.passwordProtected && !removePassword
+                  ? '💡 Leave blank to keep existing password, enter a new one to change it, or click Remove Password below.'
+                  : '💡 Set a PIN/password so other members can click 🔐 Join and enter it. Leaving empty locks Join to owner only.'}
               </p>
+              {room.passwordProtected && !removePassword && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRemovePassword(true);
+                    setFormData((prev) => ({ ...prev, roomPassword: '' }));
+                  }}
+                  className="mt-2 text-xs text-red-600 hover:text-red-700 font-semibold underline"
+                >
+                  🔓 Remove existing password (make owner-only)
+                </button>
+              )}
+              {removePassword && (
+                <p className="mt-2 text-xs text-amber-700 font-semibold">
+                  ⚠️ Password will be removed when you click Save Changes.
+                </p>
+              )}
             </div>
           )}
 
@@ -381,9 +406,11 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
               <p>👥 Members: <span className="font-semibold">{room.users?.length || 0}</span></p>
               <p>🔑 Owner: <span className="font-semibold">{room.owner?.username || 'Unknown'}</span></p>
               <p>📅 Created: <span className="font-semibold">{new Date(room.createdAt).toLocaleDateString()}</span></p>
-              {(room.passwordProtected || formData.isPrivate) && (
-                <p>🔐 Status: <span className="font-semibold text-blue-600">Password Protected</span></p>
-              )}
+              {(room.passwordProtected && !removePassword) || formData.roomPassword.trim() ? (
+                <p>🔐 Status: <span className="font-semibold text-blue-600">Password Protected (members enter password to join)</span></p>
+              ) : formData.isPrivate ? (
+                <p>🔒 Status: <span className="font-semibold text-amber-600">Owner-Only Private (no password set — set one above to let members join)</span></p>
+              ) : null}
               {formData.isPrivate && formData.roomPassword && (
                 <div className="mt-3 pt-3 border-t border-gray-300 bg-gradient-to-r from-green-50 to-green-100 p-3 rounded border border-green-300">
                   <p className="text-xs font-bold text-green-800 mb-2">🔐 Current Password:</p>

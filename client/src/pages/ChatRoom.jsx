@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import useSocket from '../hooks/useSocket';
@@ -7,6 +7,7 @@ import ChatWindow from '../components/Chat/ChatWindow';
 import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
+import RoomPasswordModal from '../components/Common/RoomPasswordModal';
 import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl, sanitizeAvatarUrl } from '../utils/avatar';
@@ -35,6 +36,9 @@ const ChatRoom = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
+  const [passwordGate, setPasswordGate] = useState(null);
+  const [privacyPasswordModal, setPrivacyPasswordModal] = useState(false);
+  const [privacyModalError, setPrivacyModalError] = useState('');
   const initialProfilesRef = useRef({});
   const branding = getCustomBranding(user?.email);
 
@@ -53,60 +57,72 @@ const ChatRoom = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewProfile]);
 
-  // Fetch room details and messages in parallel
-  useEffect(() => {
+  const fetchData = useCallback(async () => {
     if (!roomId || !token) return;
+    try {
+      const headers = { Authorization: `Bearer ${token}` };
+      const [currentRoomRes, messagesRes] = await Promise.all([
+        axios.get(`${API_URL}/rooms/${roomId}`, { headers }),
+        axios.get(`${API_URL}/messages/room/${roomId}?compact=1`, { headers })
+      ]);
+      setPasswordGate(null);
+      setRoom(currentRoomRes.data);
 
-    const fetchData = async () => {
-      try {
-        const headers = { Authorization: `Bearer ${token}` };
-        const [currentRoomRes, messagesRes] = await Promise.all([
-          axios.get(`${API_URL}/rooms/${roomId}`, { headers }),
-          axios.get(`${API_URL}/messages/room/${roomId}?compact=1`, { headers })
-        ]);
-        setRoom(currentRoomRes.data);
-
-        const data = messagesRes.data;
-        if (Array.isArray(data)) {
-          setMessages(data);
-        } else {
-          const profiles = data.profiles || {};
-          initialProfilesRef.current = profiles;
-          const hydrated = (data.messages || []).map((msg) => {
-            const senderId = msg.sender?._id;
-            if (!senderId || !profiles[senderId]) return msg;
-            return {
-              ...msg,
-              sender: { ...msg.sender, ...profiles[senderId] }
-            };
-          });
-          setMessages(hydrated);
-        }
-
-        setLoading(false);
-      } catch (error) {
-        console.error('Failed to fetch data', error);
-        setLoading(false);
+      const data = messagesRes.data;
+      if (Array.isArray(data)) {
+        setMessages(data);
+      } else {
+        const profiles = data.profiles || {};
+        initialProfilesRef.current = profiles;
+        const hydrated = (data.messages || []).map((msg) => {
+          const senderId = msg.sender?._id;
+          if (!senderId || !profiles[senderId]) return msg;
+          return {
+            ...msg,
+            sender: { ...msg.sender, ...profiles[senderId] }
+          };
+        });
+        setMessages(hydrated);
       }
-    };
 
-    fetchData();
+      setLoading(false);
+    } catch (error) {
+      if (error.response?.status === 403 && error.response?.data?.requiresPassword) {
+        setPasswordGate({
+          roomName: error.response.data.roomName || 'Private Room',
+          error: '',
+          submitting: false
+        });
+      } else {
+        console.error('Failed to fetch data', error);
+      }
+      setLoading(false);
+    }
   }, [roomId, token]);
 
-  // Join room via socket
+  // Fetch room details and messages in parallel
   useEffect(() => {
-    if (isConnected && roomId && user?._id) {
+    setLoading(true);
+    setRoom(null);
+    setPasswordGate(null);
+    fetchData();
+  }, [fetchData]);
+
+  // Join room via socket once authorized room data is loaded
+  useEffect(() => {
+    const authorizedRoomId = room?._id;
+    if (isConnected && authorizedRoomId && roomId && user?._id) {
       console.log('🔗 Joining room:', { roomId, userId: user._id, isConnected });
       joinRoom(roomId, user._id);
     }
 
     return () => {
-      if (user?._id) {
+      if (authorizedRoomId && user?._id) {
         console.log('🔓 Leaving room:', { roomId, userId: user._id });
         leaveRoom(roomId, user._id);
       }
     };
-  }, [isConnected, roomId, user?._id, joinRoom, leaveRoom]);
+  }, [isConnected, room?._id, roomId, user?._id, joinRoom, leaveRoom]);
 
   // Listen for new messages (reconciling optimistic pending sends seamlessly)
   useEffect(() => {
@@ -257,26 +273,61 @@ const ChatRoom = () => {
     room && (room.owner?._id === user?._id || room.owner?.toString?.() === user?._id || user?.isAdmin)
   );
 
-  const handleTogglePrivacy = async () => {
-    if (!canManageRoom) return;
-
+  const applyPrivacyUpdate = async (nextPrivate, password = '') => {
     setTogglingPrivacy(true);
+    setPrivacyModalError('');
     try {
+      const payload = { isPrivate: nextPrivate };
+      if (nextPrivate && password) {
+        payload.password = password;
+        localStorage.setItem(`room_password_${roomId}`, password);
+      } else if (!nextPrivate) {
+        localStorage.removeItem(`room_password_${roomId}`);
+      }
+
       const response = await axios.put(
         `${API_URL}/rooms/${roomId}`,
-        {
-          isPrivate: !room.isPrivate
-        },
+        payload,
         {
           headers: { Authorization: `Bearer ${token}` }
         }
       );
       setRoom(response.data);
+      setPrivacyPasswordModal(false);
       console.log('✅ Room privacy updated:', response.data.isPrivate ? 'Private' : 'Public');
     } catch (error) {
+      const msg = error.response?.data?.error || 'Failed to update privacy';
+      setPrivacyModalError(msg);
       console.error('❌ Failed to toggle privacy:', error);
     } finally {
       setTogglingPrivacy(false);
+    }
+  };
+
+  const handleTogglePrivacy = async () => {
+    if (!canManageRoom) return;
+    if (!room.isPrivate) {
+      setPrivacyModalError('');
+      setPrivacyPasswordModal(true);
+      return;
+    }
+    await applyPrivacyUpdate(false);
+  };
+
+  const handlePasswordGateSubmit = async (enteredPassword) => {
+    if (!passwordGate) return;
+    setPasswordGate((prev) => (prev ? { ...prev, error: '', submitting: true } : prev));
+    try {
+      await axios.post(
+        `${API_URL}/rooms/${roomId}/join`,
+        { password: enteredPassword },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setLoading(true);
+      await fetchData();
+    } catch (error) {
+      const msg = error.response?.data?.error || 'Incorrect password. Access denied.';
+      setPasswordGate((prev) => (prev ? { ...prev, error: msg, submitting: false } : prev));
     }
   };
 
@@ -339,6 +390,23 @@ const ChatRoom = () => {
           </div>
           <p className="text-gray-600 font-medium">Loading chat room...</p>
         </div>
+      </div>
+    );
+  }
+
+  if (!room && passwordGate) {
+    return (
+      <div className="min-h-dvh-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-purple-50 p-4">
+        <RoomPasswordModal
+          isOpen={true}
+          title={`🔐 Join #${passwordGate.roomName}`}
+          subtitle="This private room is password protected. Enter the password to enter."
+          confirmLabel="Unlock & Join"
+          error={passwordGate.error}
+          submitting={passwordGate.submitting}
+          onSubmit={handlePasswordGateSubmit}
+          onClose={() => navigate('/')}
+        />
       </div>
     );
   }
@@ -566,6 +634,20 @@ const ChatRoom = () => {
           navigate={navigate}
         />
       )}
+
+      {/* Privacy Password Setup Modal (when switching Public -> Private via header button) */}
+      <RoomPasswordModal
+        isOpen={privacyPasswordModal}
+        title="🔒 Make Room Private"
+        subtitle="Set a password so invited friends/members can enter this private room, or lock it to Owner-Only."
+        confirmLabel="🔐 Make Private with Password"
+        allowEmpty={true}
+        emptyLabel="🔒 Owner-Only Private (No Password)"
+        error={privacyModalError}
+        submitting={togglingPrivacy}
+        onSubmit={(pwd) => applyPrivacyUpdate(true, pwd)}
+        onClose={() => setPrivacyPasswordModal(false)}
+      />
     </div>
   );
 };
