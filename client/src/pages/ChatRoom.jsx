@@ -289,25 +289,21 @@ const ChatRoom = () => {
   };
 
   const userDPs = useMemo(() => {
-    const map = {};
-    Object.entries(initialProfilesRef.current || {}).forEach(([id, prof]) => {
-      const dp = prof?.profilePicture || prof?.avatar;
-      if (id && dp) map[id] = dp;
-    });
-    if (user?._id && (user.profilePicture || user.avatar)) {
-      map[user._id] = user.profilePicture || user.avatar;
-    }
-    (room?.users || []).forEach((u) => {
-      const dp = u.profilePicture || u.avatar;
-      if (u._id && dp) map[u._id] = dp;
-    });
-    messages.forEach((m) => {
-      const id = m.sender?._id;
-      const dp = m.sender?.profilePicture || m.sender?.avatar;
-      if (id && dp) map[id] = dp;
-    });
-    return map;
-  }, [messages, room?.users, user?._id, user?.profilePicture, user?.avatar]);
+    const profilePics = {};
+    const avatars = {};
+    const record = (id, prof) => {
+      if (!id || !prof) return;
+      if (prof.profilePicture) profilePics[id] = prof.profilePicture;
+      if (prof.avatar) avatars[id] = prof.avatar;
+    };
+
+    Object.entries(initialProfilesRef.current || {}).forEach(([id, prof]) => record(id, prof));
+    record(user?._id, user);
+    (room?.users || []).forEach((u) => record(u._id, u));
+    messages.forEach((m) => record(m.sender?._id, m.sender));
+
+    return { ...avatars, ...profilePics };
+  }, [messages, room?.users, user]);
 
   const messagesWithDPs = useMemo(
     () =>

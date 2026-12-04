@@ -269,13 +269,7 @@ const socketHandler = (io) => {
           flaggedWords: filterResult.flaggedWords
         });
 
-        // Attach cached sender in-memory (no extra populate DB round-trip); send Base64 DP only once per room per socket
-        if (!socket.data.dpSentRooms) {
-          socket.data.dpSentRooms = new Set();
-        }
-        const includeDp = !socket.data.dpSentRooms.has(roomId);
-        socket.data.dpSentRooms.add(roomId);
-
+        // Attach cached sender in-memory (0 extra populate DB round-trips, always preserves custom DP)
         const messagePayload = {
           ...message.toObject(),
           ...(clientMsgId ? { clientMsgId } : {}),
@@ -284,7 +278,7 @@ const socketHandler = (io) => {
                 _id: sender._id,
                 username: sender.username,
                 avatar: sender.avatar,
-                ...(includeDp && sender.profilePicture ? { profilePicture: sender.profilePicture } : {})
+                profilePicture: sender.profilePicture || ''
               }
             : null
         };

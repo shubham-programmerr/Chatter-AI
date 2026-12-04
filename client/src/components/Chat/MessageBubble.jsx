@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 const AVATAR_GRADIENTS = [
   'from-blue-400 to-blue-600',
@@ -10,6 +10,11 @@ const AVATAR_GRADIENTS = [
 const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [imgError, setImgError] = useState(false);
+
+  const rawSenderDp = message.sender?.profilePicture || message.sender?.avatar || null;
+  useEffect(() => {
+    setImgError(false);
+  }, [rawSenderDp]);
   
   const formatTime = (date) => {
     return new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -18,9 +23,7 @@ const MessageBubble = ({ message, isCurrentUser, isBot, onReact, onViewProfile }
   const reactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🎉'];
 
   // Get user display picture or fallback to initial
-  const getUserDP = () => {
-    return message.sender?.profilePicture || message.sender?.avatar || null;
-  };
+  const getUserDP = () => rawSenderDp;
 
   const handleReaction = (emoji) => {
     onReact(message._id, emoji);
