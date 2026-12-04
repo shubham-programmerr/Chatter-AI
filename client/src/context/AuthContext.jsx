@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import jwtDecode from 'jwt-decode';
 
@@ -32,6 +32,7 @@ export const AuthProvider = ({ children }) => {
   });
   const [loading, setLoading] = useState(true);
   const [ipBanned, setIpBanned] = useState(false);
+  const hasAlertedBanRef = useRef(false);
 
   // Check if user is already logged in with a non-expired token
   useEffect(() => {
@@ -57,12 +58,21 @@ export const AuthProvider = ({ children }) => {
     setLoading(false);
   }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     setUser(null);
     setToken(null);
     localStorage.removeItem('token');
     localStorage.removeItem('user');
-  };
+  }, []);
+
+  const triggerBanLogout = useCallback((banMessage) => {
+    setIpBanned(true);
+    logout();
+    if (!hasAlertedBanRef.current) {
+      hasAlertedBanRef.current = true;
+      alert(banMessage || '⛔ Your IP address has been banned due to policy violations. Please contact support.');
+    }
+  }, [logout]);
 
   const updateUser = (updates) => {
     setUser((prev) => {
@@ -72,9 +82,24 @@ export const AuthProvider = ({ children }) => {
     });
   };
 
-  // Check IP ban status periodically
+  // Immediate IP-ban enforcement via Socket.IO push & Axios 403 interceptor, plus 60s fallback poll
   useEffect(() => {
     if (!token) return;
+
+    const handleSocketBan = (event) => {
+      triggerBanLogout(event?.detail?.message);
+    };
+    window.addEventListener('chatterai:ip-banned', handleSocketBan);
+
+    const interceptorId = axios.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        if (error.response?.status === 403 && error.response?.data?.isBanned === true) {
+          triggerBanLogout(error.response?.data?.message);
+        }
+        return Promise.reject(error);
+      }
+    );
 
     const checkIPBan = async () => {
       try {
@@ -85,9 +110,7 @@ export const AuthProvider = ({ children }) => {
 
         if (response.data?.isBanned === true) {
           console.warn('🚫 User IP is banned. Auto-logging out...');
-          setIpBanned(true);
-          logout();
-          alert('⛔ Your IP address has been banned due to policy violations. Please contact support.');
+          triggerBanLogout(response.data?.message);
         } else {
           setIpBanned(false);
         }
@@ -95,9 +118,7 @@ export const AuthProvider = ({ children }) => {
         // Only logout if we get a clear 403 with isBanned flag, or 401 invalid/expired token
         if (error.response?.status === 403 && error.response?.data?.isBanned === true) {
           console.warn('🚫 User IP is banned. Auto-logging out...');
-          setIpBanned(true);
-          logout();
-          alert('⛔ Your IP address has been banned due to policy violations. Please contact support.');
+          triggerBanLogout(error.response?.data?.message);
         } else if (error.response?.status === 401) {
           console.warn('🔑 Session expired or invalid token. Logging out...');
           logout();
@@ -114,14 +135,27 @@ export const AuthProvider = ({ children }) => {
     // Check immediately (but with small delay to let login complete)
     const initialTimeout = setTimeout(checkIPBan, 1000);
 
-    // Check every 60 seconds (less frequent)
+    // Check every 60 seconds (less frequent fallback)
     const interval = setInterval(checkIPBan, 60000);
 
     return () => {
       clearTimeout(initialTimeout);
       clearInterval(interval);
+      window.removeEventListener('chatterai:ip-banned', handleSocketBan);
+      axios.interceptors.response.eject(interceptorId);
     };
-  }, [token]);
+  }, [token, logout, triggerBanLogout]);
+
+  const applyAuthSession = (data) => {
+    const { token: nextToken, ...userData } = data;
+    setIpBanned(false);
+    hasAlertedBanRef.current = false;
+    setToken(nextToken);
+    setUser(userData);
+    localStorage.setItem('token', nextToken);
+    localStorage.setItem('user', JSON.stringify(userData));
+    return userData;
+  };
 
   const register = async (username, email, password) => {
     try {
@@ -130,15 +164,7 @@ export const AuthProvider = ({ children }) => {
         email,
         password
       });
-
-      const { token, ...userData } = response.data;
-      setToken(token);
-      setUser(userData);
-
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(userData));
-
-      return userData;
+      return applyAuthSession(response.data);
     } catch (error) {
       throw error.response?.data?.message || 'Registration failed';
     }
@@ -150,15 +176,7 @@ export const AuthProvider = ({ children }) => {
         email,
         password
       });
-
-      const { token, ...userData } = response.data;
-      setToken(token);
-      setUser(userData);
-
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(userData));
-
-      return userData;
+      return applyAuthSession(response.data);
     } catch (error) {
       throw error.response?.data?.message || 'Login failed';
     }
@@ -169,15 +187,7 @@ export const AuthProvider = ({ children }) => {
       const response = await axios.post(`${API_URL}/auth/google`, {
         credential
       });
-
-      const { token, ...userData } = response.data;
-      setToken(token);
-      setUser(userData);
-
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(userData));
-
-      return userData;
+      return applyAuthSession(response.data);
     } catch (error) {
       console.error('Google login error:', error);
       throw error.response?.data?.message || 'Google login failed';

@@ -1,4 +1,9 @@
-// Comprehensive bad words list - keep base forms only, no common words with bad word substrings
+const IPBan = require('../models/IPBan');
+const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
+
+const PROFANITY_BAN_THRESHOLD = 3;
+
+// Explicit base bad words (English + Hinglish slurs; avoid ambiguous everyday substrings)
 const BAD_WORDS = [
   'fuck', 'shit', 'damn', 'crap', 'ass', 'bitch', 'bastard', 'asshole', 'motherfucker',
   'dick', 'cock', 'pussy', 'twat', 'whore', 'slut', 'prick', 'arsehole', 'bollocks',
@@ -8,12 +13,37 @@ const BAD_WORDS = [
   'wetback', 'cracker', 'honky', 'kike', 'paki',
   'porn', 'xxx', 'viagra', 'cialis', 'casino', 'levitra',
   'nazi', 'racist', 'racism', 'sexist', 'sexism', 'rape', 'rapist',
-  'pedophile', 'pedo', 'kys', 'kill yourself'
+  'pedophile', 'pedo', 'kys', 'kill yourself',
+  'bc', 'mc', 'bsdk', 'bhosdike', 'bhosadike', 'madarchod', 'maderchod',
+  'bhenchod', 'behenchod', 'chutiya', 'chutiye', 'chutia', 'gandu', 'gaandu',
+  'lauda', 'laude', 'loda', 'lund', 'randi', 'harami', 'haramkhor',
+  'kamina', 'kamine', 'bhadwa', 'bhadwe', 'vaffanculo'
 ];
 
+const STRETCHABLE_SLURS = new Set([
+  'fuck', 'shit', 'bitch', 'dick', 'whore', 'slut', 'cunt',
+  'chutiya', 'chutiye', 'madarchod', 'bhenchod', 'behenchod',
+  'bhosdike', 'bhosadike', 'gandu', 'gaandu', 'harami', 'randi', 'vaffanculo'
+]);
+
+const SUFFIX_GROUP = "(?:u+|s|es|ed|ing|er|ers|ings|ly|y|ier|iest|'s)?";
+
+const compileBadWordPattern = (badWord) => {
+  const escaped = badWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (badWord.includes(' ')) {
+    return { badWord, regex: new RegExp(escaped, 'gi') };
+  }
+  if (STRETCHABLE_SLURS.has(badWord)) {
+    const stretched = escaped.split('').map((ch) => `${ch}+`).join('');
+    return { badWord, regex: new RegExp(`\\b${stretched}${SUFFIX_GROUP}\\b`, 'gi') };
+  }
+  return { badWord, regex: new RegExp(`\\b${escaped}${SUFFIX_GROUP}\\b`, 'gi') };
+};
+
+const COMPILED_PATTERNS = BAD_WORDS.map(compileBadWordPattern);
+
 /**
- * Filter content for profanity with smart pattern matching
- * Detects base words and their common variations (fucking, shitty, etc.)
+ * Filter content for profanity with pre-compiled English & Hinglish patterns.
  * @param {string} content - Message content to filter
  * @returns {Object} - { isFlagged: boolean, flaggedWords: string[], cleanContent: string }
  */
@@ -27,65 +57,20 @@ const filterContent = (content) => {
       };
     }
 
-    const lowerContent = content.toLowerCase();
     let cleanContent = content;
     const foundBadWords = new Set();
 
-    // Check for each bad word with variations
-    BAD_WORDS.forEach(badWord => {
-      // Escape special regex characters in the bad word
-      const escapedWord = badWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      
-      // For multi-word phrases, just use substring match
-      if (badWord.includes(' ')) {
-        const regex = new RegExp(escapedWord, 'gi');
-        if (regex.test(lowerContent)) {
-          foundBadWords.add(badWord);
-          cleanContent = cleanContent.replace(
-            new RegExp(escapedWord, 'gi'),
-            (match) => '*'.repeat(match.length)
-          );
-        }
-        return;
+    for (const { badWord, regex } of COMPILED_PATTERNS) {
+      regex.lastIndex = 0;
+      if (regex.test(cleanContent)) {
+        foundBadWords.add(badWord);
+        regex.lastIndex = 0;
+        cleanContent = cleanContent.replace(regex, (match) => '*'.repeat(match.length));
       }
-      
-      // For single-word bad words, create patterns with common suffixes
-      // Match: word, word-ing, word-ed, word-s, word-er, word-ly, etc.
-      const variations = [
-        escapedWord,                // exact word
-        `${escapedWord}s`,          // plural
-        `${escapedWord}ed`,         // past tense
-        `${escapedWord}ing`,        // gerund (-ing)
-        `${escapedWord}er`,         // comparative
-        `${escapedWord}ers`,        // plural comparative
-        `${escapedWord}ings`,       // plural gerund
-        `${escapedWord}ly`,         // adverb
-        `${escapedWord}y`,          // adjective
-        `${escapedWord}ier`,        // comparative adjective
-        `${escapedWord}iest`,       // superlative adjective
-        `${escapedWord}'s`,         // possessive
-      ];
-      
-      // Try each variation with word boundary to avoid partial matches
-      variations.forEach(variation => {
-        const pattern = `\\b${variation}\\b`;
-        const regex = new RegExp(pattern, 'gi');
-        
-        if (regex.test(lowerContent)) {
-          foundBadWords.add(badWord);
-          // Replace all occurrences
-          cleanContent = cleanContent.replace(
-            new RegExp(pattern, 'gi'),
-            (match) => '*'.repeat(match.length)
-          );
-        }
-      });
-    });
-
-    const isFlagged = foundBadWords.size > 0;
+    }
 
     return {
-      isFlagged,
+      isFlagged: foundBadWords.size > 0,
       flaggedWords: Array.from(foundBadWords),
       cleanContent
     };
@@ -98,11 +83,6 @@ const filterContent = (content) => {
     };
   }
 };
-
-const IPBan = require('../models/IPBan');
-const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
-
-const PROFANITY_BAN_THRESHOLD = 3;
 
 /**
  * Record a profanity violation and activate an IP ban once threshold is reached
@@ -142,15 +122,16 @@ const handleProfanityViolation = async ({ ipAddress, userId, username, isAdmin =
     invalidateIPBanCache();
   }
 
+  const targetTag = username ? `@${username}: ` : '';
   let warningMessage = '';
   if (violationCount === 1) {
-    warningMessage = '⚠️ Warning: Profanity detected and censored. Further violations may result in a ban.';
+    warningMessage = `⚠️ ${targetTag}Warning (1/${PROFANITY_BAN_THRESHOLD}): Profanity detected and censored. Further violations will result in an IP ban.`;
   } else if (violationCount === 2) {
-    warningMessage = '⚠️ Second warning: Please avoid profanity. Continued violations will result in an IP ban.';
+    warningMessage = `⚠️ ${targetTag}Second warning (2/${PROFANITY_BAN_THRESHOLD}): Please avoid profanity. One more violation will ban your IP.`;
   } else if (shouldActivateBan) {
-    warningMessage = `🚫 You have exceeded the profanity limit (${violationCount} violations). Your IP has been banned.`;
+    warningMessage = `🚫 ${targetTag}You have exceeded the profanity limit (${violationCount} violations). Your IP has been banned.`;
   } else {
-    warningMessage = `🚫 Profanity limit exceeded (${violationCount} violations). Please avoid inappropriate language.`;
+    warningMessage = `🚫 ${targetTag}Profanity limit exceeded (${violationCount} violations). Please keep the chat respectful.`;
   }
 
   return {

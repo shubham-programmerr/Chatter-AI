@@ -26,21 +26,6 @@ const socketHandler = (io) => {
                        socket.conn.remoteAddress ||
                        'unknown';
       socket.data.clientIP = clientIP;
-
-      // Check IP ban asynchronously without blocking connection
-      IPBan.findOne({ ipAddress: clientIP, isActive: true })
-        .then((bannedIP) => {
-          if (bannedIP) {
-            console.warn(`🚫 SOCKET: Banned IP detected: ${clientIP} (Reason: ${bannedIP.reason})`);
-            // Disconnect after a small delay to allow client-side handling
-            setTimeout(() => socket.disconnect(true), 100);
-          }
-        })
-        .catch((err) => {
-          console.log('⚠️ Error checking IP ban in Socket.io:', err.message);
-          // Continue connection even if check fails
-        });
-
       next();
     } catch (err) {
       console.log('❌ Socket connection rejected:', err.message);
@@ -51,8 +36,36 @@ const socketHandler = (io) => {
   // SECURITY: Validate MongoDB ObjectId format
   const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
+  const disconnectBannedSocket = (
+    targetSocket,
+    message = '⛔ Your IP address has been banned due to policy violations. Contact support for appeal.'
+  ) => {
+    targetSocket.emit('ipBanned', { isBanned: true, message });
+    targetSocket.emit('error', message);
+    setTimeout(() => targetSocket.disconnect(true), 200);
+  };
+
   io.on('connection', (socket) => {
     console.log(`✅ User connected: ${socket.id} (userId: ${socket.data.authenticatedUserId})`);
+
+    // Enforce IP ban immediately after listeners attach so banned non-admin tabs get logged out at once
+    const connectedIP = socket.data.clientIP;
+    if (connectedIP && connectedIP !== 'unknown') {
+      Promise.all([
+        IPBan.findOne({ ipAddress: connectedIP, isActive: true }).select('reason').lean(),
+        User.findById(socket.data.authenticatedUserId).select('isAdmin').lean()
+      ])
+        .then(([bannedIP, connectedUser]) => {
+          socket.data.isAdmin = Boolean(connectedUser?.isAdmin);
+          if (bannedIP && !connectedUser?.isAdmin) {
+            console.warn(`🚫 SOCKET: Banned IP detected on connect: ${connectedIP} (Reason: ${bannedIP.reason})`);
+            disconnectBannedSocket(socket);
+          }
+        })
+        .catch((err) => {
+          console.log('⚠️ Error checking IP ban in Socket.io:', err.message);
+        });
+    }
 
     // User joins a room
     socket.on('joinRoom', async (data) => {
@@ -201,8 +214,7 @@ const socketHandler = (io) => {
         if (!sender?.isAdmin && clientIP !== 'unknown') {
           const activeBan = await IPBan.findOne({ ipAddress: clientIP, isActive: true }).select('reason').lean();
           if (activeBan) {
-            socket.emit('error', '⛔ Your IP address has been banned due to policy violations.');
-            setTimeout(() => socket.disconnect(true), 100);
+            disconnectBannedSocket(socket);
             return;
           }
         }
@@ -223,7 +235,12 @@ const socketHandler = (io) => {
           flaggedWords: filterResult.flaggedWords
         });
 
-        // Handle profanity detection
+        await message.populate('sender', 'username avatar profilePicture');
+
+        // Broadcast censored/clean message to room
+        io.to(roomId).emit('messageReceived', message);
+
+        // Handle profanity detection after user message so warning appears in chronological order
         if (filterResult.isFlagged) {
           console.warn(`🚨 PROFANITY DETECTED: User: ${senderUsername} (${userId}) | IP: ${clientIP} | Words: ${filterResult.flaggedWords.join(', ')}`);
 
@@ -247,15 +264,14 @@ const socketHandler = (io) => {
           io.to(roomId).emit('messageReceived', botMessage);
 
           if (isBanned && !sender?.isAdmin) {
-            socket.emit('error', '🚫 Your IP has been banned due to repeated profanity violations.');
-            setTimeout(() => socket.disconnect(true), 250);
+            const allSockets = await io.fetchSockets();
+            for (const s of allSockets) {
+              if (s.data?.clientIP === clientIP && !s.data?.stealthAdmin && !s.data?.isAdmin) {
+                disconnectBannedSocket(s, '🚫 You have exceeded the profanity limit. Your IP has been banned.');
+              }
+            }
           }
         }
-
-        await message.populate('sender', 'username avatar profilePicture');
-
-        // Broadcast to room
-        io.to(roomId).emit('messageReceived', message);
 
         // Trigger bot auto-reaction on normal user messages if enabled for room
         if (!filterResult.isFlagged && !isBot && !content.trim().toLowerCase().startsWith('@bot')) {

@@ -42,6 +42,11 @@ const useSocket = () => {
       console.error('Socket error:', error);
     });
 
+    newSocket.on('ipBanned', (payload) => {
+      console.warn('🚫 Socket notified IP ban:', payload);
+      window.dispatchEvent(new CustomEvent('chatterai:ip-banned', { detail: payload }));
+    });
+
     socketRef.current = newSocket;
     setSocket(newSocket);
 
