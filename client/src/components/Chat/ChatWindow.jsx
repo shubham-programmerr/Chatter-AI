@@ -56,7 +56,7 @@ const ChatWindow = ({ messages, typing, currentUser, onSendMessage, onReact, onV
       <div
         ref={messagesContainerRef}
         onScroll={handleMessagesScroll}
-        className="flex-1 overflow-y-auto overscroll-contain px-2.5 py-2 md:p-4 space-y-2 min-h-0"
+        className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-2.5 py-2 md:p-4 space-y-2 min-h-0"
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
         {messages.length === 0 ? (

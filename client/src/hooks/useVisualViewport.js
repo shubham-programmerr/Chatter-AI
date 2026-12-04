@@ -17,22 +17,40 @@ const getVisualViewportMetrics = () => {
   };
 };
 
+const applyLockedStyles = (el) => {
+  const prev = {
+    overflow: el.style.overflow,
+    overscrollBehavior: el.style.overscrollBehavior,
+    height: el.style.height
+  };
+  el.style.overflow = 'hidden';
+  el.style.overscrollBehavior = 'none';
+  el.style.height = '100%';
+  return prev;
+};
+
+const restoreLockedStyles = (el, prev) => {
+  if (!prev) return;
+  el.style.overflow = prev.overflow;
+  el.style.overscrollBehavior = prev.overscrollBehavior;
+  el.style.height = prev.height;
+};
+
 /**
  * Tracks the visible mobile viewport (shrinking above virtual keyboards and emoji panels)
- * and optionally locks body scroll so fixed chat headers and input bars never slide out of view.
+ * and locks document scroll + overscroll chaining so fixed chat headers and input bars
+ * stay completely steady while swiping.
  */
 const useVisualViewport = ({ lockBodyScroll = false } = {}) => {
   const [viewport, setViewport] = useState(getVisualViewportMetrics);
 
   useEffect(() => {
-    let prevHtmlOverflow;
-    let prevBodyOverflow;
+    let prevHtml = null;
+    let prevBody = null;
 
     if (lockBodyScroll) {
-      prevHtmlOverflow = document.documentElement.style.overflow;
-      prevBodyOverflow = document.body.style.overflow;
-      document.documentElement.style.overflow = 'hidden';
-      document.body.style.overflow = 'hidden';
+      prevHtml = applyLockedStyles(document.documentElement);
+      prevBody = applyLockedStyles(document.body);
     }
 
     const syncViewport = () => {
@@ -60,8 +78,8 @@ const useVisualViewport = ({ lockBodyScroll = false } = {}) => {
         vv.removeEventListener('scroll', syncViewport);
       }
       if (lockBodyScroll) {
-        document.documentElement.style.overflow = prevHtmlOverflow;
-        document.body.style.overflow = prevBodyOverflow;
+        restoreLockedStyles(document.documentElement, prevHtml);
+        restoreLockedStyles(document.body, prevBody);
       }
     };
   }, [lockBodyScroll]);

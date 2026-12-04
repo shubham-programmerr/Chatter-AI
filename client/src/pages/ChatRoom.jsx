@@ -362,7 +362,7 @@ const ChatRoom = () => {
 
   return (
     <div
-      className="fixed inset-x-0 flex bg-gray-100 overflow-hidden"
+      className="fixed inset-x-0 flex bg-gray-100 overflow-hidden overscroll-none"
       style={{
         top: `${viewport.top}px`,
         height: viewport.height ? `${viewport.height}px` : '100dvh'
@@ -396,7 +396,7 @@ const ChatRoom = () => {
         {/* Content Area - OnlineUsers focus */}
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           {/* Online Users - Main focus of sidebar */}
-          <div className="flex-1 overflow-y-auto min-h-0 bg-gradient-to-b from-blue-50 to-white pb-2">
+          <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y min-h-0 bg-gradient-to-b from-blue-50 to-white pb-2">
             <OnlineUsers users={enrichedOnlineUsers} onViewProfile={setPreviewProfile} />
           </div>
 
@@ -428,7 +428,7 @@ const ChatRoom = () => {
         {/* Chat Container - Full height flex layout */}
         <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden">
           {/* Header - Pinned above scrollable messages */}
-          <div className="bg-white shadow-sm px-3 md:px-6 py-1.5 md:py-3 border-b border-gray-200 flex-shrink-0 z-10">
+          <div className="bg-white shadow-sm px-3 md:px-6 py-1.5 md:py-3 border-b border-gray-200 flex-shrink-0 z-10 touch-none">
           <div className="flex items-center justify-between gap-2 md:gap-4">
             {/* Mobile menu button */}
             <button
