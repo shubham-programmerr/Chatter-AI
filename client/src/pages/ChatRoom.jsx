@@ -42,7 +42,7 @@ const ChatRoom = () => {
   const { user, token } = useAuth();
   const navigate = useNavigate();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -54,6 +54,9 @@ const ChatRoom = () => {
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
+  const [confirmDeleteImage, setConfirmDeleteImage] = useState(false);
+  const [deletingImage, setDeletingImage] = useState(false);
+  const [deleteImageError, setDeleteImageError] = useState('');
   const [seenModalData, setSeenModalData] = useState(null);
   const [passwordGate, setPasswordGate] = useState(null);
   const [privacyPasswordModal, setPrivacyPasswordModal] = useState(false);
@@ -77,18 +80,31 @@ const ChatRoom = () => {
       : 'ChatterAI - Real-Time Chat with AI Bot';
   }, [branding.appTitle, branding.isCustom]);
 
+  const handleOpenPhotoPreview = useCallback((img) => {
+    setConfirmDeleteImage(false);
+    setDeleteImageError('');
+    setPreviewImage(img);
+  }, []);
+
+  const closePreviewImage = useCallback(() => {
+    if (deletingImage) return;
+    setPreviewImage(null);
+    setConfirmDeleteImage(false);
+    setDeleteImageError('');
+  }, [deletingImage]);
+
   useEffect(() => {
     if (!previewProfile && !previewImage && !seenModalData) return;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         setPreviewProfile(null);
-        setPreviewImage(null);
+        closePreviewImage();
         setSeenModalData(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewProfile, previewImage, seenModalData]);
+  }, [previewProfile, previewImage, seenModalData, closePreviewImage]);
 
   const fetchData = useCallback(async () => {
     if (!roomId || !token) return;
@@ -334,6 +350,19 @@ const ChatRoom = () => {
     return unsubscribe;
   }, [onMessageReactionUpdated]);
 
+  // Listen for real-time deleted messages / photos
+  useEffect(() => {
+    const unsubscribe = onMessageDeleted(({ roomId: evtRoomId, messageId }) => {
+      if (evtRoomId !== roomId || !messageId) return;
+      const targetId = String(messageId);
+      setMessages((prev) => prev.filter((m) => String(m._id) !== targetId));
+      setPreviewImage((prev) => (prev?.messageId && String(prev.messageId) === targetId ? null : prev));
+      setSeenModalData((prev) => (prev?.message?._id && String(prev.message._id) === targetId ? null : prev));
+    });
+
+    return unsubscribe;
+  }, [roomId, onMessageDeleted]);
+
   // Listen for real-time read receipts ("Seen by")
   useEffect(() => {
     const unsubscribe = onMessagesSeen(({ roomId: evtRoomId, messageIds, seenByUser }) => {
@@ -414,6 +443,26 @@ const ChatRoom = () => {
   const handleReact = (messageId, emoji) => {
     if (!roomId || !user?._id || String(messageId).startsWith('tmp-')) return;
     reactToMessage(roomId, messageId, emoji, user._id);
+  };
+
+  const handleDeletePreviewImage = async () => {
+    const messageId = previewImage?.messageId;
+    if (!messageId || !previewImage?.canDelete || deletingImage) return;
+    setDeletingImage(true);
+    setDeleteImageError('');
+    try {
+      await axios.delete(`${API_URL}/messages/${messageId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const targetId = String(messageId);
+      setMessages((prev) => prev.filter((m) => String(m._id) !== targetId));
+      setPreviewImage(null);
+      setConfirmDeleteImage(false);
+    } catch (error) {
+      setDeleteImageError(error.response?.data?.error || 'Failed to delete photo');
+    } finally {
+      setDeletingImage(false);
+    }
   };
 
   const handleSendMessage = (content = '', fileUrl = '') => {
@@ -845,7 +894,7 @@ const ChatRoom = () => {
               onReact={handleReact}
               onViewProfile={setPreviewProfile}
               onViewSeenBy={setSeenModalData}
-              onViewImage={setPreviewImage}
+              onViewImage={handleOpenPhotoPreview}
             />
           </div>
         </div>
@@ -892,7 +941,7 @@ const ChatRoom = () => {
       {previewImage && (
         <div
           className="fixed inset-0 bg-black/85 flex items-center justify-center z-50 p-4"
-          onClick={() => setPreviewImage(null)}
+          onClick={closePreviewImage}
         >
           <div
             className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-dvh-modal overflow-hidden flex flex-col"
@@ -915,16 +964,62 @@ const ChatRoom = () => {
                 >
                   ⬇ Save
                 </a>
+                {previewImage.canDelete && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteImageError('');
+                      setConfirmDeleteImage((prev) => !prev);
+                    }}
+                    disabled={deletingImage}
+                    className={`text-xs font-semibold px-3 py-1.5 rounded-lg transition disabled:opacity-50 ${
+                      confirmDeleteImage
+                        ? 'bg-red-600 text-white'
+                        : 'bg-red-50 hover:bg-red-100 text-red-600'
+                    }`}
+                    aria-label="Delete photo"
+                  >
+                    🗑️ Delete
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setPreviewImage(null)}
-                  className="text-gray-500 hover:text-gray-800 rounded-lg px-2 py-1 transition font-bold"
+                  onClick={closePreviewImage}
+                  disabled={deletingImage}
+                  className="text-gray-500 hover:text-gray-800 rounded-lg px-2 py-1 transition font-bold disabled:opacity-50"
                   aria-label="Close photo preview"
                 >
                   ✕
                 </button>
               </div>
             </div>
+            {(confirmDeleteImage || deleteImageError) && (
+              <div className="px-4 py-2.5 bg-red-50 border-b border-red-100 flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs md:text-sm font-medium text-red-700">
+                  {deleteImageError || 'Delete this photo for everyone in chat?'}
+                </p>
+                {confirmDeleteImage && (
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteImage(false)}
+                      disabled={deletingImage}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-md bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 transition disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeletePreviewImage}
+                      disabled={deletingImage}
+                      className="text-xs font-semibold px-3 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white transition disabled:opacity-50"
+                    >
+                      {deletingImage ? 'Deleting...' : 'Yes, Delete'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="p-3 md:p-4 flex items-center justify-center bg-gray-900 overflow-auto">
               <img
                 src={previewImage.url}

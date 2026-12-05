@@ -153,6 +153,11 @@ const useSocket = () => {
     return () => socketRef.current?.off('messagesSeen', callback);
   }, []);
 
+  const onMessageDeleted = useCallback((callback) => {
+    socketRef.current?.on('messageDeleted', callback);
+    return () => socketRef.current?.off('messageDeleted', callback);
+  }, []);
+
   return {
     socket,
     isConnected,
@@ -170,7 +175,8 @@ const useSocket = () => {
     onUserLeft,
     onRoomUsersUpdated,
     onMessageReactionUpdated,
-    onMessagesSeen
+    onMessagesSeen,
+    onMessageDeleted
   };
 };
 

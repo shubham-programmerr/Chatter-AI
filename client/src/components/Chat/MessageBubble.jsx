@@ -229,10 +229,12 @@ const MessageBubble = ({
   const bubblePaddingClass = hasPhoto && !hasText ? 'p-1.5' : hasPhoto ? 'p-1.5 pb-2' : 'px-3.5 py-2';
   const openPhotoPreview = () =>
     onViewImage?.({
+      messageId: message._id,
       url: message.fileUrl,
       caption: message.content || '',
       senderName: isBot ? 'Rivo' : senderName,
-      createdAt: message.createdAt
+      createdAt: message.createdAt,
+      canDelete: Boolean(isCurrentUser && !String(message._id || '').startsWith('tmp-'))
     });
 
   if (isBot) {

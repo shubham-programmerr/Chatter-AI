@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const Message = require('../models/Message');
 const authMiddleware = require('../middleware/authMiddleware');
 const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
@@ -174,15 +175,30 @@ router.post('/', authMiddleware, async (req, res) => {
 // Delete a message
 router.delete('/:id', authMiddleware, async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid message ID' });
+    }
+
     const message = await Message.findById(req.params.id);
 
     if (!message) return res.status(404).json({ error: 'Message not found' });
-    if (message.sender.toString() !== req.userId) {
+    if (!message.sender || message.sender.toString() !== req.userId) {
       return res.status(403).json({ error: 'Not authorized' });
     }
 
+    const deletedId = message._id.toString();
+    const roomIdStr = message.room.toString();
     await Message.findByIdAndDelete(req.params.id);
-    res.json({ message: 'Message deleted' });
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(roomIdStr).emit('messageDeleted', {
+        roomId: roomIdStr,
+        messageId: deletedId
+      });
+    }
+
+    res.json({ message: 'Message deleted', messageId: deletedId, roomId: roomIdStr });
   } catch (error) {
     res.status(500).json({ error: 'Failed to delete message' });
   }
