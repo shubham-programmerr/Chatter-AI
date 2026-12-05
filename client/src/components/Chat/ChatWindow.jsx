@@ -8,6 +8,7 @@ import {
   findActiveMentionQuery,
   getOnlineMentionTargets
 } from '../../utils/mentions';
+import { processChatImageFile } from '../../utils/imageUpload';
 
 const getMessageSenderKey = (msg) => {
   if (!msg) return '';
@@ -48,15 +49,20 @@ const ChatWindow = ({
   onSendMessage,
   onReact,
   onViewProfile,
-  onViewSeenBy
+  onViewSeenBy,
+  onViewImage
 }) => {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
   const [manualPickerOpen, setManualPickerOpen] = useState(false);
   const [dismissedQuery, setDismissedQuery] = useState(null);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const [pendingImage, setPendingImage] = useState(null);
+  const [processingImage, setProcessingImage] = useState(false);
+  const [imageError, setImageError] = useState('');
 
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const isNearBottomRef = useRef(true);
 
@@ -231,21 +237,82 @@ const ChatWindow = ({
     }
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (input.trim()) {
-      isNearBottomRef.current = true;
-      onSendMessage(input);
-      setInput('');
-      setCursorPos(0);
-      setManualPickerOpen(false);
-      setDismissedQuery(null);
-      requestAnimationFrame(scrollToBottom);
+  const handleSelectedImageFile = useCallback(async (file) => {
+    if (!file) return;
+    setImageError('');
+    setProcessingImage(true);
+    try {
+      const processed = await processChatImageFile(file);
+      setPendingImage(processed);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } catch (err) {
+      setImageError(err?.message || 'Failed to process photo.');
+    } finally {
+      setProcessingImage(false);
+    }
+  }, []);
+
+  const handleFileInputChange = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      handleSelectedImageFile(file);
     }
   };
 
+  const handlePasteImage = (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.kind === 'file' && item.type?.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          handleSelectedImageFile(file);
+          break;
+        }
+      }
+    }
+  };
+
+  const handleDropFile = (e) => {
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    const imageFile = Array.from(files).find((f) => f.type?.startsWith('image/'));
+    if (imageFile) {
+      e.preventDefault();
+      handleSelectedImageFile(imageFile);
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (processingImage) return;
+    const trimmed = input.trim();
+    const fileUrl = pendingImage?.dataUrl || '';
+    if (!trimmed && !fileUrl) return;
+
+    isNearBottomRef.current = true;
+    onSendMessage(input, fileUrl);
+    setInput('');
+    setCursorPos(0);
+    setPendingImage(null);
+    setImageError('');
+    setManualPickerOpen(false);
+    setDismissedQuery(null);
+    requestAnimationFrame(scrollToBottom);
+  };
+
   return (
-    <div className="flex flex-col flex-1 h-full min-h-0 bg-gradient-to-b from-gray-50 to-white">
+    <div
+      className="flex flex-col flex-1 h-full min-h-0 bg-gradient-to-b from-gray-50 to-white"
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer?.types || []).includes('Files')) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={handleDropFile}
+    >
       {/* Messages Area - Strictly internal scroll container */}
       <div
         ref={messagesContainerRef}
@@ -279,6 +346,7 @@ const ChatWindow = ({
                   onReact={onReact}
                   onViewProfile={onViewProfile}
                   onViewSeenBy={onViewSeenBy}
+                  onViewImage={onViewImage}
                 />
               );
             })}
@@ -371,8 +439,62 @@ const ChatWindow = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-1 md:space-y-2 max-w-7xl mx-auto">
+        <form onSubmit={handleSubmit} className="space-y-1.5 md:space-y-2 max-w-7xl mx-auto">
+          {(imageError || processingImage || pendingImage) && (
+            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl border border-gray-200 bg-gray-50">
+              {imageError ? (
+                <>
+                  <span className="text-xs md:text-sm text-red-600 font-medium flex-1 truncate">{imageError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setImageError('')}
+                    className="text-gray-400 hover:text-gray-700 text-sm font-bold px-1.5 py-0.5 rounded"
+                    aria-label="Dismiss photo error"
+                  >
+                    ✕
+                  </button>
+                </>
+              ) : processingImage ? (
+                <div className="flex items-center gap-2 text-xs md:text-sm text-gray-600 font-medium py-1">
+                  <span className="inline-block animate-spin">⏳</span>
+                  <span>Preparing photo...</span>
+                </div>
+              ) : pendingImage ? (
+                <>
+                  <img
+                    src={pendingImage.dataUrl}
+                    alt={pendingImage.name}
+                    className="w-12 h-12 rounded-lg object-cover border border-gray-200 flex-shrink-0 shadow-sm"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs md:text-sm font-semibold text-gray-800 truncate">{pendingImage.name}</p>
+                    <p className="text-[11px] text-gray-500">Photo ready — add a caption or tap Send</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingImage(null);
+                      setImageError('');
+                    }}
+                    className="text-gray-500 hover:text-red-600 text-sm font-bold px-2 py-1 rounded-lg hover:bg-white transition flex-shrink-0"
+                    title="Remove selected photo"
+                    aria-label="Remove selected photo"
+                  >
+                    ✕
+                  </button>
+                </>
+              ) : null}
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 md:gap-2.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/*"
+              onChange={handleFileInputChange}
+              className="hidden"
+            />
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -390,6 +512,27 @@ const ChatWindow = ({
             >
               @
             </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={processingImage}
+              className={`w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center transition flex-shrink-0 border ${
+                pendingImage
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                  : 'bg-gray-100 hover:bg-blue-50 text-blue-600 border-gray-200'
+              } disabled:opacity-50`}
+              title="Upload photo"
+              aria-label="Upload photo"
+            >
+              {processingImage ? (
+                <span className="text-xs animate-spin">⏳</span>
+              ) : (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h2l1.5-2h7L17 7h2a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                  <circle cx="12" cy="13" r="3.5" />
+                </svg>
+              )}
+            </button>
             <input
               ref={inputRef}
               type="text"
@@ -398,23 +541,25 @@ const ChatWindow = ({
               onClick={syncCursorPosition}
               onKeyUp={syncCursorPosition}
               onKeyDown={handleKeyDown}
+              onPaste={handlePasteImage}
               onFocus={() => {
                 if (isNearBottomRef.current) {
                   setTimeout(scrollToBottom, 120);
                 }
               }}
-              placeholder="Message, @mention, or say riv / rivo..."
+              placeholder={pendingImage ? 'Add a caption (optional)...' : 'Message, @mention, or say riv / rivo...'}
               className="flex-1 min-w-0 border border-gray-300 rounded-full px-3.5 md:px-4 py-2 md:py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm"
             />
             <button
               type="submit"
-              className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-4 md:px-6 py-2 md:py-2.5 rounded-full transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-base md:text-sm flex-shrink-0"
+              disabled={processingImage || (!input.trim() && !pendingImage)}
+              className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-4 md:px-6 py-2 md:py-2.5 rounded-full transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-base md:text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
             >
               Send
             </button>
           </div>
           <p className="text-sm md:text-xs text-gray-500 flex items-center gap-1 px-1 hidden md:flex">
-            <span>💡</span> <span className="hidden lg:inline">Tip: Say &quot;rivo&quot; / &quot;riv&quot; to talk to AI, or type @ to mention online members</span>
+            <span>💡</span> <span className="hidden lg:inline">Tip: Say &quot;rivo&quot; / &quot;riv&quot; to talk to AI, type @ to mention, or use 📷 to share a photo</span>
           </p>
         </form>
       </div>

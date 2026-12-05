@@ -53,6 +53,7 @@ const ChatRoom = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
+  const [previewImage, setPreviewImage] = useState(null);
   const [seenModalData, setSeenModalData] = useState(null);
   const [passwordGate, setPasswordGate] = useState(null);
   const [privacyPasswordModal, setPrivacyPasswordModal] = useState(false);
@@ -77,16 +78,17 @@ const ChatRoom = () => {
   }, [branding.appTitle, branding.isCustom]);
 
   useEffect(() => {
-    if (!previewProfile && !seenModalData) return;
+    if (!previewProfile && !previewImage && !seenModalData) return;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         setPreviewProfile(null);
+        setPreviewImage(null);
         setSeenModalData(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewProfile, seenModalData]);
+  }, [previewProfile, previewImage, seenModalData]);
 
   const fetchData = useCallback(async () => {
     if (!roomId || !token) return;
@@ -152,6 +154,7 @@ const ChatRoom = () => {
     setLoading(true);
     setRoom(null);
     setPasswordGate(null);
+    setPreviewImage(null);
     setSeenModalData(null);
     fetchData();
   }, [fetchData]);
@@ -413,11 +416,12 @@ const ChatRoom = () => {
     reactToMessage(roomId, messageId, emoji, user._id);
   };
 
-  const handleSendMessage = (content) => {
-    const trimmed = content.trim();
-    if (!trimmed || !roomId || !user?._id) return;
+  const handleSendMessage = (content = '', fileUrl = '') => {
+    const trimmed = typeof content === 'string' ? content.trim() : '';
+    const cleanFileUrl = typeof fileUrl === 'string' ? fileUrl.trim() : '';
+    if ((!trimmed && !cleanFileUrl) || !roomId || !user?._id) return;
 
-    const isBotMessage = isBotTriggerMessage(trimmed);
+    const isBotMessage = Boolean(trimmed) && isBotTriggerMessage(trimmed);
     const clientMsgId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
     // Optimistic UI update so the message appears instantaneously for the sender
@@ -432,6 +436,7 @@ const ChatRoom = () => {
       },
       senderUsername: user.username,
       content: trimmed,
+      fileUrl: cleanFileUrl,
       isBot: false,
       reactions: [],
       createdAt: new Date().toISOString(),
@@ -440,7 +445,7 @@ const ChatRoom = () => {
     setMessages((prev) => [...prev, optimisticMessage]);
 
     // Emit socket message right away
-    sendMessage(roomId, user._id, trimmed, false, clientMsgId);
+    sendMessage(roomId, user._id, trimmed, false, clientMsgId, cleanFileUrl);
 
     if (isBotMessage) {
       setBotError('');
@@ -840,6 +845,7 @@ const ChatRoom = () => {
               onReact={handleReact}
               onViewProfile={setPreviewProfile}
               onViewSeenBy={setSeenModalData}
+              onViewImage={setPreviewImage}
             />
           </div>
         </div>
@@ -882,6 +888,59 @@ const ChatRoom = () => {
         </div>
       )}
 
+      {/* Full-Screen Shared Photo Preview Modal */}
+      {previewImage && (
+        <div
+          className="fixed inset-0 bg-black/85 flex items-center justify-center z-50 p-4"
+          onClick={() => setPreviewImage(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-dvh-modal overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-purple-50 gap-2">
+              <div className="min-w-0">
+                <p className="font-bold text-gray-800 truncate">{previewImage.senderName || 'Shared photo'}</p>
+                {previewImage.createdAt && (
+                  <p className="text-xs text-gray-500">
+                    {new Date(previewImage.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <a
+                  href={previewImage.url}
+                  download={`chatter-photo-${Date.now()}.jpg`}
+                  className="text-xs font-semibold bg-blue-100 hover:bg-blue-200 text-blue-700 px-3 py-1.5 rounded-lg transition"
+                >
+                  ⬇ Save
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage(null)}
+                  className="text-gray-500 hover:text-gray-800 rounded-lg px-2 py-1 transition font-bold"
+                  aria-label="Close photo preview"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div className="p-3 md:p-4 flex items-center justify-center bg-gray-900 overflow-auto">
+              <img
+                src={previewImage.url}
+                alt={previewImage.caption || 'Shared photo'}
+                className="max-h-[70vh] w-auto max-w-full object-contain rounded-lg"
+              />
+            </div>
+            {previewImage.caption && (
+              <div className="px-4 py-3 bg-white border-t border-gray-100 text-sm text-gray-800 break-words whitespace-pre-wrap">
+                {previewImage.caption}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Room Settings Modal */}
       {showSettings && (
         <RoomSettings
@@ -916,9 +975,11 @@ const ChatRoom = () => {
                 ✕
               </button>
             </div>
-            {seenModalData.message?.content && (
+            {(seenModalData.message?.content || seenModalData.message?.fileUrl) && (
               <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-xs text-gray-600 truncate">
-                &ldquo;{seenModalData.message.content}&rdquo;
+                {seenModalData.message?.content
+                  ? `“${seenModalData.message.content}”`
+                  : '📷 Photo'}
               </div>
             )}
             <div className="overflow-y-auto overscroll-contain divide-y divide-gray-100">

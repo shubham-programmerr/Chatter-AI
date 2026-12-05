@@ -223,7 +223,8 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
         .reverse()
         .map((m) => {
           const author = m.isBot ? 'Rivo' : (m.sender?.username || m.senderUsername || 'User');
-          return `${author}: ${m.content.substring(0, 350)}`;
+          const text = (m.content || (m.fileUrl ? '[shared a photo]' : '')).substring(0, 350);
+          return `${author}: ${text}`;
         })
         .join('\n');
 
@@ -390,7 +391,10 @@ const maybeAutoReact = async ({ io, roomId, message, botConfig = null }) => {
     const cfg = botConfig || (await Room.findById(roomId).select('botConfig').lean())?.botConfig;
     if (!cfg?.autoReact) return;
 
-    const emoji = await pickReactionEmoji(message.content);
+    const reactionSourceText = (message.content || '').trim();
+    if (!reactionSourceText) return;
+
+    const emoji = await pickReactionEmoji(reactionSourceText);
     const msgDoc = await Message.findById(message._id);
     if (!msgDoc) return;
 

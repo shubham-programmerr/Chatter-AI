@@ -81,13 +81,14 @@ const useSocket = () => {
     }
   }, []);
 
-  const sendMessage = useCallback((roomId, userId, content, isBot = false, clientMsgId = null) => {
+  const sendMessage = useCallback((roomId, userId, content, isBot = false, clientMsgId = null, fileUrl = '') => {
     socketRef.current?.emit('sendMessage', {
       roomId,
       userId,
       content,
       isBot,
-      ...(clientMsgId ? { clientMsgId } : {})
+      ...(clientMsgId ? { clientMsgId } : {}),
+      ...(fileUrl ? { fileUrl } : {})
     });
   }, []);
 

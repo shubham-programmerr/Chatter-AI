@@ -12,6 +12,7 @@ const socketHandler = (io) => {
   const { isBotTriggerMessage } = require('../utils/botTrigger');
   const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
   const { emitRoomPresence, hasActiveUserSocket } = require('../utils/roomPresence');
+  const { validateChatImageUrl } = require('../utils/imageValidator');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 
   const USER_CACHE_TTL_MS = 30 * 1000;
@@ -342,10 +343,10 @@ const socketHandler = (io) => {
     // Send message
     socket.on('sendMessage', async (data) => {
       try {
-        const { roomId, userId, content, isBot, clientMsgId } = data;
+        const { roomId, userId, content, isBot, clientMsgId, fileUrl } = data || {};
 
         // SECURITY: Validate inputs
-        if (!roomId || !userId || !content || !isValidObjectId(roomId) || !isValidObjectId(userId)) {
+        if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) {
           return socket.emit('error', 'Invalid message data');
         }
 
@@ -354,9 +355,16 @@ const socketHandler = (io) => {
           return socket.emit('error', 'User ID mismatch');
         }
 
-        // SECURITY: Enforce message length limit (5000 chars max)
-        if (typeof content !== 'string' || content.trim().length === 0 || content.length > 5000) {
-          return socket.emit('error', 'Message must be between 1 and 5000 characters');
+        const rawContent = typeof content === 'string' ? content : '';
+        const trimmedContent = rawContent.trim();
+        const imageCheck = validateChatImageUrl(fileUrl);
+        if (!imageCheck.valid) {
+          return socket.emit('error', imageCheck.error);
+        }
+
+        // SECURITY: Enforce text or photo presence and message length limit (5000 chars max)
+        if ((!trimmedContent && !imageCheck.url) || rawContent.length > 5000) {
+          return socket.emit('error', 'Message cannot be empty and must be under 5000 characters');
         }
 
         const clientIP = (socket.data.clientIP ||
@@ -400,16 +408,19 @@ const socketHandler = (io) => {
           return;
         }
 
-        // Filter content for profanity
-        const filterResult = filterContent(content);
-        console.log(`📝 MESSAGE via SOCKET: Content: "${content}" | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'} | IP: ${clientIP}`);
+        // Filter text caption for profanity when present
+        const filterResult = trimmedContent
+          ? filterContent(trimmedContent)
+          : { isFlagged: false, cleanContent: '', flaggedWords: [] };
+        console.log(`📝 MESSAGE via SOCKET: Content: "${trimmedContent}" | Photo: ${Boolean(imageCheck.url)} | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'} | IP: ${clientIP}`);
 
         // Save message to DB
         const message = await Message.create({
           room: roomId,
           sender: userId,
           senderUsername: senderUsername,
-          content: filterResult.isFlagged ? filterResult.cleanContent : content.trim(),
+          content: filterResult.isFlagged ? filterResult.cleanContent : trimmedContent,
+          fileUrl: imageCheck.url,
           isBot: isBot || false,
           ipAddress: clientIP,
           isFlagged: filterResult.isFlagged,
@@ -469,8 +480,9 @@ const socketHandler = (io) => {
         if (
           !filterResult.isFlagged &&
           !isBot &&
+          trimmedContent.length > 0 &&
           roomAccessCheck.botConfig?.autoReact &&
-          !isBotTriggerMessage(content)
+          !isBotTriggerMessage(trimmedContent)
         ) {
           maybeAutoReact({ io, roomId, message, botConfig: roomAccessCheck.botConfig }).catch((err) => {
             console.error('❌ Auto-react async error:', err.message);

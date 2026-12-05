@@ -6,6 +6,7 @@ const { filterContent, handleProfanityViolation } = require('../utils/contentFil
 const { checkRoomAccess } = require('../utils/roomAccess');
 const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 const { formatSeenByFromMap, formatPopulatedSeenBy } = require('../utils/seenReceipts');
+const { validateChatImageUrl } = require('../utils/imageValidator');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -90,7 +91,16 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
 // Send a message
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    const { room, content, isBot } = req.body;
+    const { room, content, isBot, fileUrl } = req.body;
+    const rawContent = typeof content === 'string' ? content : '';
+    const trimmedContent = rawContent.trim();
+    const imageCheck = validateChatImageUrl(fileUrl);
+    if (!imageCheck.valid) {
+      return res.status(400).json({ error: imageCheck.error });
+    }
+    if ((!trimmedContent && !imageCheck.url) || rawContent.length > 5000) {
+      return res.status(400).json({ error: 'Message cannot be empty and must be under 5000 characters' });
+    }
 
     // SECURITY: Prevent unauthorized posting to personal or private rooms
     const Room = require('../models/Room');
@@ -105,8 +115,10 @@ router.post('/', authMiddleware, async (req, res) => {
     }
 
     // Filter content for profanity
-    const filterResult = filterContent(content);
-    console.log(`📝 MESSAGE CREATED: Content: "${content}" | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'}`);
+    const filterResult = trimmedContent
+      ? filterContent(trimmedContent)
+      : { isFlagged: false, cleanContent: '', flaggedWords: [] };
+    console.log(`📝 MESSAGE CREATED: Content: "${trimmedContent}" | Photo: ${Boolean(imageCheck.url)} | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'}`);
     
     // Get user info for logging
     const User = require('../models/User');
@@ -117,7 +129,8 @@ router.post('/', authMiddleware, async (req, res) => {
       room,
       sender: req.userId,
       senderUsername,
-      content: filterResult.isFlagged ? filterResult.cleanContent : content,
+      content: filterResult.isFlagged ? filterResult.cleanContent : trimmedContent,
+      fileUrl: imageCheck.url,
       isBot: isBot || false,
       ipAddress: req.clientIP,
       isFlagged: filterResult.isFlagged,

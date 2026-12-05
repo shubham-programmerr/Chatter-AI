@@ -132,6 +132,31 @@ const SeenReceiptRow = ({
   );
 };
 
+const MessagePhoto = ({ fileUrl, caption, hasCaption, onOpen }) => {
+  if (!fileUrl) return null;
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen?.();
+      }}
+      className={`block overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-300 ${
+        hasCaption ? 'mb-1.5' : ''
+      }`}
+      title="Tap to view full photo"
+      aria-label={caption ? `View photo: ${caption}` : 'View shared photo'}
+    >
+      <img
+        src={fileUrl}
+        alt={caption || 'Shared photo'}
+        loading="lazy"
+        className="max-w-[230px] sm:max-w-[280px] max-h-72 w-auto rounded-xl object-cover bg-black/5 hover:opacity-95 transition"
+      />
+    </button>
+  );
+};
+
 const MessageBubble = ({
   message,
   isCurrentUser,
@@ -143,7 +168,8 @@ const MessageBubble = ({
   isGroupedWithNext = false,
   onReact,
   onViewProfile,
-  onViewSeenBy
+  onViewSeenBy,
+  onViewImage
 }) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [openPickerBelow, setOpenPickerBelow] = useState(false);
@@ -197,6 +223,17 @@ const MessageBubble = ({
   };
 
   const rowSpacingClass = isGroupedWithNext ? 'mb-1' : 'mb-2.5 md:mb-3';
+  const senderName = message.sender?.username || message.senderUsername || 'User';
+  const hasPhoto = Boolean(message.fileUrl);
+  const hasText = Boolean(typeof message.content === 'string' && message.content.trim().length > 0);
+  const bubblePaddingClass = hasPhoto && !hasText ? 'p-1.5' : hasPhoto ? 'p-1.5 pb-2' : 'px-3.5 py-2';
+  const openPhotoPreview = () =>
+    onViewImage?.({
+      url: message.fileUrl,
+      caption: message.content || '',
+      senderName: isBot ? 'Rivo' : senderName,
+      createdAt: message.createdAt
+    });
 
   if (isBot) {
     return (
@@ -216,7 +253,7 @@ const MessageBubble = ({
             <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
               <div
                 onClick={handleToggleBubbleReaction}
-                className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 px-3.5 py-2 rounded-2xl rounded-tl-sm shadow-sm border transition ${
+                className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 ${bubblePaddingClass} rounded-2xl rounded-tl-sm shadow-sm border transition ${
                   canReact ? 'cursor-pointer active:scale-[0.98]' : ''
                 } ${
                   showReactionPicker
@@ -227,9 +264,17 @@ const MessageBubble = ({
                 }`}
                 title={canReact ? 'Tap to react with emoji' : undefined}
               >
-                <p className="break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed">
-                  {renderMessageText(segments, false)}
-                </p>
+                <MessagePhoto
+                  fileUrl={message.fileUrl}
+                  caption={message.content}
+                  hasCaption={hasText}
+                  onOpen={openPhotoPreview}
+                />
+                {hasText && (
+                  <p className={`break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed ${hasPhoto ? 'px-2' : ''}`}>
+                    {renderMessageText(segments, false)}
+                  </p>
+                )}
               </div>
               {showReactionPicker && (
                 <ReactionPickerBar
@@ -254,7 +299,6 @@ const MessageBubble = ({
   }
 
   const rawSenderDp = message.sender?.profilePicture || null;
-  const senderName = message.sender?.username || message.senderUsername || 'User';
   const senderIdStr = message.sender?._id ? String(message.sender._id) : '';
   const seenUsers = Array.isArray(message.seenBy)
     ? message.seenBy.filter((s) => s && s._id && String(s._id) !== senderIdStr && s.username)
@@ -287,7 +331,7 @@ const MessageBubble = ({
           <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
             <div
               onClick={handleToggleBubbleReaction}
-              className={`px-3.5 py-2 rounded-2xl shadow-sm text-[17px] md:text-base max-w-full transition ${
+              className={`${bubblePaddingClass} rounded-2xl shadow-sm text-[17px] md:text-base max-w-full transition ${
                 canReact ? 'cursor-pointer active:scale-[0.98]' : ''
               } ${
                 isCurrentUser
@@ -302,9 +346,17 @@ const MessageBubble = ({
               }`}
               title={canReact ? 'Tap to react with emoji' : undefined}
             >
-              <p className="break-words whitespace-pre-wrap leading-relaxed">
-                {renderMessageText(segments, isCurrentUser)}
-              </p>
+              <MessagePhoto
+                fileUrl={message.fileUrl}
+                caption={message.content}
+                hasCaption={hasText}
+                onOpen={openPhotoPreview}
+              />
+              {hasText && (
+                <p className={`break-words whitespace-pre-wrap leading-relaxed ${hasPhoto ? 'px-2' : ''}`}>
+                  {renderMessageText(segments, isCurrentUser)}
+                </p>
+              )}
             </div>
             {showReactionPicker && (
               <ReactionPickerBar
@@ -319,9 +371,25 @@ const MessageBubble = ({
             alignRight={isCurrentUser}
             onSelectEmoji={handleReaction}
           />
-          <span className="text-xs text-gray-400 mt-0.5 leading-none">
-            {formatTime(message.createdAt)}
-          </span>
+          <div className="flex items-center gap-1.5 mt-0.5 leading-none">
+            <span className="text-xs text-gray-400">
+              {formatTime(message.createdAt)}
+            </span>
+            {hasPhoto && canReact && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleToggleBubbleReaction();
+                }}
+                className="text-xs text-gray-400 hover:text-blue-600 transition px-1 py-0.5 rounded-full hover:bg-gray-100"
+                title="React with emoji"
+                aria-label="React to photo"
+              >
+                ☺
+              </button>
+            )}
+          </div>
           {message.senderUsername !== 'System' && (
             <SeenReceiptRow
               message={message}
