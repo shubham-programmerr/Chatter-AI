@@ -139,6 +139,8 @@ const MessageBubble = ({
   currentUsername = '',
   knownMentionNames = [],
   isLatestOwnMessage = false,
+  isGroupedWithPrev = false,
+  isGroupedWithNext = false,
   onReact,
   onViewProfile,
   onViewSeenBy
@@ -194,17 +196,23 @@ const MessageBubble = ({
     setShowReactionPicker(false);
   };
 
+  const rowSpacingClass = isGroupedWithNext ? 'mb-1' : 'mb-2.5 md:mb-3';
+
   if (isBot) {
     return (
-      <div className="flex justify-start mb-2 md:mb-3 animate-fadeIn group">
+      <div className={`flex justify-start ${rowSpacingClass} animate-fadeIn group`}>
         <div className="flex gap-2 max-w-[85%] sm:max-w-sm lg:max-w-md xl:max-w-lg">
-          <div className="flex-shrink-0">
-            <div className="flex items-center justify-center h-7 w-7 rounded-full bg-gradient-to-br from-violet-400 to-purple-600 text-white text-base font-bold shadow-md">
-              🤖
-            </div>
+          <div className={isGroupedWithPrev ? 'w-7 flex-shrink-0' : 'flex-shrink-0'} aria-hidden={isGroupedWithPrev || undefined}>
+            {!isGroupedWithPrev && (
+              <div className="flex items-center justify-center h-7 w-7 rounded-full bg-gradient-to-br from-violet-400 to-purple-600 text-white text-base font-bold shadow-md">
+                🤖
+              </div>
+            )}
           </div>
           <div className="flex flex-col w-full min-w-0">
-            <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">Rivo</p>
+            {!isGroupedWithPrev && (
+              <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">Rivo</p>
+            )}
             <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
               <div
                 onClick={handleToggleBubbleReaction}
@@ -253,23 +261,25 @@ const MessageBubble = ({
     : [];
 
   return (
-    <div className={`flex mb-2 md:mb-3 animate-fadeIn group ${isCurrentUser ? 'justify-end' : 'justify-start'}`}>
+    <div className={`flex ${rowSpacingClass} animate-fadeIn group ${isCurrentUser ? 'justify-end' : 'justify-start'}`}>
       <div className={`flex gap-2 max-w-[85%] sm:max-w-sm lg:max-w-md xl:max-w-lg ${isCurrentUser ? 'flex-row-reverse' : ''}`}>
-        <div className="flex-shrink-0">
-          <UserAvatar
-            src={rawSenderDp}
-            alt={senderName}
-            imgClassName="h-7 w-7 rounded-full object-cover shadow-md border-2 border-white"
-            fallbackClassName="h-7 w-7 shadow-md border-2 border-white"
-            buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 hover:scale-110 active:scale-95 transition cursor-pointer block"
-            onClick={(dpUrl) => onViewProfile?.({ username: senderName, dpUrl })}
-            clickableFallback={false}
-            title={`View ${senderName}'s DP`}
-            ariaLabel={`View ${senderName}'s profile picture`}
-          />
+        <div className={isGroupedWithPrev ? 'w-7 flex-shrink-0' : 'flex-shrink-0'} aria-hidden={isGroupedWithPrev || undefined}>
+          {!isGroupedWithPrev && (
+            <UserAvatar
+              src={rawSenderDp}
+              alt={senderName}
+              imgClassName="h-7 w-7 rounded-full object-cover shadow-md border-2 border-white"
+              fallbackClassName="h-7 w-7 shadow-md border-2 border-white"
+              buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 hover:scale-110 active:scale-95 transition cursor-pointer block"
+              onClick={(dpUrl) => onViewProfile?.({ username: senderName, dpUrl })}
+              clickableFallback={false}
+              title={`View ${senderName}'s DP`}
+              ariaLabel={`View ${senderName}'s profile picture`}
+            />
+          )}
         </div>
         <div className={`flex flex-col min-w-0 ${isCurrentUser ? 'items-end' : 'flex-1'}`}>
-          {!isCurrentUser && (
+          {!isCurrentUser && !isGroupedWithPrev && (
             <p className="text-sm md:text-xs font-bold text-gray-700 mb-0.5">
               {message.sender?.username || 'Unknown'}
             </p>

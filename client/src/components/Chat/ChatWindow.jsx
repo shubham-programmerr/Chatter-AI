@@ -9,6 +9,35 @@ import {
   getOnlineMentionTargets
 } from '../../utils/mentions';
 
+const getMessageSenderKey = (msg) => {
+  if (!msg) return '';
+  if (msg.isBot) return `bot:${msg.senderUsername || 'Rivo'}`;
+  if (msg.senderUsername === 'System') return 'system';
+  if (msg.sender?._id) return `user:${String(msg.sender._id)}`;
+  const name = msg.sender?.username || msg.senderUsername || '';
+  return name ? `name:${name}` : '';
+};
+
+const isSameCalendarDay = (a, b) => {
+  if (!a || !b) return true;
+  const da = new Date(a);
+  const db = new Date(b);
+  if (Number.isNaN(da.getTime()) || Number.isNaN(db.getTime())) return true;
+  return (
+    da.getFullYear() === db.getFullYear() &&
+    da.getMonth() === db.getMonth() &&
+    da.getDate() === db.getDate()
+  );
+};
+
+const isSameConsecutiveGroup = (prevMsg, currMsg) => {
+  if (!prevMsg || !currMsg) return false;
+  const prevKey = getMessageSenderKey(prevMsg);
+  const currKey = getMessageSenderKey(currMsg);
+  if (!prevKey || prevKey !== currKey) return false;
+  return isSameCalendarDay(prevMsg.createdAt, currMsg.createdAt);
+};
+
 const ChatWindow = ({
   messages,
   typing,
@@ -221,7 +250,7 @@ const ChatWindow = ({
       <div
         ref={messagesContainerRef}
         onScroll={handleMessagesScroll}
-        className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-2.5 py-2 md:p-4 space-y-2 min-h-0"
+        className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-2.5 py-2 md:p-4 min-h-0"
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
         {messages.length === 0 ? (
@@ -233,20 +262,26 @@ const ChatWindow = ({
           </div>
         ) : (
           <>
-            {messages.map((msg) => (
-              <MessageBubble
-                key={msg.clientMsgId || msg._id}
-                message={msg}
-                isCurrentUser={msg.sender?._id === currentUser?._id}
-                isBot={msg.isBot}
-                currentUsername={currentUser?.username}
-                knownMentionNames={knownMentionNames}
-                isLatestOwnMessage={(msg.clientMsgId || msg._id) === latestOwnMessageId}
-                onReact={onReact}
-                onViewProfile={onViewProfile}
-                onViewSeenBy={onViewSeenBy}
-              />
-            ))}
+            {messages.map((msg, idx) => {
+              const prevMsg = idx > 0 ? messages[idx - 1] : null;
+              const nextMsg = idx < messages.length - 1 ? messages[idx + 1] : null;
+              return (
+                <MessageBubble
+                  key={msg.clientMsgId || msg._id}
+                  message={msg}
+                  isCurrentUser={msg.sender?._id === currentUser?._id}
+                  isBot={msg.isBot}
+                  currentUsername={currentUser?.username}
+                  knownMentionNames={knownMentionNames}
+                  isLatestOwnMessage={(msg.clientMsgId || msg._id) === latestOwnMessageId}
+                  isGroupedWithPrev={isSameConsecutiveGroup(prevMsg, msg)}
+                  isGroupedWithNext={isSameConsecutiveGroup(msg, nextMsg)}
+                  onReact={onReact}
+                  onViewProfile={onViewProfile}
+                  onViewSeenBy={onViewSeenBy}
+                />
+              );
+            })}
           </>
         )}
         {typing.length > 0 && (
