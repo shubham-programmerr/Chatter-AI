@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import useSocket from '../hooks/useSocket';
 import useVisualViewport from '../hooks/useVisualViewport';
 import ChatWindow from '../components/Chat/ChatWindow';
+import { DoubleCheckIcon } from '../components/Chat/MessageBubble';
 import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
@@ -1096,7 +1097,7 @@ const ChatRoom = () => {
                         </p>
                       )}
                     </div>
-                    <span className="text-blue-600 text-xs font-bold">✓✓</span>
+                    <DoubleCheckIcon className="w-4 h-3 text-blue-600 flex-shrink-0" />
                   </div>
                 );
               })}

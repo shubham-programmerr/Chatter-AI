@@ -81,6 +81,22 @@ const ReactionBadges = ({ reactions, alignRight, onSelectEmoji }) => {
   );
 };
 
+export const DoubleCheckIcon = ({ className = 'w-4 h-3 text-blue-600 flex-shrink-0' }) => (
+  <svg
+    viewBox="0 0 15 11"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M1 5.8L4.5 9.2L10.5 2.2" />
+    <path d="M6.4 7.7L7.9 9.2L13.9 2.2" />
+  </svg>
+);
+
 const formatSeenLabel = (seenUsers) => {
   if (seenUsers.length === 1) return `Seen by ${seenUsers[0].username}`;
   if (seenUsers.length === 2) return `Seen by ${seenUsers[0].username}, ${seenUsers[1].username}`;
@@ -107,7 +123,7 @@ const SeenReceiptRow = ({
     <button
       type="button"
       onClick={() => onViewSeenBy?.({ message, seenUsers })}
-      className={`mt-0.5 inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-blue-600 transition rounded-full px-1 py-0.5 leading-tight hover:bg-blue-50 ${
+      className={`mt-0.5 inline-flex items-center gap-1 text-xs text-gray-500 hover:text-blue-600 transition rounded-full py-0 leading-tight hover:bg-blue-50 ${
         isCurrentUser ? 'justify-end' : 'justify-start'
       }`}
       title="Tap to see who read this message"
@@ -124,7 +140,7 @@ const SeenReceiptRow = ({
           />
         ))}
       </span>
-      <span className="text-blue-600 font-bold leading-none">✓✓</span>
+      <DoubleCheckIcon className="w-3.5 h-2.5 text-blue-600 flex-shrink-0" />
       <span className="font-medium truncate max-w-[180px] sm:max-w-[240px]">
         {formatSeenLabel(seenUsers)}
       </span>
