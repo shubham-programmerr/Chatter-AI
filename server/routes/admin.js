@@ -7,6 +7,7 @@ const Room = require('../models/Room');
 const Message = require('../models/Message');
 const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
 const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
+const { hasWarningWindowExpired } = require('../utils/contentFilter');
 
 // Get all users
 router.get('/users', adminMiddleware, async (req, res) => {
@@ -296,9 +297,12 @@ router.get('/moderation/ip-activity/:ip', adminMiddleware, async (req, res) => {
       .limit(100)
       .lean();
 
-    // Get IP ban record if exists
+    // Get IP ban record if exists (reset stale unbanned warning count after 24h)
     const IPBan = require('../models/IPBan');
-    const banRecord = await IPBan.findOne({ ipAddress: ip }).lean();
+    const rawBanRecord = await IPBan.findOne({ ipAddress: ip }).lean();
+    const banRecord = rawBanRecord && hasWarningWindowExpired(rawBanRecord)
+      ? { ...rawBanRecord, violationCount: 0 }
+      : rawBanRecord;
 
     // Get unique users from this IP
     const uniqueUsers = [...new Set(messages.map(m => m.sender?._id?.toString()).filter(Boolean))];

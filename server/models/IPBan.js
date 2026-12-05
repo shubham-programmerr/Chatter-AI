@@ -22,6 +22,10 @@ const ipBanSchema = new mongoose.Schema(
       type: Number,
       default: 1
     },
+    lastViolationAt: {
+      type: Date,
+      default: Date.now
+    },
     bannedAt: {
       type: Date,
       default: Date.now,

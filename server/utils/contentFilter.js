@@ -2,6 +2,7 @@ const IPBan = require('../models/IPBan');
 const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
 
 const PROFANITY_BAN_THRESHOLD = 3;
+const WARNING_RESET_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // Explicit base bad words (English + Hinglish slurs; avoid ambiguous everyday substrings)
 const BAD_WORDS = [
@@ -85,11 +86,23 @@ const filterContent = (content) => {
 };
 
 /**
- * Record a profanity violation and activate an IP ban once threshold is reached
- * (never banning 'unknown' IPs or platform admins).
+ * Return true when an unbanned warning record's 24-hour window has elapsed since its last violation.
  */
-const handleProfanityViolation = async ({ ipAddress, userId, username, isAdmin = false }) => {
+const hasWarningWindowExpired = (ipBanRecord, nowMs = Date.now()) => {
+  if (!ipBanRecord || ipBanRecord.isActive) return false;
+  const lastRef = ipBanRecord.lastViolationAt || ipBanRecord.updatedAt || ipBanRecord.createdAt;
+  if (!lastRef) return false;
+  const lastMs = new Date(lastRef).getTime();
+  return Number.isFinite(lastMs) && nowMs - lastMs >= WARNING_RESET_WINDOW_MS;
+};
+
+/**
+ * Record a profanity violation and activate an IP ban once threshold is reached
+ * (refreshing warnings back to 1 after 24 hours without violations; never banning 'unknown' IPs or platform admins).
+ */
+const handleProfanityViolation = async ({ ipAddress, userId, username, isAdmin = false, now = Date.now() }) => {
   const clientIP = (ipAddress || 'unknown').trim() || 'unknown';
+  const violationDate = new Date(now);
   let ipBanRecord = await IPBan.findOne({ ipAddress: clientIP });
 
   if (!ipBanRecord) {
@@ -99,10 +112,16 @@ const handleProfanityViolation = async ({ ipAddress, userId, username, isAdmin =
       username,
       reason: 'profanity',
       violationCount: 1,
+      lastViolationAt: violationDate,
       isActive: false
     });
   } else {
-    ipBanRecord.violationCount += 1;
+    if (hasWarningWindowExpired(ipBanRecord, now)) {
+      ipBanRecord.violationCount = 1;
+    } else {
+      ipBanRecord.violationCount += 1;
+    }
+    ipBanRecord.lastViolationAt = violationDate;
     ipBanRecord.userId = userId || ipBanRecord.userId;
     ipBanRecord.username = username || ipBanRecord.username;
     ipBanRecord.reason = 'profanity';
@@ -113,7 +132,7 @@ const handleProfanityViolation = async ({ ipAddress, userId, username, isAdmin =
 
   if (shouldActivateBan) {
     ipBanRecord.isActive = true;
-    ipBanRecord.bannedAt = new Date();
+    ipBanRecord.bannedAt = violationDate;
   }
 
   await ipBanRecord.save();
@@ -125,9 +144,9 @@ const handleProfanityViolation = async ({ ipAddress, userId, username, isAdmin =
   const targetTag = username ? `@${username}: ` : '';
   let warningMessage = '';
   if (violationCount === 1) {
-    warningMessage = `⚠️ ${targetTag}Warning (1/${PROFANITY_BAN_THRESHOLD}): Profanity detected and censored. Further violations will result in an IP ban.`;
+    warningMessage = `⚠️ ${targetTag}Warning (1/${PROFANITY_BAN_THRESHOLD}): Profanity detected and censored. Warnings reset after 24 hours; ${PROFANITY_BAN_THRESHOLD} violations result in an IP ban.`;
   } else if (violationCount === 2) {
-    warningMessage = `⚠️ ${targetTag}Second warning (2/${PROFANITY_BAN_THRESHOLD}): Please avoid profanity. One more violation will ban your IP.`;
+    warningMessage = `⚠️ ${targetTag}Second warning (2/${PROFANITY_BAN_THRESHOLD}): Please avoid profanity. One more violation within 24 hours will ban your IP.`;
   } else if (shouldActivateBan) {
     warningMessage = `🚫 ${targetTag}You have exceeded the profanity limit (${violationCount} violations). Your IP has been banned.`;
   } else {
@@ -145,5 +164,7 @@ const handleProfanityViolation = async ({ ipAddress, userId, username, isAdmin =
 module.exports = {
   filterContent,
   handleProfanityViolation,
-  PROFANITY_BAN_THRESHOLD
+  hasWarningWindowExpired,
+  PROFANITY_BAN_THRESHOLD,
+  WARNING_RESET_WINDOW_MS
 };
