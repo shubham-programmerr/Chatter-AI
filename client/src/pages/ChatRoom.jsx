@@ -5,6 +5,7 @@ import useSocket from '../hooks/useSocket';
 import useVisualViewport from '../hooks/useVisualViewport';
 import ChatWindow from '../components/Chat/ChatWindow';
 import { DoubleCheckIcon } from '../components/Chat/MessageBubble';
+import EmojiPickerModal from '../components/Chat/EmojiPickerModal';
 import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
@@ -55,6 +56,7 @@ const ChatRoom = () => {
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
+  const [emojiPickerMessage, setEmojiPickerMessage] = useState(null);
   const [confirmDeleteImage, setConfirmDeleteImage] = useState(false);
   const [deletingImage, setDeletingImage] = useState(false);
   const [deleteImageError, setDeleteImageError] = useState('');
@@ -95,17 +97,18 @@ const ChatRoom = () => {
   }, [deletingImage]);
 
   useEffect(() => {
-    if (!previewProfile && !previewImage && !seenModalData) return;
+    if (!previewProfile && !previewImage && !seenModalData && !emojiPickerMessage) return;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         setPreviewProfile(null);
         closePreviewImage();
         setSeenModalData(null);
+        setEmojiPickerMessage(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewProfile, previewImage, seenModalData, closePreviewImage]);
+  }, [previewProfile, previewImage, seenModalData, emojiPickerMessage, closePreviewImage]);
 
   const fetchData = useCallback(async () => {
     if (!roomId || !token) return;
@@ -172,6 +175,7 @@ const ChatRoom = () => {
     setRoom(null);
     setPasswordGate(null);
     setPreviewImage(null);
+    setEmojiPickerMessage(null);
     setSeenModalData(null);
     fetchData();
   }, [fetchData]);
@@ -358,6 +362,7 @@ const ChatRoom = () => {
       const targetId = String(messageId);
       setMessages((prev) => prev.filter((m) => String(m._id) !== targetId));
       setPreviewImage((prev) => (prev?.messageId && String(prev.messageId) === targetId ? null : prev));
+      setEmojiPickerMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
       setSeenModalData((prev) => (prev?.message?._id && String(prev.message._id) === targetId ? null : prev));
     });
 
@@ -896,6 +901,7 @@ const ChatRoom = () => {
               onViewProfile={setPreviewProfile}
               onViewSeenBy={setSeenModalData}
               onViewImage={handleOpenPhotoPreview}
+              onOpenEmojiPicker={setEmojiPickerMessage}
             />
           </div>
         </div>
@@ -1118,6 +1124,15 @@ const ChatRoom = () => {
         onSubmit={(pwd) => applyPrivacyUpdate(true, pwd)}
         onClose={() => setPrivacyPasswordModal(false)}
       />
+
+      {/* Full Emoji Reaction Picker Modal (opened from + button) */}
+      {emojiPickerMessage && (
+        <EmojiPickerModal
+          message={emojiPickerMessage}
+          onSelectEmoji={handleReact}
+          onClose={() => setEmojiPickerMessage(null)}
+        />
+      )}
     </div>
   );
 };

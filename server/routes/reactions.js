@@ -10,7 +10,8 @@ router.post('/:messageId/react', authMiddleware, async (req, res) => {
     const { emoji } = req.body;
     const userId = req.userId;
 
-    if (!emoji || emoji.length > 2) {
+    const normalizedEmoji = typeof emoji === 'string' ? emoji.trim() : '';
+    if (!normalizedEmoji || normalizedEmoji.length > 24) {
       return res.status(400).json({ error: 'Invalid emoji' });
     }
 

@@ -521,20 +521,24 @@ const socketHandler = (io) => {
     // Add reaction to message
     socket.on('reactToMessage', async (data) => {
       try {
-        const { roomId, messageId, emoji, userId } = data;
+        const { roomId, messageId, emoji, userId } = data || {};
+        const normalizedEmoji = typeof emoji === 'string' ? emoji.trim() : '';
 
         // SECURITY: Verify user identity (Prevent spoofing reactions as other users)
         if (userId !== socket.data.authenticatedUserId) {
           return socket.emit('error', 'User ID mismatch for reaction');
         }
+        if (!normalizedEmoji || normalizedEmoji.length > 24 || !isValidObjectId(messageId)) {
+          return socket.emit('error', 'Invalid reaction payload');
+        }
 
         const message = await Message.findById(messageId);
         if (!message) return;
 
-        let reactionIndex = message.reactions.findIndex(r => r.emoji === emoji);
+        let reactionIndex = message.reactions.findIndex(r => r.emoji === normalizedEmoji);
 
         if (reactionIndex === -1) {
-          message.reactions.push({ emoji, users: [userId] });
+          message.reactions.push({ emoji: normalizedEmoji, users: [userId] });
         } else {
           if (!message.reactions[reactionIndex].users.includes(userId)) {
             message.reactions[reactionIndex].users.push(userId);

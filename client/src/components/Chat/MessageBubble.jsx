@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserAvatar } from '../Common/DemoPersonAvatar';
 import { splitMessageWithMentions } from '../../utils/mentions';
-
-const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🎉'];
+import { QUICK_REACTION_EMOJIS, recordRecentEmoji } from '../../utils/emojiCatalog';
 
 const formatTime = (date) =>
   new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -38,26 +37,37 @@ const renderMessageText = (segments, isCurrentUser) =>
     );
   });
 
-const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji }) => (
+const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji, onMoreEmojis }) => (
   <div
     onClick={(e) => e.stopPropagation()}
     className={`absolute ${openBelow ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${
       alignRight ? 'right-0' : 'left-0'
-    } bg-white border border-gray-200 rounded-full px-2 py-1 shadow-xl flex items-center gap-0.5 z-50 w-max max-w-[calc(100vw-2rem)] animate-fadeIn`}
+    } bg-white border border-gray-200 rounded-full px-1.5 py-1 shadow-xl flex items-center gap-0.5 z-50 w-max max-w-[calc(100vw-2rem)] overflow-x-auto animate-fadeIn`}
     role="toolbar"
     aria-label="React with emoji"
   >
-    {REACTION_EMOJIS.map((emoji) => (
+    {QUICK_REACTION_EMOJIS.map((emoji) => (
       <button
         key={emoji}
         type="button"
         onClick={() => onSelectEmoji(emoji)}
-        className="text-xl leading-none p-1 rounded-full hover:bg-gray-100 hover:scale-125 active:scale-125 transition"
+        className="text-lg sm:text-xl leading-none p-1 rounded-full hover:bg-gray-100 hover:scale-125 active:scale-125 transition flex-shrink-0"
         aria-label={`React with ${emoji}`}
       >
         {emoji}
       </button>
     ))}
+    {onMoreEmojis && (
+      <button
+        type="button"
+        onClick={onMoreEmojis}
+        className="w-7 h-7 rounded-full bg-gray-100 hover:bg-blue-100 text-gray-700 hover:text-blue-700 font-bold text-base leading-none flex items-center justify-center flex-shrink-0 ml-0.5 transition"
+        title="More emojis"
+        aria-label="More emojis"
+      >
+        +
+      </button>
+    )}
   </div>
 );
 
@@ -185,7 +195,8 @@ const MessageBubble = ({
   onReact,
   onViewProfile,
   onViewSeenBy,
-  onViewImage
+  onViewImage,
+  onOpenEmojiPicker
 }) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [openPickerBelow, setOpenPickerBelow] = useState(false);
@@ -234,8 +245,14 @@ const MessageBubble = ({
   };
 
   const handleReaction = (emoji) => {
+    recordRecentEmoji(emoji);
     onReact(message._id, emoji);
     setShowReactionPicker(false);
+  };
+
+  const handleOpenMoreEmojis = () => {
+    setShowReactionPicker(false);
+    onOpenEmojiPicker?.(message);
   };
 
   const rowSpacingClass = isGroupedWithNext ? 'mb-1' : 'mb-2.5 md:mb-3';
@@ -299,6 +316,7 @@ const MessageBubble = ({
                   alignRight={false}
                   openBelow={openPickerBelow}
                   onSelectEmoji={handleReaction}
+                  onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
                 />
               )}
             </div>
@@ -381,6 +399,7 @@ const MessageBubble = ({
                 alignRight={isCurrentUser}
                 openBelow={openPickerBelow}
                 onSelectEmoji={handleReaction}
+                onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
               />
             )}
           </div>

@@ -50,7 +50,8 @@ const ChatWindow = ({
   onReact,
   onViewProfile,
   onViewSeenBy,
-  onViewImage
+  onViewImage,
+  onOpenEmojiPicker
 }) => {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -347,6 +348,7 @@ const ChatWindow = ({
                   onViewProfile={onViewProfile}
                   onViewSeenBy={onViewSeenBy}
                   onViewImage={onViewImage}
+                  onOpenEmojiPicker={onOpenEmojiPicker}
                 />
               );
             })}
