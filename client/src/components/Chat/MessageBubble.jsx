@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserAvatar } from '../Common/DemoPersonAvatar';
 import { splitMessageWithMentions } from '../../utils/mentions';
 
@@ -37,6 +37,29 @@ const renderMessageText = (segments, isCurrentUser) =>
       </span>
     );
   });
+
+const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji }) => (
+  <div
+    onClick={(e) => e.stopPropagation()}
+    className={`absolute ${openBelow ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${
+      alignRight ? 'right-0' : 'left-0'
+    } bg-white border border-gray-200 rounded-full px-2 py-1 shadow-xl flex items-center gap-0.5 z-50 w-max max-w-[calc(100vw-2rem)] animate-fadeIn`}
+    role="toolbar"
+    aria-label="React with emoji"
+  >
+    {REACTION_EMOJIS.map((emoji) => (
+      <button
+        key={emoji}
+        type="button"
+        onClick={() => onSelectEmoji(emoji)}
+        className="text-xl leading-none p-1 rounded-full hover:bg-gray-100 hover:scale-125 active:scale-125 transition"
+        aria-label={`React with ${emoji}`}
+      >
+        {emoji}
+      </button>
+    ))}
+  </div>
+);
 
 const ReactionBadges = ({ reactions, alignRight, onSelectEmoji }) => {
   if (!reactions || reactions.length === 0) return null;
@@ -109,46 +132,6 @@ const SeenReceiptRow = ({
   );
 };
 
-const MessageMetaFooter = ({
-  message,
-  alignRight,
-  showPicker,
-  onTogglePicker,
-  onSelectEmoji
-}) => (
-  <div className={`flex items-center gap-1.5 mt-0.5 ${alignRight ? 'flex-row-reverse' : ''}`}>
-    <span className="text-xs text-gray-400 leading-none">{formatTime(message.createdAt)}</span>
-    <div className="relative flex items-center">
-      <button
-        type="button"
-        onClick={onTogglePicker}
-        className="opacity-70 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition px-1 py-0.5 rounded hover:bg-gray-200 text-sm leading-none"
-        title="Add reaction"
-        aria-label="Add emoji reaction"
-      >
-        😊
-      </button>
-
-      {showPicker && (
-        <div
-          className={`absolute bottom-full mb-1 ${alignRight ? 'right-0' : 'left-0'} bg-white border border-gray-300 rounded-lg p-1.5 shadow-lg flex gap-1 z-50 w-max max-w-[calc(100vw-2rem)] flex-wrap`}
-        >
-          {REACTION_EMOJIS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => onSelectEmoji(emoji)}
-              className="text-base md:text-lg hover:scale-125 transition p-0.5"
-            >
-              {emoji}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  </div>
-);
-
 const MessageBubble = ({
   message,
   isCurrentUser,
@@ -161,12 +144,50 @@ const MessageBubble = ({
   onViewSeenBy
 }) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [openPickerBelow, setOpenPickerBelow] = useState(false);
+  const bubbleAnchorRef = useRef(null);
 
   const segments = useMemo(
     () => splitMessageWithMentions(message.content, knownMentionNames, currentUsername),
     [message.content, knownMentionNames, currentUsername]
   );
   const mentionsMe = !isCurrentUser && segments.some((seg) => seg.isMention && seg.isSelf);
+  const canReact = !String(message._id || '').startsWith('tmp-');
+
+  useEffect(() => {
+    if (!showReactionPicker) return undefined;
+
+    const handleOutsidePointer = (event) => {
+      if (!bubbleAnchorRef.current?.contains(event.target)) {
+        setShowReactionPicker(false);
+      }
+    };
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setShowReactionPicker(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handleOutsidePointer);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointer);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showReactionPicker]);
+
+  const handleToggleBubbleReaction = () => {
+    if (!canReact) return;
+    if (typeof window !== 'undefined' && window.getSelection?.()?.toString()?.trim()) {
+      return;
+    }
+    if (!showReactionPicker && bubbleAnchorRef.current) {
+      const rect = bubbleAnchorRef.current.getBoundingClientRect();
+      setOpenPickerBelow(rect.top < 120);
+    }
+    setShowReactionPicker((prev) => !prev);
+  };
 
   const handleReaction = (emoji) => {
     onReact(message._id, emoji);
@@ -184,27 +205,40 @@ const MessageBubble = ({
           </div>
           <div className="flex flex-col w-full min-w-0">
             <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">Rivo</p>
-            <div
-              className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 px-3.5 py-2 rounded-2xl rounded-tl-sm shadow-sm border ${
-                mentionsMe ? 'border-amber-300 ring-1 ring-amber-200' : 'border-purple-100'
-              }`}
-            >
-              <p className="break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed">
-                {renderMessageText(segments, false)}
-              </p>
+            <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
+              <div
+                onClick={handleToggleBubbleReaction}
+                className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 px-3.5 py-2 rounded-2xl rounded-tl-sm shadow-sm border transition ${
+                  canReact ? 'cursor-pointer active:scale-[0.98]' : ''
+                } ${
+                  showReactionPicker
+                    ? 'ring-2 ring-purple-300 border-purple-300'
+                    : mentionsMe
+                    ? 'border-amber-300 ring-1 ring-amber-200'
+                    : 'border-purple-100'
+                }`}
+                title={canReact ? 'Tap to react with emoji' : undefined}
+              >
+                <p className="break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed">
+                  {renderMessageText(segments, false)}
+                </p>
+              </div>
+              {showReactionPicker && (
+                <ReactionPickerBar
+                  alignRight={false}
+                  openBelow={openPickerBelow}
+                  onSelectEmoji={handleReaction}
+                />
+              )}
             </div>
             <ReactionBadges
               reactions={message.reactions}
               alignRight={false}
               onSelectEmoji={handleReaction}
             />
-            <MessageMetaFooter
-              message={message}
-              alignRight={false}
-              showPicker={showReactionPicker}
-              onTogglePicker={() => setShowReactionPicker((prev) => !prev)}
-              onSelectEmoji={handleReaction}
-            />
+            <span className="text-xs text-gray-400 mt-0.5 leading-none">
+              {formatTime(message.createdAt)}
+            </span>
           </div>
         </div>
       </div>
@@ -240,31 +274,44 @@ const MessageBubble = ({
               {message.sender?.username || 'Unknown'}
             </p>
           )}
-          <div
-            className={`px-3.5 py-2 rounded-2xl shadow-sm text-[17px] md:text-base max-w-full ${
-              isCurrentUser
-                ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white rounded-br-none'
-                : mentionsMe
-                ? 'bg-amber-50/70 text-gray-900 rounded-bl-none border border-amber-300 ring-1 ring-amber-200'
-                : 'bg-white text-gray-900 rounded-bl-none border border-gray-200'
-            }`}
-          >
-            <p className="break-words whitespace-pre-wrap leading-relaxed">
-              {renderMessageText(segments, isCurrentUser)}
-            </p>
+          <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
+            <div
+              onClick={handleToggleBubbleReaction}
+              className={`px-3.5 py-2 rounded-2xl shadow-sm text-[17px] md:text-base max-w-full transition ${
+                canReact ? 'cursor-pointer active:scale-[0.98]' : ''
+              } ${
+                isCurrentUser
+                  ? `bg-gradient-to-br from-blue-500 to-blue-600 text-white rounded-br-none ${
+                      showReactionPicker ? 'ring-2 ring-blue-300' : ''
+                    }`
+                  : showReactionPicker
+                  ? 'bg-blue-50/70 text-gray-900 rounded-bl-none border border-blue-300 ring-2 ring-blue-200'
+                  : mentionsMe
+                  ? 'bg-amber-50/70 text-gray-900 rounded-bl-none border border-amber-300 ring-1 ring-amber-200'
+                  : 'bg-white text-gray-900 rounded-bl-none border border-gray-200'
+              }`}
+              title={canReact ? 'Tap to react with emoji' : undefined}
+            >
+              <p className="break-words whitespace-pre-wrap leading-relaxed">
+                {renderMessageText(segments, isCurrentUser)}
+              </p>
+            </div>
+            {showReactionPicker && (
+              <ReactionPickerBar
+                alignRight={isCurrentUser}
+                openBelow={openPickerBelow}
+                onSelectEmoji={handleReaction}
+              />
+            )}
           </div>
           <ReactionBadges
             reactions={message.reactions}
             alignRight={isCurrentUser}
             onSelectEmoji={handleReaction}
           />
-          <MessageMetaFooter
-            message={message}
-            alignRight={isCurrentUser}
-            showPicker={showReactionPicker}
-            onTogglePicker={() => setShowReactionPicker((prev) => !prev)}
-            onSelectEmoji={handleReaction}
-          />
+          <span className="text-xs text-gray-400 mt-0.5 leading-none">
+            {formatTime(message.createdAt)}
+          </span>
           {message.senderUsername !== 'System' && (
             <SeenReceiptRow
               message={message}

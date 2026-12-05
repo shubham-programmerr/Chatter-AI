@@ -12,8 +12,10 @@ const formatSeenByFromMap = (seenEntries, profileMap, senderId = null) => {
 
   for (const entry of seenEntries) {
     if (!entry) continue;
-    const rawUser = entry.user && entry.user._id ? entry.user : profileMap?.[entry.user?.toString?.() || ''];
-    const uid = rawUser?._id?.toString?.() || entry.user?.toString?.();
+    const rawId = entry.user?._id?.toString?.() || entry.user?.toString?.() || '';
+    const populatedUser = entry.user && typeof entry.user.username === 'string' ? entry.user : null;
+    const rawUser = populatedUser || profileMap?.[rawId];
+    const uid = rawUser?._id?.toString?.() || rawId;
     if (!uid || (senderStr && uid === senderStr) || seenIds.has(uid)) continue;
     if (!rawUser || rawUser.isAdmin) continue;
 
