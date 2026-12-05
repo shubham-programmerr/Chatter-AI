@@ -15,10 +15,26 @@ import { isBotTriggerMessage } from '../utils/mentions';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
-const resolveEntityDp = (entity, userDPs) => {
+const PLACEHOLDER_USERNAMES = new Set(['User', 'Unknown', 'Anonymous']);
+
+const getValidUsername = (entity) => {
+  const name = typeof entity?.username === 'string' ? entity.username.trim() : '';
+  return name && !PLACEHOLDER_USERNAMES.has(name) ? name : '';
+};
+
+const resolveEntityProfile = (entity, userDPs, userNames = {}) => {
   if (!entity) return entity;
-  const dp = getCustomAvatarUrl(entity) || (entity._id ? userDPs[entity._id] : '') || '';
-  return (entity.profilePicture || '') === dp ? entity : { ...entity, profilePicture: dp };
+  const id = entity._id ? String(entity._id) : '';
+  const dp = getCustomAvatarUrl(entity) || (id ? userDPs[id] : '') || '';
+  const fallbackName = !getValidUsername(entity) && id ? userNames[id] : '';
+  const dpChanged = (entity.profilePicture || '') !== dp;
+  const nameChanged = Boolean(fallbackName && entity.username !== fallbackName);
+  if (!dpChanged && !nameChanged) return entity;
+  return {
+    ...entity,
+    ...(dpChanged ? { profilePicture: dp } : {}),
+    ...(nameChanged ? { username: fallbackName } : {}),
+  };
 };
 
 const ChatRoom = () => {
@@ -442,32 +458,46 @@ const ChatRoom = () => {
     setShowSettings(true);
   };
 
-  const userDPs = useMemo(() => {
+  const { userDPs, userNames } = useMemo(() => {
     const profilePics = {};
+    const names = {};
     const record = (id, prof) => {
+      const key = id ? String(id) : '';
+      if (!key || !prof) return;
       const customUrl = getCustomAvatarUrl(prof);
-      if (id && customUrl) {
-        profilePics[id] = customUrl;
+      if (customUrl) {
+        profilePics[key] = customUrl;
+      }
+      if (!prof.isBot) {
+        const validName = getValidUsername(prof);
+        if (validName && validName !== 'System') {
+          names[key] = validName;
+        }
       }
     };
 
     Object.entries(initialProfilesRef.current || {}).forEach(([id, prof]) => record(id, prof));
-    record(user?._id, user);
-    (room?.users || []).forEach((u) => record(u._id, u));
     messages.forEach((m) => {
-      record(m.sender?._id, m.sender);
+      if (m.sender?._id) {
+        record(m.sender._id, m.sender);
+        if (!getValidUsername(m.sender) && m.senderUsername && !m.isBot) {
+          record(m.sender._id, { username: m.senderUsername });
+        }
+      }
       (m.seenBy || []).forEach((s) => record(s?._id, s));
     });
+    (room?.users || []).forEach((u) => record(u._id, u));
+    record(user?._id, user);
 
-    return profilePics;
+    return { userDPs: profilePics, userNames: names };
   }, [messages, room?.users, user]);
 
   const messagesWithDPs = useMemo(
     () =>
       messages.map((m) => {
-        const nextSender = resolveEntityDp(m.sender, userDPs);
+        const nextSender = resolveEntityProfile(m.sender, userDPs, userNames);
         const nextSeenBy = Array.isArray(m.seenBy)
-          ? m.seenBy.map((s) => resolveEntityDp(s, userDPs))
+          ? m.seenBy.map((s) => resolveEntityProfile(s, userDPs, userNames))
           : m.seenBy;
         const senderChanged = nextSender !== m.sender;
         const seenChanged =
@@ -481,12 +511,12 @@ const ChatRoom = () => {
           seenBy: nextSeenBy
         };
       }),
-    [messages, userDPs]
+    [messages, userDPs, userNames]
   );
 
   const enrichedOnlineUsers = useMemo(
-    () => (room?.users || []).map((u) => resolveEntityDp(u, userDPs)),
-    [room?.users, userDPs]
+    () => (room?.users || []).map((u) => resolveEntityProfile(u, userDPs, userNames)),
+    [room?.users, userDPs, userNames]
   );
 
   if (loading) {
@@ -783,25 +813,28 @@ const ChatRoom = () => {
               </div>
             )}
             <div className="overflow-y-auto overscroll-contain divide-y divide-gray-100">
-              {(seenModalData.seenUsers || []).map((viewer) => (
-                <div key={viewer._id} className="flex items-center gap-3 px-4 py-3">
-                  <UserAvatar
-                    src={viewer.profilePicture}
-                    alt={viewer.username}
-                    imgClassName="w-9 h-9 rounded-full object-cover border border-gray-200 flex-shrink-0"
-                    fallbackClassName="w-9 h-9 border border-gray-200 flex-shrink-0"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-sm text-gray-800 truncate">{viewer.username}</p>
-                    {viewer.seenAt && (
-                      <p className="text-xs text-gray-500">
-                        Seen at {new Date(viewer.seenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </p>
-                    )}
+              {(seenModalData.seenUsers || []).map((rawViewer) => {
+                const viewer = resolveEntityProfile(rawViewer, userDPs, userNames);
+                return (
+                  <div key={viewer._id} className="flex items-center gap-3 px-4 py-3">
+                    <UserAvatar
+                      src={viewer.profilePicture}
+                      alt={viewer.username}
+                      imgClassName="w-9 h-9 rounded-full object-cover border border-gray-200 flex-shrink-0"
+                      fallbackClassName="w-9 h-9 border border-gray-200 flex-shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-sm text-gray-800 truncate">{viewer.username}</p>
+                      {viewer.seenAt && (
+                        <p className="text-xs text-gray-500">
+                          Seen at {new Date(viewer.seenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-blue-600 text-xs font-bold">✓✓</span>
                   </div>
-                  <span className="text-blue-600 text-xs font-bold">✓✓</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
