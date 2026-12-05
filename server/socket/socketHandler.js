@@ -223,7 +223,7 @@ const socketHandler = (io) => {
         }
 
         const [roomCheck, user, alreadyInRoom] = await Promise.all([
-          Room.findById(roomId).select('isPrivate isPersonal owner users botConfig').lean(),
+          Room.findById(roomId).select('name isPrivate isPersonal owner users botConfig').lean(),
           getSocketUserSummary(socket, userId),
           hasActiveUserSocket(io, userId, roomId, socket.id)
         ]);
@@ -313,7 +313,8 @@ const socketHandler = (io) => {
         const visibleUsers = await emitRoomPresence(io, roomId, room?.users || []);
         sendAck({ ok: true, users: visibleUsers });
 
-        if (!alreadyInRoom && roomCheck.botConfig?.autoWelcome && user) {
+        const hasWelcomeRules = Array.isArray(roomCheck.botConfig?.welcomeRules) && roomCheck.botConfig.welcomeRules.length > 0;
+        if (!alreadyInRoom && user && (roomCheck.botConfig?.autoWelcome || hasWelcomeRules)) {
           sendAutoWelcome({ io, room: roomCheck, user }).catch((err) => {
             console.error('❌ Auto-welcome async error:', err.message);
           });

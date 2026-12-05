@@ -3,6 +3,7 @@ const Message = require('../models/Message');
 const Room = require('../models/Room');
 const User = require('../models/User');
 const BotLearning = require('../models/BotLearning');
+const { parseTargetedWelcomeCommand, matchesTargetUsername } = require('./welcomeRules');
 
 const ALLOWED_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🎉'];
 const WELCOME_COOLDOWN_MS = 5 * 60 * 1000;
@@ -98,6 +99,12 @@ const parseBotCommand = (prompt) => {
     return { type: 'summarize' };
   }
 
+  // Targeted per-user join welcome rules (check before room-wide auto-welcome rules)
+  const targetedWelcome = parseTargetedWelcomeCommand(clean);
+  if (targetedWelcome) {
+    return targetedWelcome;
+  }
+
   // Auto-welcome off (check negative forms before positive forms)
   if (/(?:stop|disable|turn\s*off|off|cancel|don'?t|dont|no)\b.*\b(?:welcom|wlc|wlcm|greet)/i.test(clean)) {
     return { type: 'auto_welcome_off' };
@@ -137,15 +144,43 @@ const parseBotCommand = (prompt) => {
   return null;
 };
 
+const MAX_WELCOME_RULES = 20;
+
+/**
+ * Find the best matching targeted welcome rule for an entering username.
+ */
+const findMatchingWelcomeRule = (rules, username) => {
+  if (!Array.isArray(rules) || rules.length === 0 || !username) return null;
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const userNorm = norm(username);
+
+  const exact = rules.find((r) => norm(r?.targetName) === userNorm);
+  if (exact) return exact;
+  return rules.find((r) => matchesTargetUsername(r?.targetName, username)) || null;
+};
+
 /**
  * Execute a parsed room bot command and return the reply text.
  */
 const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput }) => {
   if (!room.botConfig) {
-    room.botConfig = { autoWelcome: false, welcomeMessage: '', autoReact: false, customPersona: '' };
+    room.botConfig = { autoWelcome: false, welcomeMessage: '', autoReact: false, customPersona: '', welcomeRules: [] };
+  }
+  if (!Array.isArray(room.botConfig.welcomeRules)) {
+    room.botConfig.welcomeRules = [];
   }
 
-  const configCommands = ['auto_welcome_on', 'auto_welcome_off', 'auto_react_on', 'auto_react_off', 'set_persona', 'clear_persona'];
+  const configCommands = [
+    'auto_welcome_on',
+    'auto_welcome_off',
+    'auto_react_on',
+    'auto_react_off',
+    'set_persona',
+    'clear_persona',
+    'welcome_user_set',
+    'welcome_user_remove',
+    'welcome_rules_clear'
+  ];
   if (configCommands.includes(command.type)) {
     const allowed = await canManageRoomBot(room, userId);
     if (!allowed) {
@@ -154,6 +189,73 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
   }
 
   switch (command.type) {
+    case 'welcome_user_set': {
+      let resolvedMessage = command.message || '';
+      const resolvedStyle = command.styleHint || '';
+
+      if (command.referencesPreviousMessage && !resolvedMessage) {
+        const latestBotMsg = await Message.findOne({
+          room: room._id,
+          isBot: true,
+          senderUsername: { $ne: 'System' }
+        })
+          .sort({ createdAt: -1 })
+          .select('content')
+          .lean();
+        if (latestBotMsg?.content) {
+          resolvedMessage = latestBotMsg.content.trim().substring(0, 250);
+        }
+      }
+
+      const toCheck = [command.targetName, resolvedMessage, resolvedStyle].filter(Boolean).join(' ');
+      const threats = detectMaliciousInput ? detectMaliciousInput(toCheck) : [];
+      if (threats.length > 0) {
+        return '⚠️ That welcome rule contains disallowed patterns and was not saved.';
+      }
+
+      const targetLower = command.targetName.trim().toLowerCase();
+      const filteredRules = room.botConfig.welcomeRules.filter(
+        (r) => r?.targetName?.trim().toLowerCase() !== targetLower
+      );
+      filteredRules.push({
+        targetName: command.targetName.trim().substring(0, 40),
+        message: resolvedMessage.substring(0, 250),
+        styleHint: (!resolvedMessage && !resolvedStyle) ? 'warm sweet words' : resolvedStyle.substring(0, 120),
+        oneTime: Boolean(command.oneTime),
+        createdBy: userId ? userId.toString() : '',
+        createdAt: new Date()
+      });
+
+      room.botConfig.welcomeRules = filteredRules.slice(-MAX_WELCOME_RULES);
+      await room.save();
+
+      const frequencyLabel = command.oneTime ? 'the next time they enter' : 'whenever they enter';
+      if (resolvedMessage) {
+        return `✅ Done! ${frequencyLabel}, I'll greet **${command.targetName}** in #${room.name} with:\n"${resolvedMessage}"`;
+      }
+      const styleDesc = resolvedStyle || 'sweet words';
+      return `✅ Done! ${frequencyLabel}, I'll automatically welcome **${command.targetName}** in #${room.name} (${styleDesc}).`;
+    }
+
+    case 'welcome_user_remove': {
+      const beforeCount = room.botConfig.welcomeRules.length;
+      const targetLower = command.targetName.trim().toLowerCase();
+      room.botConfig.welcomeRules = room.botConfig.welcomeRules.filter(
+        (r) => r?.targetName?.trim().toLowerCase() !== targetLower && !matchesTargetUsername(r?.targetName, command.targetName)
+      );
+      if (room.botConfig.welcomeRules.length === beforeCount) {
+        return `ℹ️ No targeted welcome rule was set for **${command.targetName}** in #${room.name}.`;
+      }
+      await room.save();
+      return `🔕 Removed the targeted welcome rule for **${command.targetName}** in #${room.name}.`;
+    }
+
+    case 'welcome_rules_clear': {
+      room.botConfig.welcomeRules = [];
+      await room.save();
+      return `🔕 Cleared all per-user welcome rules for #${room.name}.`;
+    }
+
     case 'auto_welcome_on': {
       room.botConfig.autoWelcome = true;
       if (command.welcomeMessage) {
@@ -254,15 +356,21 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
       ]);
       const cfg = room.botConfig || {};
       const rollingActive = Boolean(roomWithMemory?.botMemory?.summary);
+      const userRules = Array.isArray(cfg.welcomeRules) ? cfg.welcomeRules : [];
+      const userRulesSummary = userRules.length > 0
+        ? userRules.map((r) => `${r.targetName}${r.oneTime ? ' (once)' : ''}`).join(', ')
+        : 'None';
       return [
         `🤖 **Rivo Powers in #${room.name}:**`,
         `• 👋 Auto-Welcome on join: ${cfg.autoWelcome ? 'ON' : 'OFF'}${cfg.welcomeMessage ? ` ("${cfg.welcomeMessage}")` : ''}`,
+        `• 🎯 Per-user join greetings: ${userRulesSummary}`,
         `• 😊 Auto-React to messages: ${cfg.autoReact ? 'ON' : 'OFF'}`,
         `• 🎭 Custom style/persona: ${cfg.customPersona ? `"${cfg.customPersona}"` : 'Default'}`,
         `• 🧠 Memory: 25 recent messages + older keyword recall + ${factsCount} learned fact(s)${rollingActive ? ' + rolling summary active' : ''}`,
         '',
         '**Commands (owner/admin for settings — works with "rivo", "riv", @rivo, or @bot):**',
         '• `rivo welcome everyone who joins` / `rivo stop welcoming`',
+        '• `rivo when <name> enters welcome with sweet words` / `rivo stop welcoming <name>`',
         '• `rivo enable auto react` / `rivo disable auto react`',
         '• `rivo always reply in Hindi` / `rivo clear persona`',
         '• `rivo remember <fact>` • `rivo summarize`'
@@ -275,11 +383,14 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
 };
 
 /**
- * Automatically greet a user joining a room when autoWelcome is enabled.
+ * Automatically greet a user joining a room when a targeted welcome rule matches or room-wide autoWelcome is enabled.
  */
 const sendAutoWelcome = async ({ io, room, user }) => {
   try {
-    if (!io || !room?.botConfig?.autoWelcome || !user?._id) return;
+    if (!io || !user?._id) return;
+
+    const matchedRule = findMatchingWelcomeRule(room?.botConfig?.welcomeRules, user.username);
+    if (!matchedRule && !room?.botConfig?.autoWelcome) return;
 
     const roomId = room._id.toString();
     const userId = user._id.toString();
@@ -287,7 +398,10 @@ const sendAutoWelcome = async ({ io, room, user }) => {
     const now = Date.now();
 
     const lastWelcomed = welcomeCooldowns.get(key);
-    if (lastWelcomed && now - lastWelcomed < WELCOME_COOLDOWN_MS) {
+    const ruleCreatedAt = matchedRule?.createdAt ? new Date(matchedRule.createdAt).getTime() : 0;
+    const isFreshRuleSinceLastWelcome = Boolean(matchedRule && ruleCreatedAt > (lastWelcomed || 0));
+
+    if (lastWelcomed && now - lastWelcomed < WELCOME_COOLDOWN_MS && !isFreshRuleSinceLastWelcome) {
       return;
     }
 
@@ -300,12 +414,46 @@ const sendAutoWelcome = async ({ io, room, user }) => {
     welcomeCooldowns.set(key, now);
 
     const username = user.username || 'friend';
+    const roomLabel = room?.name ? `#${room.name}` : 'this room';
     let welcomeText = '';
 
-    if (room.botConfig.welcomeMessage) {
+    if (matchedRule?.message) {
+      welcomeText = matchedRule.message
+        .replace(/\{username\}/gi, username)
+        .replace(/\{room\}/gi, roomLabel);
+      const lowerText = welcomeText.toLowerCase();
+      if (!lowerText.includes(username.toLowerCase()) && !lowerText.includes(matchedRule.targetName.toLowerCase())) {
+        welcomeText = `👋 ${username}, ${welcomeText}`;
+      }
+    } else if (matchedRule) {
+      const styleCue = matchedRule.styleHint || 'warm, sweet words';
+      if (process.env.GROQ_API_KEY) {
+        try {
+          const personaNote = room.botConfig?.customPersona
+            ? ` Room style preference: ${room.botConfig.customPersona}.`
+            : '';
+          welcomeText = await generateBotCompletion({
+            maxTokens: 180,
+            temperature: 0.76,
+            messages: [
+              {
+                role: 'system',
+                content: `You are Rivo (nicknamed Riv), a warm, charming guy AI companion welcoming ${username} as they just entered chat room ${roomLabel}. Follow this greeting instruction: "${styleCue}". Write 1-2 short, heartfelt, sweet welcome sentences directly addressing ${username} (use warm Hinglish in Roman A-Z script or friendly English matching the style cue, always using masculine self-verbs like "karta/hoon/karunga").${personaNote}`
+              },
+              { role: 'user', content: `${username} just entered ${roomLabel}. Welcome them warmly!` }
+            ]
+          });
+        } catch (err) {
+          console.log('⚠️ AI targeted auto-welcome fallback used:', err.message);
+        }
+      }
+      if (!welcomeText) {
+        welcomeText = `🌟 Welcome back ${username}! Room mein aane se hi acchi vibe aa gayi — glad you're here! 😊`;
+      }
+    } else if (room.botConfig.welcomeMessage) {
       welcomeText = room.botConfig.welcomeMessage
         .replace(/\{username\}/gi, username)
-        .replace(/\{room\}/gi, `#${room.name}`);
+        .replace(/\{room\}/gi, roomLabel);
       if (!welcomeText.toLowerCase().includes(username.toLowerCase())) {
         welcomeText = `👋 Welcome ${username}! ${welcomeText}`;
       }
@@ -317,13 +465,13 @@ const sendAutoWelcome = async ({ io, room, user }) => {
             : '';
           welcomeText = await generateBotCompletion({
             maxTokens: 160,
-            temperature: 0.7,
+            temperature: 0.72,
             messages: [
               {
                 role: 'system',
-                content: `You are Rivo (also called Riv), the friendly ChatterAI assistant welcoming a user who just joined chat room #${room.name}. Write 1 short, friendly welcome sentence addressed to ${username}. If the room style asks for Hinglish, write conversational Hindi in Roman/English script (not Devanagari).${personaNote}`
+                content: `You are Rivo (also called Riv), a warm guy AI friend welcoming a user who just joined chat room ${roomLabel}. Write 1 short, friendly welcome sentence addressed to ${username}. If the room style asks for Hinglish, write conversational Hindi in Roman/English script (not Devanagari) with male self-verbs.${personaNote}`
               },
-              { role: 'user', content: `${username} joined #${room.name}. Welcome them!` }
+              { role: 'user', content: `${username} joined ${roomLabel}. Welcome them!` }
             ]
           });
         } catch (err) {
@@ -331,8 +479,17 @@ const sendAutoWelcome = async ({ io, room, user }) => {
         }
       }
       if (!welcomeText) {
-        welcomeText = `👋 Welcome to #${room.name}, ${username}! Glad you're here—just say "hi riv" or @rivo anytime to chat with me.`;
+        welcomeText = `👋 Welcome to ${roomLabel}, ${username}! Glad you're here—just say "hi riv" or @rivo anytime to chat with me.`;
       }
+    }
+
+    if (matchedRule?.oneTime && matchedRule._id) {
+      Room.updateOne(
+        { _id: roomId },
+        { $pull: { 'botConfig.welcomeRules': { _id: matchedRule._id } } }
+      ).catch((err) => {
+        console.error('⚠️ Failed removing one-time welcome rule:', err.message);
+      });
     }
 
     const botMessage = await Message.create({

@@ -288,7 +288,8 @@ router.put('/:id', authMiddleware, async (req, res) => {
         autoWelcome: Boolean(botConfig.autoWelcome),
         welcomeMessage: typeof botConfig.welcomeMessage === 'string' ? botConfig.welcomeMessage.trim().substring(0, 200) : (room.botConfig?.welcomeMessage || ''),
         autoReact: Boolean(botConfig.autoReact),
-        customPersona: typeof botConfig.customPersona === 'string' ? botConfig.customPersona.trim().substring(0, 200) : (room.botConfig?.customPersona || '')
+        customPersona: typeof botConfig.customPersona === 'string' ? botConfig.customPersona.trim().substring(0, 200) : (room.botConfig?.customPersona || ''),
+        welcomeRules: Array.isArray(room.botConfig?.welcomeRules) ? room.botConfig.welcomeRules : []
       };
     }
 

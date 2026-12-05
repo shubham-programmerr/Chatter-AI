@@ -69,7 +69,34 @@ const roomSchema = new mongoose.Schema({
     customPersona: {
       type: String,
       default: ''
-    }
+    },
+    welcomeRules: [{
+      targetName: {
+        type: String,
+        required: true,
+        trim: true
+      },
+      message: {
+        type: String,
+        default: ''
+      },
+      styleHint: {
+        type: String,
+        default: ''
+      },
+      oneTime: {
+        type: Boolean,
+        default: false
+      },
+      createdBy: {
+        type: String,
+        default: ''
+      },
+      createdAt: {
+        type: Date,
+        default: Date.now
+      }
+    }]
   },
   botMemory: {
     type: botMemorySchema,
