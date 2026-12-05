@@ -7,13 +7,15 @@ const socketHandler = (io) => {
   const mongoose = require('mongoose');
   const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
-  const { checkRoomAccess, filterVisibleUsers } = require('../utils/roomAccess');
+  const { checkRoomAccess } = require('../utils/roomAccess');
   const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
   const { isBotTriggerMessage } = require('../utils/botTrigger');
   const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
+  const { emitRoomPresence, hasActiveUserSocket } = require('../utils/roomPresence');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 
   const USER_CACHE_TTL_MS = 30 * 1000;
+  const ROOM_USER_FIELDS = 'username avatar profilePicture isOnline isAdmin';
 
   const cacheSocketUser = (socket, userDoc) => {
     if (!userDoc) return null;
@@ -22,7 +24,8 @@ const socketHandler = (io) => {
       username: userDoc.username,
       avatar: '',
       profilePicture: sanitizeProfilePicture(userDoc.profilePicture),
-      isAdmin: Boolean(userDoc.isAdmin)
+      isAdmin: Boolean(userDoc.isAdmin),
+      isOnline: Boolean(userDoc.isOnline)
     };
     socket.data.userCache = summary;
     socket.data.userCacheAt = Date.now();
@@ -40,9 +43,102 @@ const socketHandler = (io) => {
       return cached;
     }
     const fresh = await User.findById(userId)
-      .select('username avatar profilePicture isAdmin')
+      .select('username avatar profilePicture isAdmin isOnline')
       .lean();
     return cacheSocketUser(socket, fresh);
+  };
+
+  const leaveSocketFromRoom = async ({ socket, roomId, userId, messageText }) => {
+    if (!roomId || !userId) return;
+    const rid = roomId.toString();
+    const uid = userId.toString();
+
+    socket.leave(rid);
+    if (socket.data?.roomId?.toString() === rid) {
+      socket.data.roomId = null;
+    }
+
+    if (socket.data?.stealthAdmin || socket.data?.isAdmin) {
+      return;
+    }
+
+    // Only pull from room / mark offline when no other active socket for this user remains in the room
+    const stillInRoom = await hasActiveUserSocket(io, uid, rid, socket.id);
+    if (stillInRoom) {
+      return;
+    }
+
+    const room = await Room.findByIdAndUpdate(
+      rid,
+      { $pull: { users: uid } },
+      { returnDocument: 'after' }
+    )
+      .select('users')
+      .populate('users', ROOM_USER_FIELDS)
+      .lean();
+
+    // Anti-race guard: if another socket rejoined this room while $pull ran, immediately restore presence
+    const rejoinedDuringPull = await hasActiveUserSocket(io, uid, rid);
+    if (rejoinedDuringPull) {
+      const [, restoredRoom] = await Promise.all([
+        User.updateOne({ _id: uid, isOnline: { $ne: true } }, { isOnline: true }),
+        Room.findByIdAndUpdate(
+          rid,
+          { $addToSet: { users: uid } },
+          { returnDocument: 'after' }
+        )
+          .select('users')
+          .populate('users', ROOM_USER_FIELDS)
+          .lean()
+      ]);
+      await emitRoomPresence(io, rid, restoredRoom?.users || []);
+      return;
+    }
+
+    const stillOnlineElsewhere = await hasActiveUserSocket(io, uid, null, socket.id);
+    if (!stillOnlineElsewhere) {
+      await User.updateOne({ _id: uid, isOnline: true }, { isOnline: false });
+    }
+
+    io.to(rid).emit('userLeft', { userId: uid, message: messageText });
+    await emitRoomPresence(io, rid, room?.users || []);
+  };
+
+  const ensureRoomSocketPresence = async ({ socket, roomId, userId, roomDoc, userSummary }) => {
+    if (!socket || !roomId || !userId) return;
+    if (socket.data?.stealthAdmin || socket.data?.isAdmin || userSummary?.isAdmin) return;
+
+    const rid = roomId.toString();
+    const uid = userId.toString();
+    const inSocketRoom = socket.rooms.has(rid) && socket.data?.roomId?.toString() === rid;
+    const inDbUsers = Array.isArray(roomDoc?.users)
+      ? roomDoc.users.some((u) => (u._id || u).toString() === uid)
+      : true;
+
+    if (inSocketRoom && inDbUsers) return;
+
+    if (!socket.rooms.has(rid)) {
+      socket.join(rid);
+    }
+    socket.data.userId = uid;
+    socket.data.roomId = rid;
+
+    const [, updatedRoom] = await Promise.all([
+      User.updateOne({ _id: uid, isOnline: { $ne: true } }, { isOnline: true }),
+      Room.findByIdAndUpdate(
+        rid,
+        { $addToSet: { users: uid } },
+        { returnDocument: 'after' }
+      )
+        .select('users')
+        .populate('users', ROOM_USER_FIELDS)
+        .lean()
+    ]);
+
+    if (socket.data.userCache) {
+      socket.data.userCache.isOnline = true;
+    }
+    await emitRoomPresence(io, rid, updatedRoom?.users || []);
   };
 
   // SECURITY: Authenticate socket connections with JWT and check IP ban
@@ -89,7 +185,7 @@ const socketHandler = (io) => {
     const connectedIP = socket.data.clientIP;
     Promise.all([
       isIPBannedFast(connectedIP),
-      User.findById(socket.data.authenticatedUserId).select('username avatar profilePicture isAdmin').lean()
+      User.findById(socket.data.authenticatedUserId).select('username avatar profilePicture isAdmin isOnline').lean()
     ])
       .then(([bannedIP, connectedUser]) => {
         cacheSocketUser(socket, connectedUser);
@@ -103,94 +199,130 @@ const socketHandler = (io) => {
       });
 
     // User joins a room
-    socket.on('joinRoom', async (data) => {
-      const { roomId, userId } = data;
-
-      // SECURITY: Validate inputs
-      if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) {
-        return socket.emit('error', 'Invalid room or user ID');
-      }
-
-      // SECURITY: Ensure the userId matches the authenticated user
-      if (userId !== socket.data.authenticatedUserId) {
-        return socket.emit('error', 'User ID mismatch');
-      }
-
-      const [roomCheck, user, existingSockets] = await Promise.all([
-        Room.findById(roomId),
-        User.findById(userId).select('username avatar profilePicture isAdmin isOnline').lean(),
-        io.in(roomId).fetchSockets()
-      ]);
-
-      if (!roomCheck) {
-        return socket.emit('error', 'Room not found');
-      }
-
-      cacheSocketUser(socket, user);
-
-      // SECURITY: IDOR Check for personal and private rooms (reuse preloaded user)
-      const access = await checkRoomAccess(roomCheck, userId, user);
-      if (!access.allowed) {
-        console.warn(`🚨 SECURITY: Unauthorized socket join attempt by ${userId} to room ${roomId}`);
-        return socket.emit('error', roomCheck.isPersonal ? 'Access denied. This is a personal room.' : 'Access denied. You must join this private room first.');
-      }
-
-      const isStealthAdmin = Boolean(user?.isAdmin || access.isAdmin);
-      const alreadyInRoom = existingSockets.some(s => s.data?.userId === userId);
-
-      console.log(`📍 Join room event received:`, { roomId, userId, socketId: socket.id, isStealthAdmin });
-      socket.join(roomId);
-      socket.data.userId = userId;
-      socket.data.roomId = roomId;
-      socket.data.stealthAdmin = isStealthAdmin;
-
-      if (isStealthAdmin) {
-        if (user?.isOnline) {
-          await User.findByIdAndUpdate(userId, { isOnline: false });
+    socket.on('joinRoom', async (data, callback) => {
+      const sendAck = (payload) => {
+        if (typeof callback === 'function') {
+          callback(payload);
         }
-        if (roomCheck.users?.some((u) => u.toString() === userId)) {
-          const cleanedRoom = await Room.findByIdAndUpdate(
+      };
+
+      try {
+        const { roomId, userId } = data || {};
+
+        // SECURITY: Validate inputs
+        if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) {
+          socket.emit('error', 'Invalid room or user ID');
+          return sendAck({ ok: false, error: 'Invalid room or user ID' });
+        }
+
+        // SECURITY: Ensure the userId matches the authenticated user
+        if (userId !== socket.data.authenticatedUserId) {
+          socket.emit('error', 'User ID mismatch');
+          return sendAck({ ok: false, error: 'User ID mismatch' });
+        }
+
+        const [roomCheck, user, alreadyInRoom] = await Promise.all([
+          Room.findById(roomId).select('isPrivate isPersonal owner users botConfig').lean(),
+          getSocketUserSummary(socket, userId),
+          hasActiveUserSocket(io, userId, roomId, socket.id)
+        ]);
+
+        if (!roomCheck || !user) {
+          const msg = !roomCheck ? 'Room not found' : 'User not found';
+          socket.emit('error', msg);
+          return sendAck({ ok: false, error: msg });
+        }
+
+        // SECURITY: IDOR Check for personal and private rooms (reuse preloaded user)
+        const access = await checkRoomAccess(roomCheck, userId, user);
+        if (!access.allowed) {
+          console.warn(`🚨 SECURITY: Unauthorized socket join attempt by ${userId} to room ${roomId}`);
+          const msg = roomCheck.isPersonal
+            ? 'Access denied. This is a personal room.'
+            : 'Access denied. You must join this private room first.';
+          socket.emit('error', msg);
+          return sendAck({ ok: false, error: msg });
+        }
+
+        const previousRoomId = socket.data?.roomId?.toString();
+        if (previousRoomId && previousRoomId !== roomId.toString()) {
+          await leaveSocketFromRoom({
+            socket,
+            roomId: previousRoomId,
+            userId,
+            messageText: 'User left the room'
+          });
+        }
+
+        const isStealthAdmin = Boolean(user?.isAdmin || access.isAdmin);
+        console.log(`📍 Join room event received:`, { roomId, userId, socketId: socket.id, isStealthAdmin });
+
+        socket.join(roomId);
+        socket.data.userId = userId;
+        socket.data.roomId = roomId;
+        socket.data.stealthAdmin = isStealthAdmin;
+
+        if (isStealthAdmin) {
+          await User.updateOne({ _id: userId, isOnline: true }, { isOnline: false });
+          if (roomCheck.users?.some((u) => u.toString() === userId)) {
+            const cleanedRoom = await Room.findByIdAndUpdate(
+              roomId,
+              { $pull: { users: userId } },
+              { returnDocument: 'after' }
+            )
+              .select('users')
+              .populate('users', ROOM_USER_FIELDS)
+              .lean();
+            await emitRoomPresence(io, roomId, cleanedRoom?.users || []);
+          }
+          console.log(`🕵️ Admin ${userId} silently entered room ${roomId} (invisible to all rooms)`);
+          return sendAck({ ok: true, stealth: true });
+        }
+
+        // Update user to online and add to room's users array in parallel
+        const [, room] = await Promise.all([
+          User.updateOne({ _id: userId, isOnline: { $ne: true } }, { isOnline: true }),
+          Room.findByIdAndUpdate(
             roomId,
-            { $pull: { users: userId } },
+            { $addToSet: { users: userId } },
             { returnDocument: 'after' }
-          ).populate('users', 'username avatar profilePicture isOnline isAdmin');
-          io.to(roomId).emit('roomUsersUpdated', filterVisibleUsers(cleanedRoom?.users));
+          )
+            .select('users')
+            .populate('users', ROOM_USER_FIELDS)
+            .lean()
+        ]);
+
+        if (socket.data.userCache) {
+          socket.data.userCache.isOnline = true;
         }
-        console.log(`🕵️ Admin ${userId} silently entered room ${roomId} (invisible to all rooms)`);
-        return;
+
+        // Notify others in the room when first socket enters
+        if (!alreadyInRoom) {
+          socket.to(roomId).emit('userJoined', {
+            _id: user._id,
+            userId: user._id,
+            username: user.username,
+            avatar: '',
+            profilePicture: sanitizeProfilePicture(user.profilePicture),
+            isOnline: true,
+            message: 'User joined the room'
+          });
+        }
+
+        const visibleUsers = await emitRoomPresence(io, roomId, room?.users || []);
+        sendAck({ ok: true, users: visibleUsers });
+
+        if (!alreadyInRoom && roomCheck.botConfig?.autoWelcome && user) {
+          sendAutoWelcome({ io, room: roomCheck, user }).catch((err) => {
+            console.error('❌ Auto-welcome async error:', err.message);
+          });
+        }
+
+        console.log(`✅ User ${userId} joined room ${roomId}`);
+      } catch (error) {
+        console.error('❌ Join room socket error:', error);
+        sendAck({ ok: false, error: 'Failed to join room' });
       }
-
-      // Update user to online and add to room's users array in parallel
-      const [, room] = await Promise.all([
-        User.findByIdAndUpdate(userId, { isOnline: true }),
-        Room.findByIdAndUpdate(
-          roomId,
-          { $addToSet: { users: userId } },
-          { returnDocument: 'after' }
-        ).populate('users', 'username avatar profilePicture isOnline isAdmin')
-      ]);
-
-      // Notify others in the room with full user data
-      socket.to(roomId).emit('userJoined', {
-        _id: user._id,
-        userId: user._id,
-        username: user.username,
-        avatar: '',
-        profilePicture: sanitizeProfilePicture(user.profilePicture),
-        isOnline: true,
-        message: 'User joined the room'
-      });
-
-      // Send updated non-admin users list to ALL users in room
-      io.to(roomId).emit('roomUsersUpdated', filterVisibleUsers(room?.users));
-
-      if (!alreadyInRoom && roomCheck.botConfig?.autoWelcome && user) {
-        sendAutoWelcome({ io, room: roomCheck, user }).catch((err) => {
-          console.error('❌ Auto-welcome async error:', err.message);
-        });
-      }
-
-      console.log(`✅ User ${userId} joined room ${roomId}`);
     });
 
     // User is typing
@@ -248,6 +380,17 @@ const socketHandler = (io) => {
         if (!sendAccess.allowed) {
           return socket.emit('error', 'Access denied. You cannot post to this room.');
         }
+
+        // Self-heal active room presence in background if socket/DB dropped out of sync
+        ensureRoomSocketPresence({
+          socket,
+          roomId,
+          userId,
+          roomDoc: roomAccessCheck,
+          userSummary: sender
+        }).catch((err) => {
+          console.error('⚠️ Presence self-heal error on sendMessage:', err.message);
+        });
 
         const senderUsername = sender?.username || 'Anonymous';
 
@@ -339,36 +482,28 @@ const socketHandler = (io) => {
       }
     });
 
-    const broadcastRoomLeave = async ({ roomId, userId, messageText }) => {
-      const Room = require('../models/Room');
-      const room = await Room.findByIdAndUpdate(
-        roomId,
-        { $pull: { users: userId } },
-        { returnDocument: 'after' }
-      ).populate('users', 'username avatar profilePicture isOnline isAdmin');
-
-      const userSockets = await io.in(roomId).fetchSockets();
-      const stillInRoom = userSockets.some((s) => s.data?.userId === userId);
-      if (!stillInRoom) {
-        await User.findByIdAndUpdate(userId, { isOnline: false });
-      }
-
-      io.to(roomId).emit('userLeft', { userId, message: messageText });
-      io.to(roomId).emit('roomUsersUpdated', filterVisibleUsers(room?.users));
-    };
-
     // User leaves room
     socket.on('leaveRoom', async (data) => {
-      const { roomId, userId } = data || {};
-      if (!roomId || !userId) return;
-      socket.leave(roomId);
+      try {
+        const { roomId, userId } = data || {};
+        if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) {
+          return;
+        }
+        if (userId !== socket.data.authenticatedUserId) {
+          return;
+        }
 
-      if (socket.data?.stealthAdmin) {
-        return;
+        const rid = roomId.toString();
+        const isInThisRoom = socket.rooms.has(rid) || socket.data?.roomId?.toString() === rid;
+        if (!isInThisRoom) {
+          return;
+        }
+
+        await leaveSocketFromRoom({ socket, roomId: rid, userId, messageText: 'User left the room' });
+        console.log(`User ${userId} left room ${roomId}`);
+      } catch (error) {
+        console.error('❌ leaveRoom error:', error);
       }
-
-      await broadcastRoomLeave({ roomId, userId, messageText: 'User left the room' });
-      console.log(`User ${userId} left room ${roomId}`);
     });
 
     // Add reaction to message
@@ -447,6 +582,16 @@ const socketHandler = (io) => {
         const access = await checkRoomAccess(roomCheck, userId, reader);
         if (!access.allowed) return;
 
+        ensureRoomSocketPresence({
+          socket,
+          roomId,
+          userId,
+          roomDoc: roomCheck,
+          userSummary: reader
+        }).catch((err) => {
+          console.error('⚠️ Presence self-heal error on markMessagesSeen:', err.message);
+        });
+
         const unreadMessages = await Message.find({
           _id: { $in: validIds },
           room: roomId,
@@ -495,8 +640,8 @@ const socketHandler = (io) => {
         }
 
         if (userId && roomId) {
-          await broadcastRoomLeave({ roomId, userId, messageText: 'User disconnected' });
-          console.log(`✅ User ${userId} removed from room ${roomId}`);
+          await leaveSocketFromRoom({ socket, roomId, userId, messageText: 'User disconnected' });
+          console.log(`✅ User ${userId} disconnected from room ${roomId}`);
         }
       } catch (error) {
         console.error('❌ Disconnect error:', error);

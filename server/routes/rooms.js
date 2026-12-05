@@ -5,12 +5,24 @@ const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
 const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers } = require('../utils/roomAccess');
+const { getMergedRoomUsers } = require('../utils/roomPresence');
+
+const ROOM_USER_FIELDS = 'username avatar profilePicture isOnline isAdmin';
 
 const sanitizeRoomUsers = (roomDoc) => {
   if (!roomDoc) return roomDoc;
   const obj = typeof roomDoc.toObject === 'function' ? roomDoc.toObject() : { ...roomDoc };
   obj.users = filterVisibleUsers(obj.users);
   return obj;
+};
+
+const serializeRoomWithLivePresence = async (req, roomDoc) => {
+  const roomData = sanitizeRoomUsers(roomDoc);
+  const io = req.app.get('io');
+  if (io && roomData?._id) {
+    roomData.users = await getMergedRoomUsers(io, roomData._id, roomDoc?.users);
+  }
+  return roomData;
 };
 
 const isRoomOwnerOrAdmin = async (room, userId) => {
@@ -91,7 +103,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
       });
     }
 
-    res.json(sanitizeRoomUsers(room));
+    res.json(await serializeRoomWithLivePresence(req, room));
   } catch (error) {
     console.error('❌ Fetch room error:', error);
     res.status(500).json({ error: 'Failed to fetch room' });
@@ -137,7 +149,7 @@ router.post('/', authMiddleware, async (req, res) => {
     });
 
     // Populate after creating (don't return password)
-    await room.populate('users', 'username avatar isOnline isAdmin');
+    await room.populate('users', ROOM_USER_FIELDS);
     await room.populate('owner', 'username');
 
     console.log('✅ Room created:', { roomId: room._id, isPrivate: room.isPrivate, passwordProtected });
@@ -162,7 +174,7 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
     console.log('📍 Join room attempt:', { roomId: req.params.id, userId: req.userId, hasPassword: !!req.body.password });
 
     const room = await Room.findById(req.params.id)
-      .populate('users', 'username avatar isOnline isAdmin')
+      .populate('users', ROOM_USER_FIELDS)
       .populate('owner', 'username');
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -230,11 +242,11 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
     }
 
     // Re-populate after save
-    await room.populate('users', 'username avatar isOnline isAdmin');
+    await room.populate('users', ROOM_USER_FIELDS);
     await room.populate('owner', 'username');
     console.log('✅ Room returned');
     
-    const roomData = sanitizeRoomUsers(room);
+    const roomData = await serializeRoomWithLivePresence(req, room);
     delete roomData.password;
     res.json(roomData);
   } catch (error) {
@@ -306,11 +318,11 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     await room.save();
 
-    await room.populate('users', 'username avatar isOnline isAdmin');
+    await room.populate('users', ROOM_USER_FIELDS);
     await room.populate('owner', 'username');
 
     // Send response - include plain text password for room owner
-    const roomData = sanitizeRoomUsers(room);
+    const roomData = await serializeRoomWithLivePresence(req, room);
     if (plainTextPassword) {
       roomData.password = plainTextPassword; // Send plain text password to owner only
     } else {
@@ -360,10 +372,10 @@ router.post('/:id/leave', authMiddleware, async (req, res) => {
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    await room.populate('users', 'username avatar isOnline isAdmin');
+    await room.populate('users', ROOM_USER_FIELDS);
     await room.populate('owner', 'username');
 
-    res.json(sanitizeRoomUsers(room));
+    res.json(await serializeRoomWithLivePresence(req, room));
   } catch (error) {
     res.status(500).json({ error: 'Failed to leave room' });
   }

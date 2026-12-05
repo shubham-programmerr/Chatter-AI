@@ -58,10 +58,17 @@ const ChatRoom = () => {
   const [privacyPasswordModal, setPrivacyPasswordModal] = useState(false);
   const [privacyModalError, setPrivacyModalError] = useState('');
   const [pendingMention, setPendingMention] = useState(null);
+  const [isStealthSession, setIsStealthSession] = useState(false);
   const mentionNonceRef = useRef(0);
   const seenEmittedIdsRef = useRef(new Set());
   const initialProfilesRef = useRef({});
+  const activeRoomIdRef = useRef(roomId);
+  const joinedRoomRef = useRef(null);
+  const roomUsersSyncedRef = useRef(false);
+  const lastJoinEmitAtRef = useRef(0);
   const branding = getCustomBranding(user?.email);
+
+  activeRoomIdRef.current = roomId;
 
   useEffect(() => {
     document.title = branding.isCustom
@@ -83,14 +90,26 @@ const ChatRoom = () => {
 
   const fetchData = useCallback(async () => {
     if (!roomId || !token) return;
+    const requestedRoomId = roomId;
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const [currentRoomRes, messagesRes] = await Promise.all([
-        axios.get(`${API_URL}/rooms/${roomId}`, { headers }),
-        axios.get(`${API_URL}/messages/room/${roomId}?compact=1`, { headers })
-      ]);
+      const roomPromise = axios.get(`${API_URL}/rooms/${requestedRoomId}`, { headers });
+      const messagesPromise = axios.get(`${API_URL}/messages/room/${requestedRoomId}?compact=1`, { headers });
+      messagesPromise.catch(() => {});
+
+      const currentRoomRes = await roomPromise;
+      if (activeRoomIdRef.current !== requestedRoomId) return;
+
       setPasswordGate(null);
-      setRoom(currentRoomRes.data);
+      setRoom((prev) => {
+        if (prev && prev._id === currentRoomRes.data?._id && roomUsersSyncedRef.current) {
+          return { ...currentRoomRes.data, users: prev.users };
+        }
+        return currentRoomRes.data;
+      });
+
+      const messagesRes = await messagesPromise;
+      if (activeRoomIdRef.current !== requestedRoomId) return;
 
       const data = messagesRes.data;
       if (Array.isArray(data)) {
@@ -111,6 +130,7 @@ const ChatRoom = () => {
 
       setLoading(false);
     } catch (error) {
+      if (activeRoomIdRef.current !== requestedRoomId) return;
       if (error.response?.status === 403 && error.response?.data?.requiresPassword) {
         setPasswordGate({
           roomName: error.response.data.roomName || 'Private Room',
@@ -127,6 +147,8 @@ const ChatRoom = () => {
   // Fetch room details and messages in parallel
   useEffect(() => {
     seenEmittedIdsRef.current = new Set();
+    roomUsersSyncedRef.current = false;
+    setIsStealthSession(false);
     setLoading(true);
     setRoom(null);
     setPasswordGate(null);
@@ -134,21 +156,49 @@ const ChatRoom = () => {
     fetchData();
   }, [fetchData]);
 
-  // Join room via socket once authorized room data is loaded
-  useEffect(() => {
-    const authorizedRoomId = room?._id;
-    if (isConnected && authorizedRoomId && roomId && user?._id) {
-      console.log('🔗 Joining room:', { roomId, userId: user._id, isConnected });
-      joinRoom(roomId, user._id);
-    }
+  const applyLiveRoomUsers = useCallback((users) => {
+    if (!Array.isArray(users)) return;
+    roomUsersSyncedRef.current = true;
+    setRoom((prev) => (prev ? { ...prev, users } : prev));
+  }, []);
 
+  const emitJoinRoomNow = useCallback((force = false) => {
+    const authorizedRoomId = room?._id;
+    if (!isConnected || !authorizedRoomId || !roomId || !user?._id) return;
+    const now = Date.now();
+    if (!force && now - lastJoinEmitAtRef.current < 1500) return;
+
+    lastJoinEmitAtRef.current = now;
+    joinedRoomRef.current = roomId;
+    joinRoom(roomId, user._id, (ack) => {
+      if (activeRoomIdRef.current !== roomId) return;
+      if (ack?.ok) {
+        setIsStealthSession(Boolean(ack.stealth));
+        if (Array.isArray(ack.users)) {
+          applyLiveRoomUsers(ack.users);
+        }
+      }
+    });
+  }, [isConnected, room?._id, roomId, user?._id, joinRoom, applyLiveRoomUsers]);
+
+  // Join / re-join room immediately when authorized and socket connected
+  useEffect(() => {
+    if (!isConnected || !room?._id || !roomId || !user?._id) return;
+    emitJoinRoomNow(true);
+  }, [isConnected, room?._id, roomId, user?._id, emitJoinRoomNow]);
+
+  // Only emit leaveRoom when leaving the room route / logging out / unmounting (never on temporary socket drops)
+  useEffect(() => {
+    const currentRoomId = roomId;
+    const currentUserId = user?._id;
     return () => {
-      if (authorizedRoomId && user?._id) {
-        console.log('🔓 Leaving room:', { roomId, userId: user._id });
-        leaveRoom(roomId, user._id);
+      if (joinedRoomRef.current === currentRoomId && currentRoomId && currentUserId) {
+        console.log('🔓 Leaving room:', { roomId: currentRoomId, userId: currentUserId });
+        leaveRoom(currentRoomId, currentUserId);
+        joinedRoomRef.current = null;
       }
     };
-  }, [isConnected, room?._id, roomId, user?._id, joinRoom, leaveRoom]);
+  }, [roomId, user?._id, leaveRoom]);
 
   // Listen for new messages (reconciling optimistic pending sends seamlessly)
   useEffect(() => {
@@ -218,17 +268,50 @@ const ChatRoom = () => {
   useEffect(() => {
     const unsubscribe = onRoomUsersUpdated((users) => {
       console.log('👥 Room users updated:', users);
-      setRoom((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          users: users || []
-        };
-      });
+      applyLiveRoomUsers(users || []);
     });
 
     return unsubscribe;
-  }, [onRoomUsersUpdated]);
+  }, [onRoomUsersUpdated, applyLiveRoomUsers]);
+
+  const isSelfListedOnline = useMemo(() => {
+    if (!user?._id || !Array.isArray(room?.users)) return false;
+    const myId = String(user._id);
+    return room.users.some((u) => u && String(u._id) === myId && Boolean(u.isOnline));
+  }, [room?.users, user?._id]);
+
+  // Self-heal server presence if connected non-admin user is missing from room.users, or on tab/network recovery
+  useEffect(() => {
+    if (!isConnected || !room?._id || !roomId || !user?._id || user?.isAdmin || isStealthSession) {
+      return undefined;
+    }
+
+    let healTimer = null;
+    if (!isSelfListedOnline) {
+      healTimer = setTimeout(() => {
+        if (Date.now() - lastJoinEmitAtRef.current >= 2000) {
+          emitJoinRoomNow(true);
+        }
+      }, 2500);
+    }
+
+    const handleResync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!isSelfListedOnline || Date.now() - lastJoinEmitAtRef.current >= 30000) {
+        emitJoinRoomNow(!isSelfListedOnline);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResync);
+    window.addEventListener('focus', handleResync);
+    window.addEventListener('online', handleResync);
+    return () => {
+      if (healTimer) clearTimeout(healTimer);
+      document.removeEventListener('visibilitychange', handleResync);
+      window.removeEventListener('focus', handleResync);
+      window.removeEventListener('online', handleResync);
+    };
+  }, [isConnected, room?._id, roomId, user?._id, user?.isAdmin, isStealthSession, isSelfListedOnline, emitJoinRoomNow]);
 
   // Listen for message reactions
   useEffect(() => {
@@ -514,10 +597,36 @@ const ChatRoom = () => {
     [messages, userDPs, userNames]
   );
 
-  const enrichedOnlineUsers = useMemo(
-    () => (room?.users || []).map((u) => resolveEntityProfile(u, userDPs, userNames)),
-    [room?.users, userDPs, userNames]
-  );
+  const enrichedOnlineUsers = useMemo(() => {
+    const resolved = (room?.users || []).map((u) => resolveEntityProfile(u, userDPs, userNames));
+    const myId = user?._id ? String(user._id) : '';
+    const shouldShowSelfOnline =
+      Boolean(isConnected && room?._id && roomId && myId && !user?.isAdmin && !isStealthSession);
+
+    if (!shouldShowSelfOnline) return resolved;
+
+    const existingIndex = resolved.findIndex((u) => u && String(u._id) === myId);
+    if (existingIndex !== -1) {
+      if (resolved[existingIndex].isOnline) return resolved;
+      const next = [...resolved];
+      next[existingIndex] = { ...next[existingIndex], isOnline: true };
+      return next;
+    }
+
+    return [
+      ...resolved,
+      resolveEntityProfile(
+        {
+          _id: user._id,
+          username: user.username,
+          profilePicture: sanitizeAvatarUrl(user.profilePicture) || '',
+          isOnline: true
+        },
+        userDPs,
+        userNames
+      )
+    ];
+  }, [room?.users, room?._id, roomId, isConnected, isStealthSession, user, userDPs, userNames]);
 
   if (loading) {
     return (
@@ -699,7 +808,7 @@ const ChatRoom = () => {
               )}
               <div className="text-right flex items-center gap-1 md:gap-2">
                 <p className="text-sm text-gray-600 font-semibold">
-                  👥 <span>{room.users?.length || 0}</span>
+                  👥 <span>{Math.max(room.users?.length || 0, enrichedOnlineUsers.filter((u) => u.isOnline).length)}</span>
                 </p>
               </div>
             </div>

@@ -29,7 +29,9 @@ const io = socketIo(server, {
     methods: ['GET', 'POST'],
     credentials: true
   },
-  transports: ['websocket', 'polling']
+  transports: ['websocket', 'polling'],
+  pingInterval: 15000,
+  pingTimeout: 10000
 });
 
 // ========================

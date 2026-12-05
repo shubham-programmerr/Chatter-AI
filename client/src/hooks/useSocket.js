@@ -17,12 +17,14 @@ const useSocket = () => {
       return;
     }
 
-    // Create socket connection with JWT auth
+    // Create socket connection with JWT auth (WebSocket-first for low latency + resilient reconnects)
     const newSocket = io(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionDelay: 1000,
-      reconnectionDelayMax: 5000,
-      reconnectionAttempts: 5,
+      reconnectionDelay: 500,
+      reconnectionDelayMax: 3000,
+      reconnectionAttempts: Infinity,
+      timeout: 15000,
       auth: {
         token: token
       }
@@ -47,17 +49,36 @@ const useSocket = () => {
       window.dispatchEvent(new CustomEvent('chatterai:ip-banned', { detail: payload }));
     });
 
+    const wakeReconnect = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (newSocket.disconnected) {
+        newSocket.connect();
+      }
+    };
+
+    window.addEventListener('online', wakeReconnect);
+    window.addEventListener('focus', wakeReconnect);
+    document.addEventListener('visibilitychange', wakeReconnect);
+
     socketRef.current = newSocket;
     setSocket(newSocket);
 
     return () => {
+      window.removeEventListener('online', wakeReconnect);
+      window.removeEventListener('focus', wakeReconnect);
+      document.removeEventListener('visibilitychange', wakeReconnect);
       newSocket.disconnect();
     };
   }, []);
 
-  const joinRoom = useCallback((roomId, userId) => {
+  const joinRoom = useCallback((roomId, userId, onAck) => {
     console.log('📤 Emitting joinRoom:', { roomId, userId });
-    socketRef.current?.emit('joinRoom', { roomId, userId });
+    if (typeof onAck === 'function') {
+      socketRef.current?.emit('joinRoom', { roomId, userId }, onAck);
+    } else {
+      socketRef.current?.emit('joinRoom', { roomId, userId });
+    }
   }, []);
 
   const sendMessage = useCallback((roomId, userId, content, isBot = false, clientMsgId = null) => {
