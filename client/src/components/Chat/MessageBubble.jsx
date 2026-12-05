@@ -94,14 +94,67 @@ const ReactionSection = ({
   </div>
 );
 
+const formatSeenLabel = (seenUsers) => {
+  if (seenUsers.length === 1) return `Seen by ${seenUsers[0].username}`;
+  if (seenUsers.length === 2) return `Seen by ${seenUsers[0].username}, ${seenUsers[1].username}`;
+  return `Seen by ${seenUsers[0].username}, ${seenUsers[1].username} +${seenUsers.length - 2}`;
+};
+
+const SeenReceiptRow = ({
+  message,
+  seenUsers,
+  isCurrentUser,
+  isLatestOwnMessage,
+  onViewSeenBy
+}) => {
+  if (seenUsers.length === 0) {
+    if (!isCurrentUser || !isLatestOwnMessage) return null;
+    return (
+      <p className="text-[11px] text-gray-400 mt-0.5 select-none">
+        {message.isPending ? 'Sending...' : '✓ Sent'}
+      </p>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onViewSeenBy?.({ message, seenUsers })}
+      className={`mt-1 inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-blue-600 transition rounded-full px-1.5 py-0.5 hover:bg-blue-50 ${
+        isCurrentUser ? 'justify-end' : 'justify-start'
+      }`}
+      title="Tap to see who read this message"
+    >
+      <span className="inline-flex -space-x-1.5 flex-shrink-0">
+        {seenUsers.slice(0, 3).map((viewer) => (
+          <UserAvatar
+            key={viewer._id}
+            src={viewer.profilePicture}
+            alt={viewer.username}
+            imgClassName="w-4 h-4 rounded-full object-cover ring-1 ring-white"
+            fallbackClassName="w-4 h-4 ring-1 ring-white"
+            iconClassName="w-2.5 h-2.5"
+          />
+        ))}
+      </span>
+      <span className="text-blue-600 font-bold leading-none">✓✓</span>
+      <span className="font-medium truncate max-w-[180px] sm:max-w-[240px]">
+        {formatSeenLabel(seenUsers)}
+      </span>
+    </button>
+  );
+};
+
 const MessageBubble = ({
   message,
   isCurrentUser,
   isBot,
   currentUsername = '',
   knownMentionNames = [],
+  isLatestOwnMessage = false,
   onReact,
-  onViewProfile
+  onViewProfile,
+  onViewSeenBy
 }) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
 
@@ -152,6 +205,10 @@ const MessageBubble = ({
 
   const rawSenderDp = message.sender?.profilePicture || null;
   const senderName = message.sender?.username || message.senderUsername || 'User';
+  const senderIdStr = message.sender?._id ? String(message.sender._id) : '';
+  const seenUsers = Array.isArray(message.seenBy)
+    ? message.seenBy.filter((s) => s && s._id && String(s._id) !== senderIdStr && s.username)
+    : [];
 
   return (
     <div className={`flex mb-2 md:mb-3 animate-fadeIn group ${isCurrentUser ? 'justify-end' : 'justify-start'}`}>
@@ -196,6 +253,15 @@ const MessageBubble = ({
             onTogglePicker={() => setShowReactionPicker((prev) => !prev)}
             onSelectEmoji={handleReaction}
           />
+          {message.senderUsername !== 'System' && (
+            <SeenReceiptRow
+              message={message}
+              seenUsers={seenUsers}
+              isCurrentUser={isCurrentUser}
+              isLatestOwnMessage={isLatestOwnMessage}
+              onViewSeenBy={onViewSeenBy}
+            />
+          )}
         </div>
       </div>
     </div>

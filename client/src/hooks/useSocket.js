@@ -121,6 +121,16 @@ const useSocket = () => {
     return () => socketRef.current?.off('messageReactionUpdated', callback);
   }, []);
 
+  const markMessagesSeen = useCallback((roomId, messageIds) => {
+    if (!roomId || !Array.isArray(messageIds) || messageIds.length === 0) return;
+    socketRef.current?.emit('markMessagesSeen', { roomId, messageIds });
+  }, []);
+
+  const onMessagesSeen = useCallback((callback) => {
+    socketRef.current?.on('messagesSeen', callback);
+    return () => socketRef.current?.off('messagesSeen', callback);
+  }, []);
+
   return {
     socket,
     isConnected,
@@ -130,13 +140,15 @@ const useSocket = () => {
     stopTyping,
     leaveRoom,
     reactToMessage,
+    markMessagesSeen,
     onMessageReceived,
     onUserTyping,
     onUserStoppedTyping,
     onUserJoined,
     onUserLeft,
     onRoomUsersUpdated,
-    onMessageReactionUpdated
+    onMessageReactionUpdated,
+    onMessagesSeen
   };
 };
 

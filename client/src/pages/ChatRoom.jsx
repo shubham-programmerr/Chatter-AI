@@ -26,7 +26,7 @@ const ChatRoom = () => {
   const { user, token } = useAuth();
   const navigate = useNavigate();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, reactToMessage, onMessageReceived, onUserTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -37,11 +37,13 @@ const ChatRoom = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
+  const [seenModalData, setSeenModalData] = useState(null);
   const [passwordGate, setPasswordGate] = useState(null);
   const [privacyPasswordModal, setPrivacyPasswordModal] = useState(false);
   const [privacyModalError, setPrivacyModalError] = useState('');
   const [pendingMention, setPendingMention] = useState(null);
   const mentionNonceRef = useRef(0);
+  const seenEmittedIdsRef = useRef(new Set());
   const initialProfilesRef = useRef({});
   const branding = getCustomBranding(user?.email);
 
@@ -52,13 +54,16 @@ const ChatRoom = () => {
   }, [branding.appTitle, branding.isCustom]);
 
   useEffect(() => {
-    if (!previewProfile) return;
+    if (!previewProfile && !seenModalData) return;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setPreviewProfile(null);
+      if (e.key === 'Escape') {
+        setPreviewProfile(null);
+        setSeenModalData(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewProfile]);
+  }, [previewProfile, seenModalData]);
 
   const fetchData = useCallback(async () => {
     if (!roomId || !token) return;
@@ -105,9 +110,11 @@ const ChatRoom = () => {
 
   // Fetch room details and messages in parallel
   useEffect(() => {
+    seenEmittedIdsRef.current = new Set();
     setLoading(true);
     setRoom(null);
     setPasswordGate(null);
+    setSeenModalData(null);
     fetchData();
   }, [fetchData]);
 
@@ -137,7 +144,10 @@ const ChatRoom = () => {
           );
           if (idx !== -1) {
             const next = [...prev];
-            next[idx] = message;
+            next[idx] = {
+              ...message,
+              seenBy: Array.isArray(message.seenBy) && message.seenBy.length > 0 ? message.seenBy : (prev[idx].seenBy || [])
+            };
             return next;
           }
         }
@@ -209,14 +219,84 @@ const ChatRoom = () => {
     const unsubscribe = onMessageReactionUpdated((updatedMessage) => {
       console.log('😊 Message reaction updated:', updatedMessage);
       setMessages((prev) =>
-        prev.map((msg) =>
-          msg._id === updatedMessage._id ? updatedMessage : msg
-        )
+        prev.map((msg) => {
+          if (msg._id !== updatedMessage._id) return msg;
+          const nextSeenBy = Array.isArray(updatedMessage.seenBy) && updatedMessage.seenBy.every((s) => s?.username)
+            ? updatedMessage.seenBy
+            : (msg.seenBy || []);
+          return { ...updatedMessage, seenBy: nextSeenBy };
+        })
       );
     });
 
     return unsubscribe;
   }, [onMessageReactionUpdated]);
+
+  // Listen for real-time read receipts ("Seen by")
+  useEffect(() => {
+    const unsubscribe = onMessagesSeen(({ roomId: evtRoomId, messageIds, seenByUser }) => {
+      if (evtRoomId !== roomId || !seenByUser?._id || !Array.isArray(messageIds) || messageIds.length === 0) {
+        return;
+      }
+      const targetIdSet = new Set(messageIds.map(String));
+      const readerId = String(seenByUser._id);
+
+      setMessages((prev) =>
+        prev.map((m) => {
+          const msgId = m._id ? String(m._id) : '';
+          if (!targetIdSet.has(msgId)) return m;
+          const senderId = m.sender?._id ? String(m.sender._id) : '';
+          if (senderId && senderId === readerId) return m;
+
+          const existing = Array.isArray(m.seenBy) ? m.seenBy : [];
+          if (existing.some((entry) => String(entry?._id || entry?.user?._id || entry?.user) === readerId)) {
+            return m;
+          }
+          return { ...m, seenBy: [...existing, seenByUser] };
+        })
+      );
+    });
+
+    return unsubscribe;
+  }, [roomId, onMessagesSeen]);
+
+  // Mark incoming/loaded human messages as seen when visible in this room (excluding admins)
+  useEffect(() => {
+    if (!isConnected || !room?._id || !roomId || !user?._id || user?.isAdmin) return undefined;
+
+    const flushVisibleSeen = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const myId = String(user._id);
+      const unseenIds = [];
+
+      for (const m of messages) {
+        const id = m?._id ? String(m._id) : '';
+        if (!id || id.startsWith('tmp-') || m.isBot || m.senderUsername === 'System') continue;
+        if (m.sender?._id && String(m.sender._id) === myId) continue;
+        if (seenEmittedIdsRef.current.has(id)) continue;
+
+        const alreadySeen = Array.isArray(m.seenBy) && m.seenBy.some((s) => String(s?._id) === myId);
+        if (alreadySeen) {
+          seenEmittedIdsRef.current.add(id);
+          continue;
+        }
+        seenEmittedIdsRef.current.add(id);
+        unseenIds.push(id);
+      }
+
+      if (unseenIds.length > 0) {
+        markMessagesSeen(roomId, unseenIds);
+      }
+    };
+
+    flushVisibleSeen();
+    document.addEventListener('visibilitychange', flushVisibleSeen);
+    window.addEventListener('focus', flushVisibleSeen);
+    return () => {
+      document.removeEventListener('visibilitychange', flushVisibleSeen);
+      window.removeEventListener('focus', flushVisibleSeen);
+    };
+  }, [isConnected, room?._id, roomId, user?._id, user?.isAdmin, messages, markMessagesSeen]);
 
   const handleConsumePendingMention = useCallback(() => {
     setPendingMention(null);
@@ -374,7 +454,10 @@ const ChatRoom = () => {
     Object.entries(initialProfilesRef.current || {}).forEach(([id, prof]) => record(id, prof));
     record(user?._id, user);
     (room?.users || []).forEach((u) => record(u._id, u));
-    messages.forEach((m) => record(m.sender?._id, m.sender));
+    messages.forEach((m) => {
+      record(m.sender?._id, m.sender);
+      (m.seenBy || []).forEach((s) => record(s?._id, s));
+    });
 
     return profilePics;
   }, [messages, room?.users, user]);
@@ -383,7 +466,20 @@ const ChatRoom = () => {
     () =>
       messages.map((m) => {
         const nextSender = resolveEntityDp(m.sender, userDPs);
-        return nextSender === m.sender ? m : { ...m, sender: nextSender };
+        const nextSeenBy = Array.isArray(m.seenBy)
+          ? m.seenBy.map((s) => resolveEntityDp(s, userDPs))
+          : m.seenBy;
+        const senderChanged = nextSender !== m.sender;
+        const seenChanged =
+          Array.isArray(nextSeenBy) &&
+          Array.isArray(m.seenBy) &&
+          nextSeenBy.some((entry, idx) => entry !== m.seenBy[idx]);
+        if (!senderChanged && !seenChanged) return m;
+        return {
+          ...m,
+          sender: nextSender,
+          seenBy: nextSeenBy
+        };
       }),
     [messages, userDPs]
   );
@@ -604,6 +700,7 @@ const ChatRoom = () => {
               onSendMessage={handleSendMessage}
               onReact={handleReact}
               onViewProfile={setPreviewProfile}
+              onViewSeenBy={setSeenModalData}
             />
           </div>
         </div>
@@ -655,6 +752,59 @@ const ChatRoom = () => {
           onClose={() => setShowSettings(false)}
           navigate={navigate}
         />
+      )}
+
+      {/* Seen By Details Modal */}
+      {seenModalData && (
+        <div
+          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
+          onClick={() => setSeenModalData(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full max-h-dvh-modal overflow-hidden flex flex-col border border-gray-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-purple-50">
+              <p className="font-bold text-gray-800">
+                👁️ Seen by ({seenModalData.seenUsers?.length || 0})
+              </p>
+              <button
+                type="button"
+                onClick={() => setSeenModalData(null)}
+                className="text-gray-500 hover:text-gray-800 rounded-lg px-2 py-1 transition font-bold"
+                aria-label="Close seen list"
+              >
+                ✕
+              </button>
+            </div>
+            {seenModalData.message?.content && (
+              <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-xs text-gray-600 truncate">
+                &ldquo;{seenModalData.message.content}&rdquo;
+              </div>
+            )}
+            <div className="overflow-y-auto overscroll-contain divide-y divide-gray-100">
+              {(seenModalData.seenUsers || []).map((viewer) => (
+                <div key={viewer._id} className="flex items-center gap-3 px-4 py-3">
+                  <UserAvatar
+                    src={viewer.profilePicture}
+                    alt={viewer.username}
+                    imgClassName="w-9 h-9 rounded-full object-cover border border-gray-200 flex-shrink-0"
+                    fallbackClassName="w-9 h-9 border border-gray-200 flex-shrink-0"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-sm text-gray-800 truncate">{viewer.username}</p>
+                    {viewer.seenAt && (
+                      <p className="text-xs text-gray-500">
+                        Seen at {new Date(viewer.seenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-blue-600 text-xs font-bold">✓✓</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Privacy Password Setup Modal (when switching Public -> Private via header button) */}

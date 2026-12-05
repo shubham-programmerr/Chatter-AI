@@ -18,7 +18,8 @@ const ChatWindow = ({
   onPendingMentionConsumed,
   onSendMessage,
   onReact,
-  onViewProfile
+  onViewProfile,
+  onViewSeenBy
 }) => {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -48,6 +49,18 @@ const ChatWindow = ({
     });
     return Array.from(names);
   }, [onlineUsers, messages]);
+
+  const latestOwnMessageId = useMemo(() => {
+    const myId = currentUser?._id ? String(currentUser._id) : '';
+    if (!myId) return null;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (!m?.isBot && m?.senderUsername !== 'System' && m?.sender?._id && String(m.sender._id) === myId) {
+        return m.clientMsgId || m._id;
+      }
+    }
+    return null;
+  }, [messages, currentUser?._id]);
 
   const activeMention = useMemo(
     () => findActiveMentionQuery(input, cursorPos),
@@ -228,8 +241,10 @@ const ChatWindow = ({
                 isBot={msg.isBot}
                 currentUsername={currentUser?.username}
                 knownMentionNames={knownMentionNames}
+                isLatestOwnMessage={(msg.clientMsgId || msg._id) === latestOwnMessageId}
                 onReact={onReact}
                 onViewProfile={onViewProfile}
+                onViewSeenBy={onViewSeenBy}
               />
             ))}
           </>

@@ -5,6 +5,7 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
 const { checkRoomAccess } = require('../utils/roomAccess');
 const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
+const { formatSeenByFromMap, formatPopulatedSeenBy } = require('../utils/seenReceipts');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -34,35 +35,52 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
         .limit(limit)
         .lean();
 
-      const senderIds = [...new Set(messages.map(m => m.sender?._id?.toString()).filter(Boolean))];
+      const senderIds = messages.map(m => m.sender?._id?.toString()).filter(Boolean);
+      const seenUserIds = messages.flatMap(m => (m.seenBy || []).map(s => s?.user?.toString()).filter(Boolean));
+      const allProfileIds = [...new Set([...senderIds, ...seenUserIds])];
+
       const profiles = {};
-      if (senderIds.length > 0) {
+      const allUsersMap = {};
+      if (allProfileIds.length > 0) {
         const User = require('../models/User');
-        const senderDocs = await User.find({ _id: { $in: senderIds } })
-          .select('username avatar profilePicture')
+        const userDocs = await User.find({ _id: { $in: allProfileIds } })
+          .select('username avatar profilePicture isAdmin')
           .lean();
-        senderDocs.forEach((u) => {
-          profiles[u._id.toString()] = {
-            username: u.username,
-            avatar: '',
-            profilePicture: sanitizeProfilePicture(u.profilePicture)
-          };
+        const senderIdSet = new Set(senderIds);
+        userDocs.forEach((u) => {
+          const idStr = u._id.toString();
+          allUsersMap[idStr] = u;
+          if (senderIdSet.has(idStr)) {
+            profiles[idStr] = {
+              username: u.username,
+              avatar: '',
+              profilePicture: sanitizeProfilePicture(u.profilePicture)
+            };
+          }
         });
       }
 
-      return res.json({ messages: messages.reverse(), profiles });
+      const hydratedMessages = messages.reverse().map((m) => ({
+        ...m,
+        seenBy: formatSeenByFromMap(m.seenBy, allUsersMap, m.sender?._id)
+      }));
+
+      return res.json({ messages: hydratedMessages, profiles });
     }
 
     const messages = await Message.find({ room: req.params.roomId })
       .populate('sender', 'username avatar profilePicture')
+      .populate('seenBy.user', 'username profilePicture isAdmin')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean(); // Use lean() for read-only queries (faster)
 
-    const sanitized = messages.reverse().map((m) =>
-      m.sender ? { ...m, sender: sanitizeUserAvatarFields(m.sender) } : m
-    );
+    const sanitized = messages.reverse().map((m) => ({
+      ...m,
+      ...(m.sender ? { sender: sanitizeUserAvatarFields(m.sender) } : {}),
+      seenBy: formatPopulatedSeenBy(m.seenBy, m.sender?._id)
+    }));
     res.json(sanitized); // Reverse to show oldest first
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch messages' });

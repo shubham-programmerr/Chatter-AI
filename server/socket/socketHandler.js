@@ -8,8 +8,9 @@ const socketHandler = (io) => {
   const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
   const { checkRoomAccess, filterVisibleUsers } = require('../utils/roomAccess');
-  const { sanitizeProfilePicture } = require('../utils/avatarFilter');
+  const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
   const { isBotTriggerMessage } = require('../utils/botTrigger');
+  const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 
   const USER_CACHE_TTL_MS = 30 * 1000;
@@ -403,11 +404,81 @@ const socketHandler = (io) => {
         await message.save();
         await message.populate('reactions.users', 'username avatar');
         await message.populate('sender', 'username avatar profilePicture');
+        await message.populate('seenBy.user', 'username profilePicture isAdmin');
+
+        const messageObj = message.toObject();
+        if (messageObj.sender) {
+          messageObj.sender = sanitizeUserAvatarFields(messageObj.sender);
+        }
+        messageObj.seenBy = formatPopulatedSeenBy(messageObj.seenBy, messageObj.sender?._id);
 
         // Broadcast reaction to all users in room
-        io.to(roomId).emit('messageReactionUpdated', message);
+        io.to(roomId).emit('messageReactionUpdated', messageObj);
       } catch (error) {
         console.error('❌ Reaction error:', error);
+      }
+    });
+
+    // Mark messages as seen by a visible (non-admin) room member
+    socket.on('markMessagesSeen', async (data) => {
+      try {
+        const { roomId, messageIds } = data || {};
+        const userId = socket.data.authenticatedUserId;
+        if (!roomId || !userId || !isValidObjectId(roomId) || !Array.isArray(messageIds) || messageIds.length === 0) {
+          return;
+        }
+
+        // Stealth admins never appear in read receipts
+        if (socket.data?.stealthAdmin || socket.data?.isAdmin) {
+          return;
+        }
+
+        const reader = await getSocketUserSummary(socket, userId);
+        if (!reader || reader.isAdmin) {
+          return;
+        }
+
+        const validIds = [...new Set(messageIds.filter((id) => isValidObjectId(id)))].slice(0, 100);
+        if (validIds.length === 0) return;
+
+        // Verify room access when marking messages seen
+        const roomCheck = await Room.findById(roomId).select('isPrivate isPersonal owner users').lean();
+        if (!roomCheck) return;
+        const access = await checkRoomAccess(roomCheck, userId, reader);
+        if (!access.allowed) return;
+
+        const unreadMessages = await Message.find({
+          _id: { $in: validIds },
+          room: roomId,
+          isBot: { $ne: true },
+          sender: { $ne: userId },
+          'seenBy.user': { $ne: userId }
+        })
+          .select('_id')
+          .lean();
+
+        if (unreadMessages.length === 0) return;
+
+        const targetIds = unreadMessages.map((m) => m._id);
+        const seenAt = new Date();
+
+        await Message.updateMany(
+          { _id: { $in: targetIds }, 'seenBy.user': { $ne: userId } },
+          { $push: { seenBy: { user: userId, seenAt } } }
+        );
+
+        io.to(roomId).emit('messagesSeen', {
+          roomId: roomId.toString(),
+          messageIds: targetIds.map((id) => id.toString()),
+          seenByUser: {
+            _id: reader._id.toString(),
+            username: reader.username,
+            profilePicture: sanitizeProfilePicture(reader.profilePicture),
+            seenAt: seenAt.toISOString()
+          }
+        });
+      } catch (error) {
+        console.error('❌ markMessagesSeen error:', error);
       }
     });
 
