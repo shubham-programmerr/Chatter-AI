@@ -431,21 +431,39 @@ ${isTeaching ? 'The user just shared something to remember. Acknowledge naturall
       return res.status(500).json({ error: 'Bot service is not configured (missing GROQ_API_KEY)' });
     }
 
-    let botReply = await generateBotCompletion({
-      maxTokens: 700,
-      temperature: 0.76,
-      allowDevanagari: userHasDevanagari,
-      messages: [
-        {
-          role: 'system',
-          content: systemPrompt
-        },
-        {
-          role: 'user',
-          content: botPrompt
-        }
-      ]
-    });
+    let botReply = '';
+    if (io) {
+      io.to(roomId.toString()).emit('userTyping', {
+        roomId: roomId.toString(),
+        userId: 'bot',
+        username: 'Rivo 🤖'
+      });
+    }
+    try {
+      botReply = await generateBotCompletion({
+        maxTokens: 700,
+        temperature: 0.76,
+        allowDevanagari: userHasDevanagari,
+        messages: [
+          {
+            role: 'system',
+            content: systemPrompt
+          },
+          {
+            role: 'user',
+            content: botPrompt
+          }
+        ]
+      });
+    } finally {
+      if (io) {
+        io.to(roomId.toString()).emit('userStoppedTyping', {
+          roomId: roomId.toString(),
+          userId: 'bot',
+          username: 'Rivo 🤖'
+        });
+      }
+    }
 
     // Append search results link reference if available (but not for weather)
     if (searchResults.length > 0 && !weatherInfo) {

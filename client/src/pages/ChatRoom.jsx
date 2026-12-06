@@ -44,7 +44,7 @@ const ChatRoom = () => {
   const { user, token } = useAuth();
   const navigate = useNavigate();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -68,6 +68,7 @@ const ChatRoom = () => {
   const [isStealthSession, setIsStealthSession] = useState(false);
   const mentionNonceRef = useRef(0);
   const seenEmittedIdsRef = useRef(new Set());
+  const typingTimersRef = useRef({});
   const initialProfilesRef = useRef({});
   const activeRoomIdRef = useRef(roomId);
   const joinedRoomRef = useRef(null);
@@ -169,6 +170,9 @@ const ChatRoom = () => {
   // Fetch room details and messages in parallel
   useEffect(() => {
     seenEmittedIdsRef.current = new Set();
+    Object.values(typingTimersRef.current).forEach(clearTimeout);
+    typingTimersRef.current = {};
+    setTyping([]);
     roomUsersSyncedRef.current = false;
     setIsStealthSession(false);
     setLoading(true);
@@ -224,9 +228,20 @@ const ChatRoom = () => {
     };
   }, [roomId, user?._id, leaveRoom]);
 
+  const clearTypingEntry = useCallback((idOrName) => {
+    if (!idOrName) return;
+    const key = String(idOrName);
+    if (typingTimersRef.current[key]) {
+      clearTimeout(typingTimersRef.current[key]);
+      delete typingTimersRef.current[key];
+    }
+    setTyping((prev) => prev.filter((entry) => entry.userId !== key && entry.username !== key));
+  }, []);
+
   // Listen for new messages (reconciling optimistic pending sends seamlessly)
   useEffect(() => {
     const unsubscribe = onMessageReceived((message) => {
+      clearTypingEntry(message?.isBot ? 'bot' : message?.sender?._id);
       setMessages((prev) => {
         if (message?.clientMsgId) {
           const idx = prev.findIndex(
@@ -249,26 +264,51 @@ const ChatRoom = () => {
     });
 
     return unsubscribe;
-  }, [onMessageReceived]);
+  }, [onMessageReceived, clearTypingEntry]);
 
-  // Listen for typing indicators
+  // Listen for real-time typing indicators (reset per-user idle timer cleanly)
   useEffect(() => {
-    const unsubscribe = onUserTyping((data) => {
+    const myId = user?._id ? String(user._id) : '';
+
+    const offStart = onUserTyping((data) => {
+      if (!data?.username) return;
+      if (data.roomId && data.roomId !== roomId) return;
+      if (data.userId && myId && String(data.userId) === myId) return;
+
+      const key = String(data.userId || data.username);
+      if (typingTimersRef.current[key]) {
+        clearTimeout(typingTimersRef.current[key]);
+      }
+
       setTyping((prev) => {
-        if (!prev.includes(data.username)) {
-          return [...prev, data.username];
+        const idx = prev.findIndex((entry) => entry.userId === key);
+        if (idx !== -1) {
+          if (prev[idx].username === data.username) return prev;
+          const next = [...prev];
+          next[idx] = { userId: key, username: data.username };
+          return next;
         }
-        return prev;
+        return [...prev, { userId: key, username: data.username }];
       });
 
-      // Auto remove after 3 seconds
-      setTimeout(() => {
-        setTyping((prev) => prev.filter((u) => u !== data.username));
-      }, 3000);
+      typingTimersRef.current[key] = setTimeout(() => {
+        delete typingTimersRef.current[key];
+        setTyping((prev) => prev.filter((entry) => entry.userId !== key));
+      }, 3200);
     });
 
-    return unsubscribe;
-  }, [onUserTyping]);
+    const offStop = onUserStoppedTyping((data) => {
+      if (data?.roomId && data.roomId !== roomId) return;
+      clearTypingEntry(data?.userId || data?.username);
+    });
+
+    const timersMap = typingTimersRef.current;
+    return () => {
+      offStart?.();
+      offStop?.();
+      Object.values(timersMap).forEach(clearTimeout);
+    };
+  }, [roomId, user?._id, onUserTyping, onUserStoppedTyping, clearTypingEntry]);
 
   // Listen for user joined
   useEffect(() => {
@@ -283,10 +323,11 @@ const ChatRoom = () => {
   useEffect(() => {
     const unsubscribe = onUserLeft((data) => {
       console.log('👤 User left:', data);
+      clearTypingEntry(data?.userId);
     });
 
     return unsubscribe;
-  }, [onUserLeft]);
+  }, [onUserLeft, clearTypingEntry]);
 
   // Listen for room users updated
   useEffect(() => {
@@ -445,6 +486,18 @@ const ChatRoom = () => {
     setPendingMention({ username: targetUser.username, key: mentionNonceRef.current });
     setSidebarOpen(false);
   }, []);
+
+  const handleStartTyping = useCallback(() => {
+    if (!isConnected || !roomId || !user?._id || user?.isAdmin || isStealthSession) return;
+    startTyping(roomId, user._id, user.username);
+  }, [isConnected, roomId, user?._id, user?.username, user?.isAdmin, isStealthSession, startTyping]);
+
+  const handleStopTyping = useCallback(() => {
+    if (!isConnected || !roomId || !user?._id || user?.isAdmin || isStealthSession) return;
+    stopTyping(roomId, user._id);
+  }, [isConnected, roomId, user?._id, user?.isAdmin, isStealthSession, stopTyping]);
+
+  const typingUsernames = useMemo(() => typing.map((entry) => entry.username), [typing]);
 
   const handleReact = (messageId, emoji) => {
     if (!roomId || !user?._id || String(messageId).startsWith('tmp-')) return;
@@ -891,7 +944,7 @@ const ChatRoom = () => {
             )}
             <ChatWindow
               messages={messagesWithDPs}
-              typing={typing}
+              typing={typingUsernames}
               currentUser={user}
               onlineUsers={enrichedOnlineUsers}
               pendingMention={pendingMention}
@@ -902,6 +955,8 @@ const ChatRoom = () => {
               onViewSeenBy={setSeenModalData}
               onViewImage={handleOpenPhotoPreview}
               onOpenEmojiPicker={setEmojiPickerMessage}
+              onStartTyping={handleStartTyping}
+              onStopTyping={handleStopTyping}
             />
           </div>
         </div>

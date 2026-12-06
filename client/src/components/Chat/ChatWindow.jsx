@@ -51,7 +51,9 @@ const ChatWindow = ({
   onViewProfile,
   onViewSeenBy,
   onViewImage,
-  onOpenEmojiPicker
+  onOpenEmojiPicker,
+  onStartTyping,
+  onStopTyping
 }) => {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -66,6 +68,58 @@ const ChatWindow = ({
   const fileInputRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const isNearBottomRef = useRef(true);
+  const lastTypingEmitAtRef = useRef(0);
+  const stopTypingTimerRef = useRef(null);
+  const isTypingActiveRef = useRef(false);
+
+  const triggerStopTyping = useCallback(() => {
+    if (stopTypingTimerRef.current) {
+      clearTimeout(stopTypingTimerRef.current);
+      stopTypingTimerRef.current = null;
+    }
+    if (isTypingActiveRef.current) {
+      isTypingActiveRef.current = false;
+      lastTypingEmitAtRef.current = 0;
+      onStopTyping?.();
+    }
+  }, [onStopTyping]);
+
+  const notifyTypingActivity = useCallback(
+    (hasText) => {
+      if (!hasText) {
+        triggerStopTyping();
+        return;
+      }
+
+      const now = Date.now();
+      if (!isTypingActiveRef.current || now - lastTypingEmitAtRef.current >= 1500) {
+        isTypingActiveRef.current = true;
+        lastTypingEmitAtRef.current = now;
+        onStartTyping?.();
+      }
+
+      if (stopTypingTimerRef.current) {
+        clearTimeout(stopTypingTimerRef.current);
+      }
+      stopTypingTimerRef.current = setTimeout(() => {
+        triggerStopTyping();
+      }, 2200);
+    },
+    [onStartTyping, triggerStopTyping]
+  );
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        triggerStopTyping();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      triggerStopTyping();
+    };
+  }, [triggerStopTyping]);
 
   const onlineTargets = useMemo(
     () => getOnlineMentionTargets(onlineUsers, currentUser?._id),
@@ -185,6 +239,7 @@ const ChatWindow = ({
       setCursorPos(nextCursor);
       setManualPickerOpen(false);
       setDismissedQuery(null);
+      notifyTypingActivity(nextText.trim().length > 0);
 
       requestAnimationFrame(() => {
         if (inputRef.current) {
@@ -193,7 +248,7 @@ const ChatWindow = ({
         }
       });
     },
-    [input, cursorPos]
+    [input, cursorPos, notifyTypingActivity]
   );
 
   // Consume quick `@` mentions triggered from OnlineUsers sidebar
@@ -209,6 +264,7 @@ const ChatWindow = ({
     setInput(nextValue);
     setCursorPos(nextPos);
     setDismissedQuery(null);
+    notifyTypingActivity(nextValue.trim().length > 0);
   };
 
   const syncCursorPosition = (e) => {
@@ -294,6 +350,7 @@ const ChatWindow = ({
     if (!trimmed && !fileUrl) return;
 
     isNearBottomRef.current = true;
+    triggerStopTyping();
     onSendMessage(input, fileUrl);
     setInput('');
     setCursorPos(0);
@@ -354,12 +411,10 @@ const ChatWindow = ({
             })}
           </>
         )}
-        {typing.length > 0 && (
-          <div className="py-2">
-            <TypingIndicator users={typing} />
-          </div>
-        )}
       </div>
+
+      {/* Live Typing Indicator Bar (pinned cleanly above composer) */}
+      <TypingIndicator users={typing} />
 
       {/* Input Area - Pinned cleanly above keyboard / bottom nav bar */}
       <div

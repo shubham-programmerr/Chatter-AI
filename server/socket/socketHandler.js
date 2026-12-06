@@ -101,6 +101,7 @@ const socketHandler = (io) => {
       await User.updateOne({ _id: uid, isOnline: true }, { isOnline: false });
     }
 
+    io.to(rid).emit('userStoppedTyping', { roomId: rid, userId: uid });
     io.to(rid).emit('userLeft', { userId: uid, message: messageText });
     await emitRoomPresence(io, rid, room?.users || []);
   };
@@ -329,16 +330,44 @@ const socketHandler = (io) => {
 
     // User is typing
     socket.on('typing', (data) => {
-      if (socket.data?.stealthAdmin) return;
-      const { roomId, userId, username } = data;
-      io.to(roomId).emit('userTyping', { userId, username });
+      try {
+        const { roomId, userId, username } = data || {};
+        if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) return;
+        if (userId !== socket.data.authenticatedUserId) return;
+        if (socket.data?.stealthAdmin || socket.data?.isAdmin || socket.data?.userCache?.isAdmin) return;
+
+        const rid = roomId.toString();
+        if (!socket.rooms.has(rid) && socket.data?.roomId?.toString() !== rid) return;
+
+        const senderName = socket.data?.userCache?.username || username || 'Someone';
+        socket.to(rid).emit('userTyping', {
+          roomId: rid,
+          userId: userId.toString(),
+          username: senderName
+        });
+      } catch (err) {
+        console.error('⚠️ typing event error:', err.message);
+      }
     });
 
     // User stopped typing
     socket.on('stopTyping', (data) => {
-      if (socket.data?.stealthAdmin) return;
-      const { roomId, userId } = data;
-      io.to(roomId).emit('userStoppedTyping', { userId });
+      try {
+        const { roomId, userId } = data || {};
+        if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) return;
+        if (userId !== socket.data.authenticatedUserId) return;
+        if (socket.data?.stealthAdmin || socket.data?.isAdmin || socket.data?.userCache?.isAdmin) return;
+
+        const rid = roomId.toString();
+        const senderName = socket.data?.userCache?.username || '';
+        socket.to(rid).emit('userStoppedTyping', {
+          roomId: rid,
+          userId: userId.toString(),
+          ...(senderName ? { username: senderName } : {})
+        });
+      } catch (err) {
+        console.error('⚠️ stopTyping event error:', err.message);
+      }
     });
 
     // Send message
@@ -444,6 +473,13 @@ const socketHandler = (io) => {
 
         // Broadcast censored/clean message to room immediately
         io.to(roomId).emit('messageReceived', messagePayload);
+        if (!sender?.isAdmin && !socket.data?.stealthAdmin) {
+          socket.to(roomId.toString()).emit('userStoppedTyping', {
+            roomId: roomId.toString(),
+            userId: userId.toString(),
+            username: senderUsername
+          });
+        }
 
         // Handle profanity detection after user message so warning appears in chronological order
         if (filterResult.isFlagged) {
