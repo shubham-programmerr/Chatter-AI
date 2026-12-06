@@ -10,6 +10,24 @@ import { getCachedHomeRooms, setCachedHomeRooms, prefetchRoomBootstrap } from '.
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
+const RoomActionIcon = ({ locked, passwordProtected }) => {
+  if (locked || passwordProtected) {
+    return (
+      <svg className="w-6 h-6 md:w-5 md:h-5" fill="none" stroke="currentColor" strokeWidth="2.1" viewBox="0 0 24 24" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M8 11V7a4 4 0 018 0v4" />
+        <rect x="5" y="11" width="14" height="10" rx="2" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="w-6 h-6 md:w-5 md:h-5" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24" aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M14 4h4a2 2 0 012 2v12a2 2 0 01-2 2h-4" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3 12h12m0 0l-4-4m4 4l-4 4" />
+    </svg>
+  );
+};
+
 const Home = () => {
   const { user, logout, token, loading } = useAuth();
   const navigate = useNavigate();
@@ -586,7 +604,14 @@ const Home = () => {
                               }
                             }}
                             disabled={isLockedPrivate}
-                            className={`text-white px-4 md:px-6 py-1.5 md:py-2 rounded-lg transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-xs md:text-sm flex-shrink-0 ${
+                            aria-label={
+                              canEnterDirectly
+                                ? `Enter #${room.name}`
+                                : room.passwordProtected
+                                ? `Unlock and join #${room.name}`
+                                : `Join #${room.name}`
+                            }
+                            className={`text-white w-12 h-11 md:w-10 md:h-9 rounded-xl md:rounded-lg flex items-center justify-center transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 flex-shrink-0 ${
                               isLockedPrivate
                                 ? 'bg-gray-400 cursor-not-allowed opacity-50'
                                 : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700'
@@ -596,10 +621,15 @@ const Home = () => {
                                 ? 'Private room with no password set (owner only)'
                                 : room.passwordProtected && !canEnterDirectly
                                 ? 'Enter room password to join'
-                                : ''
+                                : canEnterDirectly
+                                ? 'Enter room'
+                                : 'Join room'
                             }
                           >
-                            {canEnterDirectly ? 'Enter' : room.passwordProtected ? '🔐 Join' : 'Join'}
+                            <RoomActionIcon
+                              locked={isLockedPrivate}
+                              passwordProtected={room.passwordProtected && !canEnterDirectly}
+                            />
                           </button>
                         </div>
                       </div>
