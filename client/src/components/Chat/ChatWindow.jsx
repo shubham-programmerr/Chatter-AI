@@ -20,6 +20,50 @@ import {
   normalizeAudioMime
 } from '../../utils/voiceUpload';
 
+const getEditableText = (el) => {
+  if (!el) return '';
+  const text = (el.textContent || '').replace(/\u00a0/g, ' ');
+  return text === '\n' && el.childNodes.length <= 1 ? '' : text;
+};
+
+const getEditableCaretOffset = (el) => {
+  if (!el || typeof window === 'undefined') return 0;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return getEditableText(el).length;
+  const range = sel.getRangeAt(0);
+  if (!el.contains(range.endContainer)) return getEditableText(el).length;
+  const preRange = range.cloneRange();
+  preRange.selectNodeContents(el);
+  preRange.setEnd(range.endContainer, range.endOffset);
+  return preRange.toString().replace(/\u00a0/g, ' ').length;
+};
+
+const setEditableCaretOffset = (el, targetOffset) => {
+  if (!el || typeof window === 'undefined' || typeof document === 'undefined') return;
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  let remaining = Math.max(0, targetOffset);
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+  let node = walker.nextNode();
+  while (node) {
+    const len = node.nodeValue ? node.nodeValue.length : 0;
+    if (remaining <= len) {
+      range.setStart(node, remaining);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return;
+    }
+    remaining -= len;
+    node = walker.nextNode();
+  }
+  range.selectNodeContents(el);
+  range.collapse(false);
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+
 const getMessageSenderKey = (msg) => {
   if (!msg) return '';
   if (msg.isBot) return `bot:${msg.senderUsername || 'Rivo'}`;
@@ -81,6 +125,12 @@ const ChatWindow = ({
   const [showPlusMenu, setShowPlusMenu] = useState(false);
 
   const voiceSupported = useMemo(() => isVoiceRecordingSupported(), []);
+  const supportsPlainTextOnly = useMemo(() => {
+    if (typeof document === 'undefined') return false;
+    const probe = document.createElement('div');
+    probe.contentEditable = 'plaintext-only';
+    return probe.contentEditable === 'plaintext-only';
+  }, []);
 
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -305,12 +355,21 @@ const ChatWindow = ({
     return () => observer.disconnect();
   }, [scrollToBottom]);
 
+  useEffect(() => {
+    if (!isRecording && inputRef.current && getEditableText(inputRef.current) !== input) {
+      inputRef.current.textContent = input;
+    }
+  }, [isRecording, input]);
+
   const insertMentionUsername = useCallback(
     (username, preferActiveQuery = true) => {
-      const currentPos = inputRef.current?.selectionStart ?? cursorPos;
+      const currentPos = inputRef.current ? getEditableCaretOffset(inputRef.current) : cursorPos;
       const match = preferActiveQuery ? findActiveMentionQuery(input, currentPos) : null;
       const { nextText, nextCursor } = applyMentionSelection(input, match, username, currentPos);
 
+      if (inputRef.current && getEditableText(inputRef.current) !== nextText) {
+        inputRef.current.textContent = nextText;
+      }
       setInput(nextText);
       setCursorPos(nextCursor);
       setManualPickerOpen(false);
@@ -320,7 +379,7 @@ const ChatWindow = ({
       requestAnimationFrame(() => {
         if (inputRef.current) {
           inputRef.current.focus();
-          inputRef.current.setSelectionRange(nextCursor, nextCursor);
+          setEditableCaretOffset(inputRef.current, nextCursor);
         }
       });
     },
@@ -335,8 +394,12 @@ const ChatWindow = ({
   }, [pendingMention, insertMentionUsername, onPendingMentionConsumed]);
 
   const handleInputChange = (e) => {
-    const nextValue = e.target.value;
-    const nextPos = e.target.selectionStart ?? nextValue.length;
+    const el = e.currentTarget;
+    const nextValue = getEditableText(el);
+    if (!nextValue && el.innerHTML) {
+      el.innerHTML = '';
+    }
+    const nextPos = getEditableCaretOffset(el);
     setInput(nextValue);
     setCursorPos(nextPos);
     setDismissedQuery(null);
@@ -344,30 +407,7 @@ const ChatWindow = ({
   };
 
   const syncCursorPosition = (e) => {
-    const pos = e.target.selectionStart ?? e.target.value.length;
-    setCursorPos(pos);
-  };
-
-  const handleKeyDown = (e) => {
-    if (!showMentionMenu || suggestionItems.length === 0) return;
-
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setHighlightedIndex((prev) => (prev + 1) % suggestionItems.length);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setHighlightedIndex((prev) => (prev - 1 + suggestionItems.length) % suggestionItems.length);
-    } else if (e.key === 'Enter' || e.key === 'Tab') {
-      const chosen = suggestionItems[highlightedIndex] || suggestionItems[0];
-      if (chosen) {
-        e.preventDefault();
-        insertMentionUsername(chosen.username, isTypingMention);
-      }
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      setManualPickerOpen(false);
-      if (mentionQueryKey) setDismissedQuery(mentionQueryKey);
-    }
+    setCursorPos(getEditableCaretOffset(e.currentTarget));
   };
 
   const handleSelectedImageFile = useCallback(async (file) => {
@@ -551,16 +591,27 @@ const ChatWindow = ({
     }
   };
 
-  const handlePasteImage = (e) => {
+  const handleComposerPaste = (e) => {
     const items = e.clipboardData?.items;
-    if (!items) return;
-    for (const item of items) {
-      if (item.kind === 'file' && item.type?.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) {
-          e.preventDefault();
-          handleSelectedImageFile(file);
-          break;
+    if (items) {
+      for (const item of items) {
+        if (item.kind === 'file' && item.type?.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            handleSelectedImageFile(file);
+            return;
+          }
+        }
+      }
+    }
+
+    if (!supportsPlainTextOnly) {
+      const text = e.clipboardData?.getData('text/plain');
+      if (typeof text === 'string') {
+        e.preventDefault();
+        if (typeof document !== 'undefined') {
+          document.execCommand('insertText', false, text);
         }
       }
     }
@@ -577,13 +628,47 @@ const ChatWindow = ({
   };
 
   const handleSubmit = (e) => {
-    e.preventDefault();
+    e?.preventDefault?.();
     if (processingImage || encodingAudio) return;
     sendComposedMessage(input, {
       fileUrl: pendingImage?.dataUrl || '',
       audioUrl: pendingAudio?.dataUrl || '',
       audioDuration: pendingAudio?.duration || 0
     });
+  };
+
+  const handleKeyDown = (e) => {
+    if (showMentionMenu && suggestionItems.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightedIndex((prev) => (prev + 1) % suggestionItems.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightedIndex((prev) => (prev - 1 + suggestionItems.length) % suggestionItems.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const chosen = suggestionItems[highlightedIndex] || suggestionItems[0];
+        if (chosen) {
+          e.preventDefault();
+          insertMentionUsername(chosen.username, isTypingMention);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setManualPickerOpen(false);
+        if (mentionQueryKey) setDismissedQuery(mentionQueryKey);
+        return;
+      }
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+      e.preventDefault();
+      handleSubmit();
+    }
   };
 
   return (
@@ -723,7 +808,7 @@ const ChatWindow = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-1.5 md:space-y-2 max-w-7xl mx-auto">
+        <div className="space-y-1.5 md:space-y-2 max-w-7xl mx-auto">
           <input
             ref={fileInputRef}
             type="file"
@@ -926,29 +1011,45 @@ const ChatWindow = ({
                 </button>
               </div>
 
-              <input
-                ref={inputRef}
-                type="text"
-                value={input}
-                onChange={handleInputChange}
-                onClick={syncCursorPosition}
-                onKeyUp={syncCursorPosition}
-                onKeyDown={handleKeyDown}
-                onPaste={handlePasteImage}
-                onFocus={() => {
-                  if (isNearBottomRef.current) {
-                    setTimeout(scrollToBottom, 120);
-                  }
-                }}
-                placeholder={
-                  pendingAudio
-                    ? 'Add a note (optional)...'
-                    : pendingImage
-                    ? 'Add a caption (optional)...'
-                    : 'Message, @mention, or say riv / rivo...'
-                }
-                className="flex-1 min-w-0 border border-gray-300 rounded-full px-3.5 py-1.5 md:py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm"
-              />
+              <div className="relative flex-1 min-w-0">
+                {!input && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-3.5 right-3.5 flex items-center text-gray-400 text-base md:text-sm truncate select-none"
+                  >
+                    {pendingAudio
+                      ? 'Add a note (optional)...'
+                      : pendingImage
+                      ? 'Add a caption (optional)...'
+                      : 'Message, @mention, or say riv / rivo...'}
+                  </span>
+                )}
+                <div
+                  ref={inputRef}
+                  role="textbox"
+                  tabIndex={0}
+                  aria-multiline="true"
+                  aria-label="Message input"
+                  contentEditable={supportsPlainTextOnly ? 'plaintext-only' : 'true'}
+                  suppressContentEditableWarning
+                  enterKeyHint="send"
+                  inputMode="text"
+                  autoCapitalize="sentences"
+                  autoCorrect="on"
+                  spellCheck
+                  onInput={handleInputChange}
+                  onClick={syncCursorPosition}
+                  onKeyUp={syncCursorPosition}
+                  onKeyDown={handleKeyDown}
+                  onPaste={handleComposerPaste}
+                  onFocus={() => {
+                    if (isNearBottomRef.current) {
+                      setTimeout(scrollToBottom, 120);
+                    }
+                  }}
+                  className="w-full min-h-[38px] max-h-24 overflow-y-auto border border-gray-300 rounded-[20px] px-3.5 py-1.5 md:py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm whitespace-pre-wrap break-words"
+                />
+              </div>
 
               <button
                 type="button"
@@ -971,7 +1072,8 @@ const ChatWindow = ({
               </button>
 
               <button
-                type="submit"
+                type="button"
+                onClick={handleSubmit}
                 disabled={processingImage || encodingAudio || (!input.trim() && !pendingImage && !pendingAudio)}
                 className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 md:px-3.5 h-8 md:h-9 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs md:text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -983,7 +1085,7 @@ const ChatWindow = ({
           <p className="text-sm md:text-xs text-gray-500 flex items-center gap-1 px-1 hidden md:flex">
             <span>💡</span> <span className="hidden lg:inline">Tip: Say &quot;rivo&quot; / &quot;riv&quot; to talk to AI, type @ to mention, tap + for photo, or 🎤 for voice</span>
           </p>
-        </form>
+        </div>
       </div>
     </div>
   );
