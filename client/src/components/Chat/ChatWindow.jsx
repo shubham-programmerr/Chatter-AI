@@ -21,7 +21,7 @@ import {
 } from '../../utils/voiceUpload';
 
 const SendIcon = () => (
-  <svg className="w-5 h-5 md:w-4 md:h-4 translate-x-[1px]" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+  <svg className="w-5 h-5 translate-x-[1px]" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
     <path d="M3.478 2.405a.75.75 0 00-.926.94l2.432 7.905H13.5a.75.75 0 010 1.5H4.984l-2.432 7.905a.75.75 0 00.926.94 60.519 60.519 0 0018.445-8.986.75.75 0 000-1.218A60.517 60.517 0 003.478 2.405z" />
   </svg>
 );
@@ -1015,7 +1015,7 @@ const ChatWindow = ({
                 onClick={() => finishRecording('send')}
                 title="Send voice message"
                 aria-label="Send voice message"
-                className="w-10 h-10 md:w-9 md:h-9 rounded-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white flex items-center justify-center transition shadow-sm hover:shadow active:scale-95 flex-shrink-0"
+                className="w-10 h-10 rounded-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white flex items-center justify-center transition shadow-sm hover:shadow active:scale-95 flex-shrink-0"
               >
                 <SendIcon />
               </button>
@@ -1163,7 +1163,7 @@ const ChatWindow = ({
                 disabled={processingImage || encodingAudio || (!input.trim() && !pendingImage && !pendingAudio)}
                 title="Send message"
                 aria-label="Send message"
-                className="w-10 h-10 md:w-9 md:h-9 rounded-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white flex items-center justify-center transition shadow-sm hover:shadow active:scale-95 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-10 h-10 rounded-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white flex items-center justify-center transition shadow-sm hover:shadow active:scale-95 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <SendIcon />
               </button>
