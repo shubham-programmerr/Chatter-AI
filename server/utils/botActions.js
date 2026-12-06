@@ -325,7 +325,10 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
         .reverse()
         .map((m) => {
           const author = m.isBot ? 'Rivo' : (m.sender?.username || m.senderUsername || 'User');
-          const text = (m.content || (m.fileUrl ? '[shared a photo]' : '')).substring(0, 350);
+          const text = (
+            m.content ||
+            (m.fileUrl ? '[shared a photo]' : m.audioUrl ? '[sent a voice message]' : '')
+          ).substring(0, 350);
           return `${author}: ${text}`;
         })
         .join('\n');

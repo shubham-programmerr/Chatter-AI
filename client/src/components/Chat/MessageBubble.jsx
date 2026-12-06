@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserAvatar } from '../Common/DemoPersonAvatar';
 import { splitMessageWithMentions } from '../../utils/mentions';
 import { QUICK_REACTION_EMOJIS, recordRecentEmoji } from '../../utils/emojiCatalog';
+import VoiceMessagePlayer from './VoiceMessagePlayer';
 
 const formatTime = (date) =>
   new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -258,8 +259,17 @@ const MessageBubble = ({
   const rowSpacingClass = isGroupedWithNext ? 'mb-1' : 'mb-2.5 md:mb-3';
   const senderName = message.sender?.username || message.senderUsername || 'User';
   const hasPhoto = Boolean(message.fileUrl);
+  const hasVoice = Boolean(message.audioUrl);
+  const hasMedia = hasPhoto || hasVoice;
   const hasText = Boolean(typeof message.content === 'string' && message.content.trim().length > 0);
-  const bubblePaddingClass = hasPhoto && !hasText ? 'p-1.5' : hasPhoto ? 'p-1.5 pb-2' : 'px-3.5 py-2';
+  const bubblePaddingClass =
+    hasPhoto && !hasText && !hasVoice
+      ? 'p-1.5'
+      : hasPhoto
+      ? 'p-1.5 pb-2'
+      : hasVoice
+      ? 'px-3 py-2'
+      : 'px-3.5 py-2';
   const openPhotoPreview = () =>
     onViewImage?.({
       messageId: message._id,
@@ -388,6 +398,15 @@ const MessageBubble = ({
                 hasCaption={hasText}
                 onOpen={openPhotoPreview}
               />
+              {hasVoice && (
+                <div className={`${hasPhoto ? 'px-1.5 mt-1' : ''} ${hasText ? 'mb-1.5' : ''}`}>
+                  <VoiceMessagePlayer
+                    src={message.audioUrl}
+                    duration={message.audioDuration}
+                    variant={isCurrentUser ? 'sent' : 'received'}
+                  />
+                </div>
+              )}
               {hasText && (
                 <p className={`break-words whitespace-pre-wrap leading-relaxed ${hasPhoto ? 'px-2' : ''}`}>
                   {renderMessageText(segments, isCurrentUser)}
@@ -412,7 +431,7 @@ const MessageBubble = ({
             <span className="text-xs text-gray-400">
               {formatTime(message.createdAt)}
             </span>
-            {hasPhoto && canReact && (
+            {hasMedia && canReact && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -421,7 +440,7 @@ const MessageBubble = ({
                 }}
                 className="text-xs text-gray-400 hover:text-blue-600 transition px-1 py-0.5 rounded-full hover:bg-gray-100"
                 title="React with emoji"
-                aria-label="React to photo"
+                aria-label={hasVoice && !hasPhoto ? 'React to voice message' : 'React to media'}
               >
                 ☺
               </button>

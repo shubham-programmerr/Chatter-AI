@@ -13,6 +13,7 @@ const socketHandler = (io) => {
   const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
   const { emitRoomPresence, hasActiveUserSocket } = require('../utils/roomPresence');
   const { validateChatImageUrl } = require('../utils/imageValidator');
+  const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 
   const USER_CACHE_TTL_MS = 30 * 1000;
@@ -373,7 +374,7 @@ const socketHandler = (io) => {
     // Send message
     socket.on('sendMessage', async (data) => {
       try {
-        const { roomId, userId, content, isBot, clientMsgId, fileUrl } = data || {};
+        const { roomId, userId, content, isBot, clientMsgId, fileUrl, audioUrl, audioDuration } = data || {};
 
         // SECURITY: Validate inputs
         if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) {
@@ -392,8 +393,14 @@ const socketHandler = (io) => {
           return socket.emit('error', imageCheck.error);
         }
 
-        // SECURITY: Enforce text or photo presence and message length limit (5000 chars max)
-        if ((!trimmedContent && !imageCheck.url) || rawContent.length > 5000) {
+        const audioCheck = validateChatAudioUrl(audioUrl);
+        if (!audioCheck.valid) {
+          return socket.emit('error', audioCheck.error);
+        }
+        const safeAudioDuration = audioCheck.url ? sanitizeAudioDuration(audioDuration) : 0;
+
+        // SECURITY: Enforce text, photo, or voice presence and message length limit (5000 chars max)
+        if ((!trimmedContent && !imageCheck.url && !audioCheck.url) || rawContent.length > 5000) {
           return socket.emit('error', 'Message cannot be empty and must be under 5000 characters');
         }
 
@@ -442,7 +449,7 @@ const socketHandler = (io) => {
         const filterResult = trimmedContent
           ? filterContent(trimmedContent)
           : { isFlagged: false, cleanContent: '', flaggedWords: [] };
-        console.log(`📝 MESSAGE via SOCKET: Content: "${trimmedContent}" | Photo: ${Boolean(imageCheck.url)} | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'} | IP: ${clientIP}`);
+        console.log(`📝 MESSAGE via SOCKET: Content: "${trimmedContent}" | Photo: ${Boolean(imageCheck.url)} | Voice: ${Boolean(audioCheck.url)} | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'} | IP: ${clientIP}`);
 
         // Save message to DB
         const message = await Message.create({
@@ -451,6 +458,8 @@ const socketHandler = (io) => {
           senderUsername: senderUsername,
           content: filterResult.isFlagged ? filterResult.cleanContent : trimmedContent,
           fileUrl: imageCheck.url,
+          audioUrl: audioCheck.url,
+          audioDuration: safeAudioDuration,
           isBot: isBot || false,
           ipAddress: clientIP,
           isFlagged: filterResult.isFlagged,

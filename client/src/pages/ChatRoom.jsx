@@ -524,10 +524,21 @@ const ChatRoom = () => {
     }
   };
 
-  const handleSendMessage = (content = '', fileUrl = '') => {
+  const handleSendMessage = (content = '', mediaOrFileUrl = '') => {
     const trimmed = typeof content === 'string' ? content.trim() : '';
-    const cleanFileUrl = typeof fileUrl === 'string' ? fileUrl.trim() : '';
-    if ((!trimmed && !cleanFileUrl) || !roomId || !user?._id) return;
+    const media =
+      mediaOrFileUrl && typeof mediaOrFileUrl === 'object'
+        ? mediaOrFileUrl
+        : { fileUrl: typeof mediaOrFileUrl === 'string' ? mediaOrFileUrl : '' };
+    const cleanFileUrl = typeof media.fileUrl === 'string' ? media.fileUrl.trim() : '';
+    const cleanAudioUrl = typeof media.audioUrl === 'string' ? media.audioUrl.trim() : '';
+    const rawDuration = Number(media.audioDuration);
+    const cleanAudioDuration =
+      cleanAudioUrl && Number.isFinite(rawDuration) && rawDuration > 0
+        ? Math.min(Math.round(rawDuration * 10) / 10, 180)
+        : 0;
+
+    if ((!trimmed && !cleanFileUrl && !cleanAudioUrl) || !roomId || !user?._id) return;
 
     const isBotMessage = Boolean(trimmed) && isBotTriggerMessage(trimmed);
     const clientMsgId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -545,6 +556,8 @@ const ChatRoom = () => {
       senderUsername: user.username,
       content: trimmed,
       fileUrl: cleanFileUrl,
+      audioUrl: cleanAudioUrl,
+      audioDuration: cleanAudioDuration,
       isBot: false,
       reactions: [],
       createdAt: new Date().toISOString(),
@@ -553,7 +566,16 @@ const ChatRoom = () => {
     setMessages((prev) => [...prev, optimisticMessage]);
 
     // Emit socket message right away
-    sendMessage(roomId, user._id, trimmed, false, clientMsgId, cleanFileUrl);
+    sendMessage(
+      roomId,
+      user._id,
+      trimmed,
+      false,
+      clientMsgId,
+      cleanFileUrl,
+      cleanAudioUrl,
+      cleanAudioDuration
+    );
 
     if (isBotMessage) {
       setBotError('');
@@ -1132,10 +1154,14 @@ const ChatRoom = () => {
                 ✕
               </button>
             </div>
-            {(seenModalData.message?.content || seenModalData.message?.fileUrl) && (
+            {(seenModalData.message?.content ||
+              seenModalData.message?.fileUrl ||
+              seenModalData.message?.audioUrl) && (
               <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-xs text-gray-600 truncate">
                 {seenModalData.message?.content
                   ? `“${seenModalData.message.content}”`
+                  : seenModalData.message?.audioUrl
+                  ? '🎤 Voice message'
                   : '📷 Photo'}
               </div>
             )}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import MessageBubble from './MessageBubble';
 import TypingIndicator from './TypingIndicator';
+import VoiceMessagePlayer from './VoiceMessagePlayer';
 import { UserAvatar } from '../Common/DemoPersonAvatar';
 import {
   applyMentionSelection,
@@ -9,6 +10,15 @@ import {
   getOnlineMentionTargets
 } from '../../utils/mentions';
 import { processChatImageFile } from '../../utils/imageUpload';
+import {
+  MAX_VOICE_DATA_URL_CHARS,
+  MAX_VOICE_DURATION_SEC,
+  blobToAudioDataUrl,
+  formatAudioDuration,
+  getSupportedAudioMimeType,
+  isVoiceRecordingSupported,
+  normalizeAudioMime
+} from '../../utils/voiceUpload';
 
 const getMessageSenderKey = (msg) => {
   if (!msg) return '';
@@ -62,15 +72,80 @@ const ChatWindow = ({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [pendingImage, setPendingImage] = useState(null);
   const [processingImage, setProcessingImage] = useState(false);
-  const [imageError, setImageError] = useState('');
+  const [pendingAudio, setPendingAudio] = useState(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [encodingAudio, setEncodingAudio] = useState(false);
+  const [attachmentError, setAttachmentError] = useState('');
+  const [showPlusMenu, setShowPlusMenu] = useState(false);
+
+  const voiceSupported = useMemo(() => isVoiceRecordingSupported(), []);
 
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
+  const plusMenuContainerRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const isNearBottomRef = useRef(true);
   const lastTypingEmitAtRef = useRef(0);
   const stopTypingTimerRef = useRef(null);
   const isTypingActiveRef = useRef(false);
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordTimerRef = useRef(null);
+  const recordStartMsRef = useRef(0);
+  const recordOutcomeRef = useRef('preview');
+  const latestInputRef = useRef(input);
+  const latestPendingImageRef = useRef(pendingImage);
+
+  latestInputRef.current = input;
+  latestPendingImageRef.current = pendingImage;
+
+  const releaseRecordingResources = useCallback(() => {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      recordOutcomeRef.current = 'cancel';
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore stop errors during unmount cleanup
+        }
+      }
+      releaseRecordingResources();
+    };
+  }, [releaseRecordingResources]);
+
+  useEffect(() => {
+    if (!showPlusMenu) return undefined;
+    const handlePointerDown = (e) => {
+      if (plusMenuContainerRef.current && !plusMenuContainerRef.current.contains(e.target)) {
+        setShowPlusMenu(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        setShowPlusMenu(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [showPlusMenu]);
 
   const triggerStopTyping = useCallback(() => {
     if (stopTypingTimerRef.current) {
@@ -296,18 +371,176 @@ const ChatWindow = ({
 
   const handleSelectedImageFile = useCallback(async (file) => {
     if (!file) return;
-    setImageError('');
+    setAttachmentError('');
     setProcessingImage(true);
     try {
       const processed = await processChatImageFile(file);
       setPendingImage(processed);
       requestAnimationFrame(() => inputRef.current?.focus());
     } catch (err) {
-      setImageError(err?.message || 'Failed to process photo.');
+      setAttachmentError(err?.message || 'Failed to process photo.');
     } finally {
       setProcessingImage(false);
     }
   }, []);
+
+  const sendComposedMessage = useCallback(
+    (textValue, { fileUrl = '', audioUrl = '', audioDuration = 0 } = {}) => {
+      const trimmed = typeof textValue === 'string' ? textValue.trim() : '';
+      if (!trimmed && !fileUrl && !audioUrl) return;
+
+      isNearBottomRef.current = true;
+      triggerStopTyping();
+      onSendMessage(textValue, { fileUrl, audioUrl, audioDuration });
+      setInput('');
+      setCursorPos(0);
+      setPendingImage(null);
+      setPendingAudio(null);
+      setAttachmentError('');
+      setManualPickerOpen(false);
+      setDismissedQuery(null);
+      setShowPlusMenu(false);
+      requestAnimationFrame(scrollToBottom);
+    },
+    [onSendMessage, scrollToBottom, triggerStopTyping]
+  );
+
+  const finishRecording = useCallback(
+    (outcome = 'preview') => {
+      recordOutcomeRef.current = outcome;
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+          return;
+        } catch {
+          // Fall through to resource cleanup below
+        }
+      }
+      setIsRecording(false);
+      releaseRecordingResources();
+    },
+    [releaseRecordingResources]
+  );
+
+  const handleStartRecording = useCallback(async () => {
+    if (isRecording || processingImage || encodingAudio) return;
+    setShowPlusMenu(false);
+
+    if (!voiceSupported) {
+      setAttachmentError('Voice recording is not supported in this browser or requires HTTPS.');
+      return;
+    }
+
+    setAttachmentError('');
+    setPendingAudio(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = getSupportedAudioMimeType();
+      let recorder;
+      try {
+        recorder = preferredMime
+          ? new MediaRecorder(stream, { mimeType: preferredMime, audioBitsPerSecond: 24000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
+      } catch {
+        recorder = preferredMime
+          ? new MediaRecorder(stream, { mimeType: preferredMime })
+          : new MediaRecorder(stream);
+      }
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      recordOutcomeRef.current = 'preview';
+      recordStartMsRef.current = Date.now();
+      setRecordingSeconds(0);
+      setIsRecording(true);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        setIsRecording(false);
+        releaseRecordingResources();
+        setAttachmentError('Microphone recording failed. Please try again.');
+      };
+
+      recorder.onstop = async () => {
+        const outcome = recordOutcomeRef.current;
+        const elapsedSec = Math.max(
+          0.1,
+          Math.round(((Date.now() - recordStartMsRef.current) / 1000) * 10) / 10
+        );
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        setIsRecording(false);
+        releaseRecordingResources();
+
+        if (outcome === 'cancel') return;
+
+        const safeMime = normalizeAudioMime(recorder.mimeType || preferredMime || chunks[0]?.type);
+        const blob = new Blob(chunks, { type: safeMime });
+        if (elapsedSec < 0.4 || blob.size < 100) {
+          setAttachmentError('Voice message was too short. Please hold/speak a little longer.');
+          return;
+        }
+
+        setEncodingAudio(true);
+        try {
+          const dataUrl = await blobToAudioDataUrl(blob);
+          if (dataUrl.length > MAX_VOICE_DATA_URL_CHARS) {
+            setAttachmentError('Voice message exceeded the maximum size limit.');
+            return;
+          }
+
+          if (outcome === 'send') {
+            sendComposedMessage(latestInputRef.current, {
+              fileUrl: latestPendingImageRef.current?.dataUrl || '',
+              audioUrl: dataUrl,
+              audioDuration: elapsedSec
+            });
+          } else {
+            setPendingAudio({ dataUrl, duration: elapsedSec });
+          }
+        } catch (err) {
+          setAttachmentError(err?.message || 'Could not prepare voice message.');
+        } finally {
+          setEncodingAudio(false);
+        }
+      };
+
+      recordTimerRef.current = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - recordStartMsRef.current) / 1000);
+        setRecordingSeconds(elapsed);
+        if (elapsed >= MAX_VOICE_DURATION_SEC) {
+          recordOutcomeRef.current = 'preview';
+          if (recorder.state !== 'inactive') {
+            try {
+              recorder.stop();
+            } catch {
+              // Ignore timer stop errors
+            }
+          }
+        }
+      }, 250);
+
+      recorder.start(250);
+    } catch (err) {
+      releaseRecordingResources();
+      setIsRecording(false);
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        setAttachmentError('Microphone permission denied. Please allow mic access in your browser.');
+      } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+        setAttachmentError('No microphone device found.');
+      } else {
+        setAttachmentError('Could not access microphone.');
+      }
+    }
+  }, [encodingAudio, isRecording, processingImage, releaseRecordingResources, sendComposedMessage, voiceSupported]);
 
   const handleFileInputChange = (e) => {
     const file = e.target.files?.[0];
@@ -344,21 +577,12 @@ const ChatWindow = ({
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (processingImage) return;
-    const trimmed = input.trim();
-    const fileUrl = pendingImage?.dataUrl || '';
-    if (!trimmed && !fileUrl) return;
-
-    isNearBottomRef.current = true;
-    triggerStopTyping();
-    onSendMessage(input, fileUrl);
-    setInput('');
-    setCursorPos(0);
-    setPendingImage(null);
-    setImageError('');
-    setManualPickerOpen(false);
-    setDismissedQuery(null);
-    requestAnimationFrame(scrollToBottom);
+    if (processingImage || encodingAudio) return;
+    sendComposedMessage(input, {
+      fileUrl: pendingImage?.dataUrl || '',
+      audioUrl: pendingAudio?.dataUrl || '',
+      audioDuration: pendingAudio?.duration || 0
+    });
   };
 
   return (
@@ -497,31 +721,43 @@ const ChatWindow = ({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-1.5 md:space-y-2 max-w-7xl mx-auto">
-          {(imageError || processingImage || pendingImage) && (
-            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl border border-gray-200 bg-gray-50">
-              {imageError ? (
-                <>
-                  <span className="text-xs md:text-sm text-red-600 font-medium flex-1 truncate">{imageError}</span>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,image/*"
+            onChange={handleFileInputChange}
+            className="hidden"
+          />
+
+          {(attachmentError || processingImage || encodingAudio || pendingImage || pendingAudio) && (
+            <div className="space-y-1.5">
+              {attachmentError && (
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl border border-red-200 bg-red-50/70">
+                  <span className="text-xs md:text-sm text-red-600 font-medium flex-1 truncate">{attachmentError}</span>
                   <button
                     type="button"
-                    onClick={() => setImageError('')}
+                    onClick={() => setAttachmentError('')}
                     className="text-gray-400 hover:text-gray-700 text-sm font-bold px-1.5 py-0.5 rounded"
-                    aria-label="Dismiss photo error"
+                    aria-label="Dismiss attachment error"
                   >
                     ✕
                   </button>
-                </>
-              ) : processingImage ? (
-                <div className="flex items-center gap-2 text-xs md:text-sm text-gray-600 font-medium py-1">
-                  <span className="inline-block animate-spin">⏳</span>
-                  <span>Preparing photo...</span>
                 </div>
-              ) : pendingImage ? (
-                <>
+              )}
+
+              {(processingImage || encodingAudio) && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs md:text-sm text-gray-600 font-medium">
+                  <span className="inline-block animate-spin">⏳</span>
+                  <span>{processingImage ? 'Preparing photo...' : 'Preparing voice message...'}</span>
+                </div>
+              )}
+
+              {pendingImage && (
+                <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl border border-gray-200 bg-gray-50">
                   <img
                     src={pendingImage.dataUrl}
                     alt={pendingImage.name}
-                    className="w-12 h-12 rounded-lg object-cover border border-gray-200 flex-shrink-0 shadow-sm"
+                    className="w-11 h-11 rounded-lg object-cover border border-gray-200 flex-shrink-0 shadow-sm"
                   />
                   <div className="flex-1 min-w-0">
                     <p className="text-xs md:text-sm font-semibold text-gray-800 truncate">{pendingImage.name}</p>
@@ -531,7 +767,7 @@ const ChatWindow = ({
                     type="button"
                     onClick={() => {
                       setPendingImage(null);
-                      setImageError('');
+                      setAttachmentError('');
                     }}
                     className="text-gray-500 hover:text-red-600 text-sm font-bold px-2 py-1 rounded-lg hover:bg-white transition flex-shrink-0"
                     title="Remove selected photo"
@@ -539,84 +775,210 @@ const ChatWindow = ({
                   >
                     ✕
                   </button>
-                </>
-              ) : null}
+                </div>
+              )}
+
+              {pendingAudio && (
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50">
+                  <div className="flex-1 min-w-0">
+                    <VoiceMessagePlayer
+                      src={pendingAudio.dataUrl}
+                      duration={pendingAudio.duration}
+                      variant="preview"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingAudio(null);
+                      setAttachmentError('');
+                    }}
+                    className="text-gray-500 hover:text-red-600 text-sm font-bold px-2 py-1 rounded-lg hover:bg-white transition flex-shrink-0"
+                    title="Discard voice message"
+                    aria-label="Discard voice message"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          <div className="flex items-center gap-1.5 md:gap-2.5">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif,image/*"
-              onChange={handleFileInputChange}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setManualPickerOpen((prev) => !prev);
-                setDismissedQuery(null);
-              }}
-              className={`w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center font-bold text-base transition flex-shrink-0 border ${
-                showMentionMenu
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                  : 'bg-gray-100 hover:bg-blue-50 text-blue-600 border-gray-200'
-              }`}
-              title={`Mention online member (${onlineTargets.length} online)`}
-              aria-label="Mention online member"
-            >
-              @
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={processingImage}
-              className={`w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center transition flex-shrink-0 border ${
-                pendingImage
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                  : 'bg-gray-100 hover:bg-blue-50 text-blue-600 border-gray-200'
-              } disabled:opacity-50`}
-              title="Upload photo"
-              aria-label="Upload photo"
-            >
-              {processingImage ? (
-                <span className="text-xs animate-spin">⏳</span>
-              ) : (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h2l1.5-2h7L17 7h2a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-                  <circle cx="12" cy="13" r="3.5" />
+          {isRecording ? (
+            <div className="flex items-center gap-1.5 md:gap-2">
+              <button
+                type="button"
+                onClick={() => finishRecording('cancel')}
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition flex-shrink-0"
+                title="Cancel recording"
+                aria-label="Cancel recording"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </svg>
-              )}
-            </button>
-            <input
-              ref={inputRef}
-              type="text"
-              value={input}
-              onChange={handleInputChange}
-              onClick={syncCursorPosition}
-              onKeyUp={syncCursorPosition}
-              onKeyDown={handleKeyDown}
-              onPaste={handlePasteImage}
-              onFocus={() => {
-                if (isNearBottomRef.current) {
-                  setTimeout(scrollToBottom, 120);
+              </button>
+
+              <div className="flex-1 min-w-0 flex items-center gap-2 px-3.5 h-9 rounded-full bg-red-50/80 border border-red-200">
+                <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+                <span className="text-xs md:text-sm font-semibold text-red-700 tabular-nums flex-shrink-0">
+                  {formatAudioDuration(recordingSeconds)}
+                </span>
+                <span className="text-xs text-red-500 truncate">Recording voice...</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => finishRecording('preview')}
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 transition flex-shrink-0"
+                title="Stop and preview"
+                aria-label="Stop recording to preview"
+              >
+                <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => finishRecording('send')}
+                className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 md:px-3.5 h-9 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs md:text-sm flex-shrink-0"
+              >
+                Send
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 md:gap-2">
+              <div ref={plusMenuContainerRef} className="relative flex-shrink-0">
+                {showPlusMenu && (
+                  <div
+                    role="menu"
+                    aria-label="Message actions"
+                    className="absolute bottom-full left-0 mb-2 w-48 bg-white border border-gray-200 rounded-2xl shadow-xl py-1.5 z-30"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowPlusMenu(false);
+                        fileInputRef.current?.click();
+                      }}
+                      disabled={processingImage || encodingAudio}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-700 transition disabled:opacity-50"
+                    >
+                      <span className="w-7 h-7 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0">
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h2l1.5-2h7L17 7h2a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                          <circle cx="12" cy="13" r="3.5" />
+                        </svg>
+                      </span>
+                      <span className="font-medium truncate">
+                        {processingImage ? 'Preparing photo...' : pendingImage ? 'Replace photo' : 'Upload photo'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setShowPlusMenu(false);
+                        setManualPickerOpen((prev) => !prev);
+                        setDismissedQuery(null);
+                        requestAnimationFrame(() => inputRef.current?.focus());
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-700 transition"
+                    >
+                      <span className="w-7 h-7 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center font-bold text-sm flex-shrink-0">
+                        @
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium truncate">Mention member</p>
+                        <p className="text-[11px] text-gray-400 truncate">{onlineTargets.length} online</p>
+                      </div>
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowPlusMenu((prev) => !prev)}
+                  aria-expanded={showPlusMenu}
+                  aria-haspopup="menu"
+                  aria-label="More message options"
+                  title="Photo & @mention"
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition border ${
+                    showPlusMenu || pendingImage || showMentionMenu
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-gray-100 hover:bg-blue-50 text-blue-600 border-gray-200'
+                  }`}
+                >
+                  <svg
+                    className={`w-4 h-4 transition-transform duration-150 ${showPlusMenu ? 'rotate-45' : ''}`}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+              </div>
+
+              <input
+                ref={inputRef}
+                type="text"
+                value={input}
+                onChange={handleInputChange}
+                onClick={syncCursorPosition}
+                onKeyUp={syncCursorPosition}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePasteImage}
+                onFocus={() => {
+                  if (isNearBottomRef.current) {
+                    setTimeout(scrollToBottom, 120);
+                  }
+                }}
+                placeholder={
+                  pendingAudio
+                    ? 'Add a note (optional)...'
+                    : pendingImage
+                    ? 'Add a caption (optional)...'
+                    : 'Message, @mention, or say riv / rivo...'
                 }
-              }}
-              placeholder={pendingImage ? 'Add a caption (optional)...' : 'Message, @mention, or say riv / rivo...'}
-              className="flex-1 min-w-0 border border-gray-300 rounded-full px-3.5 md:px-4 py-2 md:py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm"
-            />
-            <button
-              type="submit"
-              disabled={processingImage || (!input.trim() && !pendingImage)}
-              className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-4 md:px-6 py-2 md:py-2.5 rounded-full transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-base md:text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-            >
-              Send
-            </button>
-          </div>
+                className="flex-1 min-w-0 border border-gray-300 rounded-full px-3.5 py-1.5 md:py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm"
+              />
+
+              <button
+                type="button"
+                onClick={handleStartRecording}
+                disabled={processingImage || encodingAudio}
+                title={voiceSupported ? 'Record voice message' : 'Voice recording unavailable in this browser'}
+                aria-label="Record voice message"
+                className={`w-9 h-9 rounded-full flex items-center justify-center transition flex-shrink-0 border ${
+                  pendingAudio
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                    : voiceSupported
+                    ? 'bg-gray-100 hover:bg-blue-50 text-blue-600 border-gray-200'
+                    : 'bg-gray-100 text-gray-400 border-gray-200'
+                } disabled:opacity-50`}
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="2.5" width="6" height="11" rx="3" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 10.5a7 7 0 0014 0M12 17.5V21M8.5 21h7" />
+                </svg>
+              </button>
+
+              <button
+                type="submit"
+                disabled={processingImage || encodingAudio || (!input.trim() && !pendingImage && !pendingAudio)}
+                className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 md:px-3.5 h-8 md:h-9 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs md:text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Send
+              </button>
+            </div>
+          )}
+
           <p className="text-sm md:text-xs text-gray-500 flex items-center gap-1 px-1 hidden md:flex">
-            <span>💡</span> <span className="hidden lg:inline">Tip: Say &quot;rivo&quot; / &quot;riv&quot; to talk to AI, type @ to mention, or use 📷 to share a photo</span>
+            <span>💡</span> <span className="hidden lg:inline">Tip: Say &quot;rivo&quot; / &quot;riv&quot; to talk to AI, type @ to mention, tap + for photo, or 🎤 for voice</span>
           </p>
         </form>
       </div>

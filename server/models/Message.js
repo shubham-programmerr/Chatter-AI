@@ -27,6 +27,14 @@ const messageSchema = new mongoose.Schema({
     type: String,
     default: '' // For Week 3 Cloudinary integration
   },
+  audioUrl: {
+    type: String,
+    default: ''
+  },
+  audioDuration: {
+    type: Number,
+    default: 0
+  },
   ipAddress: {
     type: String,
     index: true

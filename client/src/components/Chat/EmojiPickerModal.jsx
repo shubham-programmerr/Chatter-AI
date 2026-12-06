@@ -41,6 +41,8 @@ const EmojiPickerModal = ({ message, onSelectEmoji, onClose }) => {
     ? message.content.trim()
     : message.fileUrl
     ? '📷 Photo'
+    : message.audioUrl
+    ? '🎤 Voice message'
     : '';
 
   return (

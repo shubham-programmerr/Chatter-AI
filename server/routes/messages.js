@@ -8,6 +8,7 @@ const { checkRoomAccess } = require('../utils/roomAccess');
 const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 const { formatSeenByFromMap, formatPopulatedSeenBy } = require('../utils/seenReceipts');
 const { validateChatImageUrl } = require('../utils/imageValidator');
+const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -92,14 +93,19 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
 // Send a message
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    const { room, content, isBot, fileUrl } = req.body;
+    const { room, content, isBot, fileUrl, audioUrl, audioDuration } = req.body;
     const rawContent = typeof content === 'string' ? content : '';
     const trimmedContent = rawContent.trim();
     const imageCheck = validateChatImageUrl(fileUrl);
     if (!imageCheck.valid) {
       return res.status(400).json({ error: imageCheck.error });
     }
-    if ((!trimmedContent && !imageCheck.url) || rawContent.length > 5000) {
+    const audioCheck = validateChatAudioUrl(audioUrl);
+    if (!audioCheck.valid) {
+      return res.status(400).json({ error: audioCheck.error });
+    }
+    const safeAudioDuration = audioCheck.url ? sanitizeAudioDuration(audioDuration) : 0;
+    if ((!trimmedContent && !imageCheck.url && !audioCheck.url) || rawContent.length > 5000) {
       return res.status(400).json({ error: 'Message cannot be empty and must be under 5000 characters' });
     }
 
@@ -119,7 +125,7 @@ router.post('/', authMiddleware, async (req, res) => {
     const filterResult = trimmedContent
       ? filterContent(trimmedContent)
       : { isFlagged: false, cleanContent: '', flaggedWords: [] };
-    console.log(`📝 MESSAGE CREATED: Content: "${trimmedContent}" | Photo: ${Boolean(imageCheck.url)} | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'}`);
+    console.log(`📝 MESSAGE CREATED: Content: "${trimmedContent}" | Photo: ${Boolean(imageCheck.url)} | Voice: ${Boolean(audioCheck.url)} | Filtered: "${filterResult.isFlagged}" | Words: ${filterResult.flaggedWords.join(', ') || 'none'}`);
     
     // Get user info for logging
     const User = require('../models/User');
@@ -132,6 +138,8 @@ router.post('/', authMiddleware, async (req, res) => {
       senderUsername,
       content: filterResult.isFlagged ? filterResult.cleanContent : trimmedContent,
       fileUrl: imageCheck.url,
+      audioUrl: audioCheck.url,
+      audioDuration: safeAudioDuration,
       isBot: isBot || false,
       ipAddress: req.clientIP,
       isFlagged: filterResult.isFlagged,
