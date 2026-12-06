@@ -482,7 +482,7 @@ const MessageBubble = ({
   const computePopoverPlacement = () => {
     if (bubbleAnchorRef.current) {
       const rect = bubbleAnchorRef.current.getBoundingClientRect();
-      setOpenPickerBelow(rect.top < 120);
+      setOpenPickerBelow(rect.top < 155);
     }
   };
 
@@ -493,18 +493,33 @@ const MessageBubble = ({
     setDeleteError('');
     setActionMenuMode('menu');
     try {
+      if (typeof window !== 'undefined') {
+        window.getSelection?.()?.removeAllRanges?.();
+      }
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(15);
       }
     } catch {
-      // Ignore vibration errors in restricted browsers
+      // Ignore selection/vibration errors in restricted browsers
     }
   };
 
   const handlePointerDown = (e) => {
+    if (suppressResetTimerRef.current) {
+      clearTimeout(suppressResetTimerRef.current);
+      suppressResetTimerRef.current = null;
+    }
     suppressNextClickRef.current = false;
     if (!hasLongPressMenu) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    if (e.pointerType !== 'mouse' && typeof window !== 'undefined') {
+      try {
+        window.getSelection?.()?.removeAllRanges?.();
+      } catch {
+        // Ignore selection errors
+      }
+    }
 
     clearLongPressTimer();
     pressOriginRef.current = { x: e.clientX, y: e.clientY };
@@ -512,10 +527,6 @@ const MessageBubble = ({
       longPressTimerRef.current = null;
       pressOriginRef.current = null;
       suppressNextClickRef.current = true;
-      if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
-      suppressResetTimerRef.current = setTimeout(() => {
-        suppressNextClickRef.current = false;
-      }, 800);
       openLongPressActionMenu();
     }, LONG_PRESS_DELAY_MS);
   };
@@ -529,13 +540,28 @@ const MessageBubble = ({
     }
   };
 
+  const scheduleSuppressClickReset = () => {
+    if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
+    suppressResetTimerRef.current = setTimeout(() => {
+      suppressNextClickRef.current = false;
+      suppressResetTimerRef.current = null;
+    }, 350);
+  };
+
+  const handlePointerEnd = () => {
+    clearLongPressTimer();
+    if (suppressNextClickRef.current) {
+      scheduleSuppressClickReset();
+    }
+  };
+
   const handleBubbleContextMenu = (e) => {
     if (!hasLongPressMenu) return;
-    if (typeof window !== 'undefined' && window.getSelection?.()?.toString()?.trim()) {
-      return;
-    }
     e.preventDefault();
+    e.stopPropagation();
     clearLongPressTimer();
+    suppressNextClickRef.current = true;
+    scheduleSuppressClickReset();
     openLongPressActionMenu();
   };
 
@@ -661,11 +687,12 @@ const MessageBubble = ({
                     onClick={handleToggleBubbleReaction}
                     onPointerDown={handlePointerDown}
                     onPointerMove={handlePointerMove}
-                    onPointerUp={clearLongPressTimer}
-                    onPointerCancel={clearLongPressTimer}
+                    onPointerUp={handlePointerEnd}
+                    onPointerCancel={handlePointerEnd}
                     onContextMenu={handleBubbleContextMenu}
-                    style={hasLongPressMenu ? { WebkitTouchCallout: 'none' } : undefined}
                     className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 ${bubblePaddingClass} rounded-2xl rounded-tl-sm shadow-sm transition ${
+                      hasLongPressMenu ? 'chat-bubble-longpress' : ''
+                    } ${
                       canReact ? 'cursor-pointer active:scale-[0.98]' : ''
                     } ${
                       showAdminDeletedBanner
@@ -774,11 +801,12 @@ const MessageBubble = ({
                   onClick={handleToggleBubbleReaction}
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
-                  onPointerUp={clearLongPressTimer}
-                  onPointerCancel={clearLongPressTimer}
+                  onPointerUp={handlePointerEnd}
+                  onPointerCancel={handlePointerEnd}
                   onContextMenu={handleBubbleContextMenu}
-                  style={hasLongPressMenu ? { WebkitTouchCallout: 'none' } : undefined}
                   className={`${bubblePaddingClass} rounded-2xl shadow-sm text-[17px] md:text-base max-w-full transition ${
+                    hasLongPressMenu ? 'chat-bubble-longpress' : ''
+                  } ${
                     canReact ? 'cursor-pointer active:scale-[0.98]' : ''
                   } ${
                     isCurrentUser

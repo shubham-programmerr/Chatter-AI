@@ -208,3 +208,14 @@ select:focus {
 .card-lift:hover {
   @apply transform -translate-y-1 shadow-xl;
 }
+
+/* Suppress native mobile text selection & tap highlight when long-pressing chat bubbles */
+.chat-bubble-longpress,
+.chat-bubble-longpress * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
