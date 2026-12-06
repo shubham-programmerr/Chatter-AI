@@ -971,20 +971,20 @@ const ChatWindow = ({
           )}
 
           {isRecording ? (
-            <div className="flex items-center gap-1.5 md:gap-2">
+            <div className="flex items-center gap-1.5 md:gap-2.5">
               <button
                 type="button"
                 onClick={() => finishRecording('cancel')}
-                className="w-9 h-9 rounded-full flex items-center justify-center bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition flex-shrink-0"
+                className="w-10 h-10 rounded-full flex items-center justify-center bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition flex-shrink-0"
                 title="Cancel recording"
                 aria-label="Cancel recording"
               >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </svg>
               </button>
 
-              <div className="flex-1 min-w-0 flex items-center gap-2 px-3.5 h-9 rounded-full bg-red-50/80 border border-red-200">
+              <div className="flex-1 min-w-0 flex items-center gap-2 px-4 h-10 rounded-full bg-red-50/80 border border-red-200">
                 <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
                 <span className="text-xs md:text-sm font-semibold text-red-700 tabular-nums flex-shrink-0">
                   {formatAudioDuration(recordingSeconds)}
@@ -995,11 +995,11 @@ const ChatWindow = ({
               <button
                 type="button"
                 onClick={() => finishRecording('preview')}
-                className="w-9 h-9 rounded-full flex items-center justify-center bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 transition flex-shrink-0"
+                className="w-10 h-10 rounded-full flex items-center justify-center bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 transition flex-shrink-0"
                 title="Stop and preview"
                 aria-label="Stop recording to preview"
               >
-                <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <rect x="6" y="6" width="12" height="12" rx="2" />
                 </svg>
               </button>
@@ -1007,13 +1007,13 @@ const ChatWindow = ({
               <button
                 type="button"
                 onClick={() => finishRecording('send')}
-                className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 md:px-3.5 h-9 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs md:text-sm flex-shrink-0"
+                className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 h-8 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs flex-shrink-0"
               >
                 Send
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 md:gap-2">
+            <div className="flex items-center gap-1.5 md:gap-2.5">
               <div ref={plusMenuContainerRef} className="relative flex-shrink-0">
                 {showPlusMenu && (
                   <div
@@ -1070,14 +1070,14 @@ const ChatWindow = ({
                   aria-haspopup="menu"
                   aria-label="More message options"
                   title="Photo & @mention"
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition border ${
+                  className={`w-10 h-10 rounded-full flex items-center justify-center transition border ${
                     showPlusMenu || pendingImage || showMentionMenu
                       ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
                       : 'bg-gray-100 hover:bg-blue-50 text-blue-600 border-gray-200'
                   }`}
                 >
                   <svg
-                    className={`w-4 h-4 transition-transform duration-150 ${showPlusMenu ? 'rotate-45' : ''}`}
+                    className={`w-5 h-5 transition-transform duration-150 ${showPlusMenu ? 'rotate-45' : ''}`}
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="2.4"
@@ -1093,7 +1093,7 @@ const ChatWindow = ({
                 {!input && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-3.5 right-3.5 flex items-center text-gray-400 text-base md:text-sm truncate select-none"
+                    className="pointer-events-none absolute inset-y-0 left-4 right-4 flex items-center text-gray-400 text-base md:text-sm truncate select-none"
                   >
                     {pendingAudio
                       ? 'Add a note (optional)...'
@@ -1125,7 +1125,7 @@ const ChatWindow = ({
                       setTimeout(scrollToBottom, 120);
                     }
                   }}
-                  className="w-full min-h-[38px] max-h-24 overflow-y-auto border border-gray-300 rounded-[20px] px-3.5 py-1.5 md:py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm whitespace-pre-wrap break-words"
+                  className="w-full min-h-[42px] max-h-24 overflow-y-auto border border-gray-300 rounded-[22px] px-4 py-2 md:py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-gray-800 text-base md:text-sm whitespace-pre-wrap break-words"
                 />
               </div>
 
@@ -1135,7 +1135,7 @@ const ChatWindow = ({
                 disabled={processingImage || encodingAudio}
                 title={voiceSupported ? 'Record voice message' : 'Voice recording unavailable in this browser'}
                 aria-label="Record voice message"
-                className={`w-9 h-9 rounded-full flex items-center justify-center transition flex-shrink-0 border ${
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition flex-shrink-0 border ${
                   pendingAudio
                     ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
                     : voiceSupported
@@ -1143,7 +1143,7 @@ const ChatWindow = ({
                     : 'bg-gray-100 text-gray-400 border-gray-200'
                 } disabled:opacity-50`}
               >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
                   <rect x="9" y="2.5" width="6" height="11" rx="3" />
                   <path strokeLinecap="round" strokeLinejoin="round" d="M5 10.5a7 7 0 0014 0M12 17.5V21M8.5 21h7" />
                 </svg>
@@ -1153,7 +1153,7 @@ const ChatWindow = ({
                 type="button"
                 onClick={handleSubmit}
                 disabled={processingImage || encodingAudio || (!input.trim() && !pendingImage && !pendingAudio)}
-                className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 md:px-3.5 h-8 md:h-9 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs md:text-sm flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 h-8 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Send
               </button>
