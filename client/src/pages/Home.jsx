@@ -292,10 +292,15 @@ const Home = () => {
                   title={getCustomAvatarUrl(user) ? 'Your profile' : 'Add your profile picture'}
                   ariaLabel="Your profile"
                 />
-                <div className="text-right hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => navigate('/profile')}
+                  className="text-right hidden sm:block hover:opacity-80 transition cursor-pointer"
+                  title="Open profile"
+                >
                   <p className="text-xs md:text-sm text-gray-600">Welcome back</p>
                   <p className="text-base md:text-lg font-bold text-gray-800 truncate">{user?.username}</p>
-                </div>
+                </button>
               </div>
 
               {user?.isAdmin && (
@@ -308,15 +313,6 @@ const Home = () => {
                   <span className="hidden md:inline">⚙️ Admin</span>
                 </button>
               )}
-
-              <button
-                onClick={() => navigate('/profile')}
-                className="bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 text-white px-2.5 md:px-5 py-1.5 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-sm md:text-base flex-shrink-0"
-                title="Edit profile"
-              >
-                <span className="inline md:hidden">👤</span>
-                <span className="hidden md:inline">👤 Profile</span>
-              </button>
 
               <button
                 onClick={handleLogout}
