@@ -93,8 +93,8 @@ const useSocket = () => {
     });
   }, []);
 
-  const startTyping = useCallback((roomId, userId, username) => {
-    socketRef.current?.emit('typing', { roomId, userId, username });
+  const startTyping = useCallback((roomId, userId, username, activity = 'typing') => {
+    socketRef.current?.emit('typing', { roomId, userId, username, activity });
   }, []);
 
   const stopTyping = useCallback((roomId, userId) => {

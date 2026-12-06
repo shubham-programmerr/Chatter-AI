@@ -329,10 +329,10 @@ const socketHandler = (io) => {
       }
     });
 
-    // User is typing
+    // User is typing or recording voice
     socket.on('typing', (data) => {
       try {
-        const { roomId, userId, username } = data || {};
+        const { roomId, userId, username, activity } = data || {};
         if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) return;
         if (userId !== socket.data.authenticatedUserId) return;
         if (socket.data?.stealthAdmin || socket.data?.isAdmin || socket.data?.userCache?.isAdmin) return;
@@ -340,11 +340,13 @@ const socketHandler = (io) => {
         const rid = roomId.toString();
         if (!socket.rooms.has(rid) && socket.data?.roomId?.toString() !== rid) return;
 
+        const normalizedActivity = activity === 'recording' ? 'recording' : 'typing';
         const senderName = socket.data?.userCache?.username || username || 'Someone';
         socket.to(rid).emit('userTyping', {
           roomId: rid,
           userId: userId.toString(),
-          username: senderName
+          username: senderName,
+          activity: normalizedActivity
         });
       } catch (err) {
         console.error('⚠️ typing event error:', err.message);

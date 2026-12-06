@@ -357,15 +357,16 @@ const ChatRoom = () => {
         clearTimeout(typingTimersRef.current[key]);
       }
 
+      const activity = data.activity === 'recording' ? 'recording' : 'typing';
       setTyping((prev) => {
         const idx = prev.findIndex((entry) => entry.userId === key);
         if (idx !== -1) {
-          if (prev[idx].username === data.username) return prev;
+          if (prev[idx].username === data.username && prev[idx].activity === activity) return prev;
           const next = [...prev];
-          next[idx] = { userId: key, username: data.username };
+          next[idx] = { userId: key, username: data.username, activity };
           return next;
         }
-        return [...prev, { userId: key, username: data.username }];
+        return [...prev, { userId: key, username: data.username, activity }];
       });
 
       typingTimersRef.current[key] = setTimeout(() => {
@@ -608,17 +609,18 @@ const ChatRoom = () => {
     setSidebarOpen(false);
   }, []);
 
-  const handleStartTyping = useCallback(() => {
-    if (!isConnected || !roomId || !user?._id || user?.isAdmin || isStealthSession) return;
-    startTyping(roomId, user._id, user.username);
-  }, [isConnected, roomId, user?._id, user?.username, user?.isAdmin, isStealthSession, startTyping]);
+  const handleStartTyping = useCallback(
+    (activity = 'typing') => {
+      if (!isConnected || !roomId || !user?._id || user?.isAdmin || isStealthSession) return;
+      startTyping(roomId, user._id, user.username, activity);
+    },
+    [isConnected, roomId, user?._id, user?.username, user?.isAdmin, isStealthSession, startTyping]
+  );
 
   const handleStopTyping = useCallback(() => {
     if (!isConnected || !roomId || !user?._id || user?.isAdmin || isStealthSession) return;
     stopTyping(roomId, user._id);
   }, [isConnected, roomId, user?._id, user?.isAdmin, isStealthSession, stopTyping]);
-
-  const typingUsernames = useMemo(() => typing.map((entry) => entry.username), [typing]);
 
   const handleReact = (messageId, emoji) => {
     if (!roomId || !user?._id || String(messageId).startsWith('tmp-')) return;
@@ -1115,7 +1117,7 @@ const ChatRoom = () => {
             )}
             <ChatWindow
               messages={messagesWithDPs}
-              typing={typingUsernames}
+              typing={typing}
               currentUser={user}
               onlineUsers={enrichedOnlineUsers}
               pendingMention={pendingMention}

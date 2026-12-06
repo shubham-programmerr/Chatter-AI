@@ -225,6 +225,7 @@ const ChatWindow = ({
 
   const notifyTypingActivity = useCallback(
     (hasText) => {
+      if (isRecording) return;
       if (!hasText) {
         triggerStopTyping();
         return;
@@ -234,7 +235,7 @@ const ChatWindow = ({
       if (!isTypingActiveRef.current || now - lastTypingEmitAtRef.current >= 1500) {
         isTypingActiveRef.current = true;
         lastTypingEmitAtRef.current = now;
-        onStartTyping?.();
+        onStartTyping?.('typing');
       }
 
       if (stopTypingTimerRef.current) {
@@ -244,8 +245,29 @@ const ChatWindow = ({
         triggerStopTyping();
       }, 2200);
     },
-    [onStartTyping, triggerStopTyping]
+    [isRecording, onStartTyping, triggerStopTyping]
   );
+
+  // Broadcast live "recording audio" indicator with heartbeat while voice recording is active
+  useEffect(() => {
+    if (!isRecording) return undefined;
+    if (stopTypingTimerRef.current) {
+      clearTimeout(stopTypingTimerRef.current);
+      stopTypingTimerRef.current = null;
+    }
+    isTypingActiveRef.current = false;
+    lastTypingEmitAtRef.current = 0;
+    onStartTyping?.('recording');
+
+    const heartbeat = setInterval(() => {
+      onStartTyping?.('recording');
+    }, 1800);
+
+    return () => {
+      clearInterval(heartbeat);
+      onStopTyping?.();
+    };
+  }, [isRecording, onStartTyping, onStopTyping]);
 
   useEffect(() => {
     const handleVisibility = () => {
