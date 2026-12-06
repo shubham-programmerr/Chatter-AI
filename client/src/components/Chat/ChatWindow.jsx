@@ -20,6 +20,12 @@ import {
   normalizeAudioMime
 } from '../../utils/voiceUpload';
 
+const SendIcon = () => (
+  <svg className="w-4 h-4 translate-x-[1px]" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M3.478 2.405a.75.75 0 00-.926.94l2.432 7.905H13.5a.75.75 0 010 1.5H4.984l-2.432 7.905a.75.75 0 00.926.94 60.519 60.519 0 0018.445-8.986.75.75 0 000-1.218A60.517 60.517 0 003.478 2.405z" />
+  </svg>
+);
+
 const getEditableText = (el) => {
   if (!el) return '';
   const text = (el.textContent || '').replace(/\u00a0/g, ' ');
@@ -1007,9 +1013,11 @@ const ChatWindow = ({
               <button
                 type="button"
                 onClick={() => finishRecording('send')}
-                className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 h-8 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs flex-shrink-0"
+                title="Send voice message"
+                aria-label="Send voice message"
+                className="w-9 h-9 rounded-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white flex items-center justify-center transition shadow-sm hover:shadow active:scale-95 flex-shrink-0"
               >
-                Send
+                <SendIcon />
               </button>
             </div>
           ) : (
@@ -1153,9 +1161,11 @@ const ChatWindow = ({
                 type="button"
                 onClick={handleSubmit}
                 disabled={processingImage || encodingAudio || (!input.trim() && !pendingImage && !pendingAudio)}
-                className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-3 h-8 rounded-full transition font-semibold shadow-sm hover:shadow active:scale-95 text-xs flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Send message"
+                aria-label="Send message"
+                className="w-9 h-9 rounded-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white flex items-center justify-center transition shadow-sm hover:shadow active:scale-95 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Send
+                <SendIcon />
               </button>
             </div>
           )}
