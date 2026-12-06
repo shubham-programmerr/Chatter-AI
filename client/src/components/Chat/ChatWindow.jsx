@@ -142,6 +142,7 @@ const ChatWindow = ({
   const messagesContainerRef = useRef(null);
   const prependAnchorRef = useRef(null);
   const didRestorePrependRef = useRef(false);
+  const prevMessagesCountRef = useRef(0);
   const isNearBottomRef = useRef(true);
   const lastTypingEmitAtRef = useRef(0);
   const stopTypingTimerRef = useRef(null);
@@ -345,10 +346,21 @@ const ChatWindow = ({
   useLayoutEffect(() => {
     const anchor = prependAnchorRef.current;
     const container = messagesContainerRef.current;
+    const prevCount = prevMessagesCountRef.current;
+    prevMessagesCountRef.current = messages.length;
+
     if (anchor && container && firstMessageId && firstMessageId !== anchor.firstId) {
       const heightDiff = container.scrollHeight - anchor.prevScrollHeight;
       container.scrollTop = anchor.prevScrollTop + Math.max(0, heightDiff);
       prependAnchorRef.current = null;
+      didRestorePrependRef.current = true;
+      return;
+    }
+
+    // Snap directly to bottom before first paint when entering a room (prevents top-to-bottom jump)
+    if (prevCount === 0 && messages.length > 0 && container) {
+      container.scrollTop = container.scrollHeight;
+      isNearBottomRef.current = true;
       didRestorePrependRef.current = true;
     }
   }, [firstMessageId, messages.length]);

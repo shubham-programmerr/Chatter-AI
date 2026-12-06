@@ -6,7 +6,7 @@ import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl } from '../utils/avatar';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import RoomPasswordModal from '../components/Common/RoomPasswordModal';
-import { getCachedHomeRooms, setCachedHomeRooms } from '../utils/roomCache';
+import { getCachedHomeRooms, setCachedHomeRooms, prefetchRoomBootstrap } from '../utils/roomCache';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -74,6 +74,12 @@ const Home = () => {
       setTotalPages(pagination.pages);
       setTotalRooms(pagination.total);
       setCachedHomeRooms(user?._id, pagination.page, { rooms: roomsData, pagination });
+
+      // Silently warm top accessible room so tapping Enter opens it instantly
+      const firstAccessible = roomsData.find((r) => !r.isPrivate || canEnterRoomDirectly(r));
+      if (firstAccessible?._id && pagination.page === 1) {
+        warmRoom(firstAccessible);
+      }
     } catch (err) {
       console.error('Failed to fetch rooms', err);
       if (!background) {
@@ -134,6 +140,27 @@ const Home = () => {
   const handleCreateRoom = async (e) => {
     e.preventDefault();
     await submitCreateRoom();
+  };
+
+  const canEnterRoomDirectly = (room) => {
+    if (!room) return false;
+    const isOwner = room.owner?._id === user?._id || room.owner?.toString?.() === user?._id;
+    const isMember = typeof room.isMember === 'boolean'
+      ? room.isMember
+      : Array.isArray(room.users) && room.users.some((u) => (u._id || u) === user?._id);
+    return isOwner || isMember || user?.isAdmin;
+  };
+
+  const warmRoom = (room) => {
+    if (!room?._id) return;
+    if (canEnterRoomDirectly(room) || (!room.isPrivate && !room.isPersonal)) {
+      prefetchRoomBootstrap({
+        roomId: room._id,
+        token,
+        userId: user?._id,
+        apiUrl: API_URL
+      });
+    }
   };
 
   const submitJoinRoom = async (roomId, password = '') => {
@@ -548,6 +575,9 @@ const Home = () => {
                             )}
                           </div>
                           <button
+                            onPointerEnter={() => warmRoom(room)}
+                            onTouchStart={() => warmRoom(room)}
+                            onFocus={() => warmRoom(room)}
                             onClick={() => {
                               if (canEnterDirectly) {
                                 navigate(`/chat/${room._id}`, { state: { preloadedRoom: room } });

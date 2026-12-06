@@ -1,6 +1,21 @@
+import axios from 'axios';
+
 const ROOM_LIST_PREFIX = 'chatterai_rooms_cache_v1_';
 const CHAT_STATE_PREFIX = 'chatterai_chat_cache_v1_';
 const MAX_CHAT_CACHE_JSON_CHARS = 1500000;
+const PREFETCH_FRESH_MS = 15000;
+
+const inflightBootstraps = new Map();
+
+export const hydrateCompactMessages = (rawMessages = [], profiles = {}) =>
+  rawMessages.map((msg) => {
+    const senderId = msg.sender?._id;
+    if (!senderId || !profiles[senderId]) return msg;
+    return {
+      ...msg,
+      sender: { ...msg.sender, ...profiles[senderId] }
+    };
+  });
 
 const safeReadJson = (key) => {
   if (typeof sessionStorage === 'undefined') return null;
@@ -94,6 +109,7 @@ export const clearCachedChatState = (userId, roomId) => {
 };
 
 export const clearAllRoomSessionCache = () => {
+  inflightBootstraps.clear();
   if (typeof sessionStorage === 'undefined') return;
   try {
     const keysToRemove = [];
@@ -107,4 +123,60 @@ export const clearAllRoomSessionCache = () => {
   } catch {
     // Ignore storage errors
   }
+};
+
+export const fetchRoomBootstrapDeduplicated = ({ roomId, token, userId, apiUrl }) => {
+  if (!roomId || !token || !apiUrl) {
+    return Promise.reject(new Error('Missing bootstrap parameters'));
+  }
+  const key = `${userId || 'anon'}:${roomId}`;
+  const existing = inflightBootstraps.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const reqPromise = axios
+    .get(`${apiUrl}/rooms/${roomId}/bootstrap?limit=30`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    .then((response) => {
+      const {
+        room: fetchedRoom,
+        messages: rawMessages = [],
+        profiles = {},
+        hasMore = false
+      } = response.data || {};
+      const hydratedMessages = hydrateCompactMessages(rawMessages, profiles);
+      setCachedChatState(userId, roomId, {
+        room: fetchedRoom,
+        messages: hydratedMessages,
+        profiles,
+        hasMore: Boolean(hasMore)
+      });
+      return {
+        room: fetchedRoom,
+        messages: hydratedMessages,
+        profiles,
+        hasMore: Boolean(hasMore)
+      };
+    })
+    .finally(() => {
+      inflightBootstraps.delete(key);
+    });
+
+  inflightBootstraps.set(key, reqPromise);
+  return reqPromise;
+};
+
+export const prefetchRoomBootstrap = ({ roomId, token, userId, apiUrl }) => {
+  if (!roomId || !token || !apiUrl) return;
+  const key = `${userId || 'anon'}:${roomId}`;
+  if (inflightBootstraps.has(key)) return;
+
+  const cached = getCachedChatState(userId, roomId);
+  if (cached?.cachedAt && Date.now() - cached.cachedAt < PREFETCH_FRESH_MS && Array.isArray(cached.messages)) {
+    return;
+  }
+
+  fetchRoomBootstrapDeduplicated({ roomId, token, userId, apiUrl }).catch(() => {});
 };

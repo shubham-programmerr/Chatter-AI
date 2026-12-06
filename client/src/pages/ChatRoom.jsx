@@ -14,17 +14,12 @@ import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl, sanitizeAvatarUrl } from '../utils/avatar';
 import { isBotTriggerMessage } from '../utils/mentions';
-import { getCachedChatState, setCachedChatState, clearCachedChatState } from '../utils/roomCache';
-
-const hydrateCompactMessages = (rawMessages = [], profiles = {}) =>
-  rawMessages.map((msg) => {
-    const senderId = msg.sender?._id;
-    if (!senderId || !profiles[senderId]) return msg;
-    return {
-      ...msg,
-      sender: { ...msg.sender, ...profiles[senderId] }
-    };
-  });
+import {
+  getCachedChatState,
+  clearCachedChatState,
+  fetchRoomBootstrapDeduplicated,
+  hydrateCompactMessages
+} from '../utils/roomCache';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -135,11 +130,18 @@ const ChatRoom = () => {
     if (!roomId || !token) return;
     const requestedRoomId = roomId;
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const response = await axios.get(`${API_URL}/rooms/${requestedRoomId}/bootstrap?limit=30`, { headers });
+      const {
+        room: fetchedRoom,
+        messages: hydrated = [],
+        profiles = {},
+        hasMore = false
+      } = await fetchRoomBootstrapDeduplicated({
+        roomId: requestedRoomId,
+        token,
+        userId: user?._id,
+        apiUrl: API_URL
+      });
       if (activeRoomIdRef.current !== requestedRoomId) return;
-
-      const { room: fetchedRoom, messages: rawMessages = [], profiles = {}, hasMore = false } = response.data || {};
 
       setPasswordGate(null);
       setRoom((prev) => {
@@ -150,16 +152,8 @@ const ChatRoom = () => {
       });
 
       initialProfilesRef.current = profiles;
-      const hydrated = hydrateCompactMessages(rawMessages, profiles);
       setMessages(hydrated);
       setHasMoreOlder(Boolean(hasMore));
-
-      setCachedChatState(user?._id, requestedRoomId, {
-        room: fetchedRoom,
-        messages: hydrated,
-        profiles,
-        hasMore: Boolean(hasMore)
-      });
 
       setSyncingInitialMessages(false);
       setLoading(false);
