@@ -9,6 +9,7 @@ const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/a
 const { formatSeenByFromMap, formatPopulatedSeenBy } = require('../utils/seenReceipts');
 const { validateChatImageUrl } = require('../utils/imageValidator');
 const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
+const { redactDeletedMessage } = require('../utils/messageRedaction');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -40,7 +41,10 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
 
       const senderIds = messages.map(m => m.sender?._id?.toString()).filter(Boolean);
       const seenUserIds = messages.flatMap(m => (m.seenBy || []).map(s => s?.user?.toString()).filter(Boolean));
-      const allProfileIds = [...new Set([...senderIds, ...seenUserIds])];
+      const deletedByIds = access.isAdmin
+        ? messages.map(m => (m.isDeleted && m.deletedBy ? m.deletedBy.toString() : null)).filter(Boolean)
+        : [];
+      const allProfileIds = [...new Set([...senderIds, ...seenUserIds, ...deletedByIds])];
 
       const profiles = {};
       const allUsersMap = {};
@@ -63,10 +67,21 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
         });
       }
 
-      const hydratedMessages = messages.reverse().map((m) => ({
-        ...m,
-        seenBy: formatSeenByFromMap(m.seenBy, allUsersMap, m.sender?._id)
-      }));
+      const hydratedMessages = messages.reverse().map((m) => {
+        const deletedById = access.isAdmin && m.isDeleted && m.deletedBy ? m.deletedBy.toString() : '';
+        const deletedByUser = deletedById && allUsersMap[deletedById]
+          ? { _id: deletedById, username: allUsersMap[deletedById].username || 'User' }
+          : null;
+
+        return redactDeletedMessage(
+          {
+            ...m,
+            seenBy: formatSeenByFromMap(m.seenBy, allUsersMap, m.sender?._id),
+            ...(deletedByUser ? { deletedBy: deletedByUser } : {})
+          },
+          { isAdmin: access.isAdmin }
+        );
+      });
 
       return res.json({ messages: hydratedMessages, profiles });
     }
@@ -74,16 +89,22 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
     const messages = await Message.find({ room: req.params.roomId })
       .populate('sender', 'username avatar profilePicture')
       .populate('seenBy.user', 'username profilePicture isAdmin')
+      .populate('deletedBy', 'username')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean(); // Use lean() for read-only queries (faster)
 
-    const sanitized = messages.reverse().map((m) => ({
-      ...m,
-      ...(m.sender ? { sender: sanitizeUserAvatarFields(m.sender) } : {}),
-      seenBy: formatPopulatedSeenBy(m.seenBy, m.sender?._id)
-    }));
+    const sanitized = messages.reverse().map((m) =>
+      redactDeletedMessage(
+        {
+          ...m,
+          ...(m.sender ? { sender: sanitizeUserAvatarFields(m.sender) } : {}),
+          seenBy: formatPopulatedSeenBy(m.seenBy, m.sender?._id)
+        },
+        { isAdmin: access.isAdmin }
+      )
+    );
     res.json(sanitized); // Reverse to show oldest first
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch messages' });
@@ -180,33 +201,73 @@ router.post('/', authMiddleware, async (req, res) => {
   }
 });
 
-// Delete a message
+// Delete a message (soft delete so admins retain visibility while normal users see placeholder)
 router.delete('/:id', authMiddleware, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ error: 'Invalid message ID' });
     }
 
-    const message = await Message.findById(req.params.id);
+    const User = require('../models/User');
+    const [message, requester] = await Promise.all([
+      Message.findById(req.params.id),
+      User.findById(req.userId).select('username isAdmin').lean()
+    ]);
 
     if (!message) return res.status(404).json({ error: 'Message not found' });
-    if (!message.sender || message.sender.toString() !== req.userId) {
+
+    const isSender = Boolean(message.sender && message.sender.toString() === req.userId);
+    const isAdmin = Boolean(requester?.isAdmin);
+    if (!isSender && !isAdmin) {
       return res.status(403).json({ error: 'Not authorized' });
     }
 
     const deletedId = message._id.toString();
     const roomIdStr = message.room.toString();
-    await Message.findByIdAndDelete(req.params.id);
+    const deletedAt = message.isDeleted && message.deletedAt ? message.deletedAt : new Date();
+
+    if (!message.isDeleted) {
+      message.isDeleted = true;
+      message.deletedAt = deletedAt;
+      message.deletedBy = req.userId;
+      await message.save();
+    }
+
+    const basePayload = {
+      roomId: roomIdStr,
+      messageId: deletedId,
+      isDeleted: true,
+      deletedAt: deletedAt.toISOString()
+    };
+    const adminDeletedBy = {
+      _id: req.userId.toString(),
+      username: requester?.username || 'User'
+    };
 
     const io = req.app.get('io');
     if (io) {
-      io.to(roomIdStr).emit('messageDeleted', {
-        roomId: roomIdStr,
-        messageId: deletedId
-      });
+      const socketsInRoom = typeof io.in === 'function'
+        ? await io.in(roomIdStr).fetchSockets().catch(() => null)
+        : null;
+
+      if (Array.isArray(socketsInRoom)) {
+        socketsInRoom.forEach((clientSocket) => {
+          const isAdminSocket = Boolean(clientSocket.data?.isAdmin || clientSocket.data?.stealthAdmin);
+          clientSocket.emit('messageDeleted', {
+            ...basePayload,
+            ...(isAdminSocket ? { deletedBy: adminDeletedBy } : {})
+          });
+        });
+      } else {
+        io.to(roomIdStr).emit('messageDeleted', basePayload);
+      }
     }
 
-    res.json({ message: 'Message deleted', messageId: deletedId, roomId: roomIdStr });
+    res.json({
+      message: 'Message deleted',
+      ...basePayload,
+      ...(isAdmin ? { deletedBy: adminDeletedBy } : {})
+    });
   } catch (error) {
     res.status(500).json({ error: 'Failed to delete message' });
   }

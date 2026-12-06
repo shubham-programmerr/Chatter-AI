@@ -396,19 +396,63 @@ const ChatRoom = () => {
     return unsubscribe;
   }, [onMessageReactionUpdated]);
 
+  const applySoftDeleteToState = useCallback(
+    ({ messageId, deletedAt, deletedBy }) => {
+      if (!messageId) return;
+      const targetId = String(messageId);
+      const isAdminViewer = Boolean(user?.isAdmin);
+      const resolvedDeletedAt = deletedAt || new Date().toISOString();
+
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (String(m._id) !== targetId) return m;
+          if (isAdminViewer) {
+            return {
+              ...m,
+              isDeleted: true,
+              deletedAt: resolvedDeletedAt,
+              ...(deletedBy ? { deletedBy } : {})
+            };
+          }
+          return {
+            ...m,
+            isDeleted: true,
+            deletedAt: resolvedDeletedAt,
+            content: '',
+            fileUrl: '',
+            audioUrl: '',
+            audioDuration: 0,
+            reactions: []
+          };
+        })
+      );
+
+      setEmojiPickerMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
+      setSeenModalData((prev) => {
+        if (!prev?.message?._id || String(prev.message._id) !== targetId || isAdminViewer) {
+          return prev;
+        }
+        return {
+          ...prev,
+          message: { ...prev.message, isDeleted: true, content: '', fileUrl: '', audioUrl: '' }
+        };
+      });
+      if (!isAdminViewer) {
+        setPreviewImage((prev) => (prev?.messageId && String(prev.messageId) === targetId ? null : prev));
+      }
+    },
+    [user?.isAdmin]
+  );
+
   // Listen for real-time deleted messages / photos
   useEffect(() => {
-    const unsubscribe = onMessageDeleted(({ roomId: evtRoomId, messageId }) => {
+    const unsubscribe = onMessageDeleted(({ roomId: evtRoomId, messageId, deletedAt, deletedBy }) => {
       if (evtRoomId !== roomId || !messageId) return;
-      const targetId = String(messageId);
-      setMessages((prev) => prev.filter((m) => String(m._id) !== targetId));
-      setPreviewImage((prev) => (prev?.messageId && String(prev.messageId) === targetId ? null : prev));
-      setEmojiPickerMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
-      setSeenModalData((prev) => (prev?.message?._id && String(prev.message._id) === targetId ? null : prev));
+      applySoftDeleteToState({ messageId, deletedAt, deletedBy });
     });
 
     return unsubscribe;
-  }, [roomId, onMessageDeleted]);
+  }, [roomId, onMessageDeleted, applySoftDeleteToState]);
 
   // Listen for real-time read receipts ("Seen by")
   useEffect(() => {
@@ -504,17 +548,28 @@ const ChatRoom = () => {
     reactToMessage(roomId, messageId, emoji, user._id);
   };
 
+  const handleDeleteMessage = useCallback(
+    async (messageId) => {
+      if (!messageId || String(messageId).startsWith('tmp-')) return;
+      const res = await axios.delete(`${API_URL}/messages/${messageId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      applySoftDeleteToState({
+        messageId,
+        deletedAt: res.data?.deletedAt,
+        deletedBy: res.data?.deletedBy
+      });
+    },
+    [token, applySoftDeleteToState]
+  );
+
   const handleDeletePreviewImage = async () => {
     const messageId = previewImage?.messageId;
     if (!messageId || !previewImage?.canDelete || deletingImage) return;
     setDeletingImage(true);
     setDeleteImageError('');
     try {
-      await axios.delete(`${API_URL}/messages/${messageId}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const targetId = String(messageId);
-      setMessages((prev) => prev.filter((m) => String(m._id) !== targetId));
+      await handleDeleteMessage(messageId);
       setPreviewImage(null);
       setConfirmDeleteImage(false);
     } catch (error) {
@@ -973,6 +1028,7 @@ const ChatRoom = () => {
               onPendingMentionConsumed={handleConsumePendingMention}
               onSendMessage={handleSendMessage}
               onReact={handleReact}
+              onDeleteMessage={handleDeleteMessage}
               onViewProfile={setPreviewProfile}
               onViewSeenBy={setSeenModalData}
               onViewImage={handleOpenPhotoPreview}
@@ -1154,11 +1210,14 @@ const ChatRoom = () => {
                 ✕
               </button>
             </div>
-            {(seenModalData.message?.content ||
+            {(seenModalData.message?.isDeleted ||
+              seenModalData.message?.content ||
               seenModalData.message?.fileUrl ||
               seenModalData.message?.audioUrl) && (
               <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-xs text-gray-600 truncate">
-                {seenModalData.message?.content
+                {seenModalData.message?.isDeleted && !user?.isAdmin
+                  ? '🚫 This message was deleted'
+                  : seenModalData.message?.content
                   ? `“${seenModalData.message.content}”`
                   : seenModalData.message?.audioUrl
                   ? '🎤 Voice message'

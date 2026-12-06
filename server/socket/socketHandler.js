@@ -580,6 +580,9 @@ const socketHandler = (io) => {
 
         const message = await Message.findById(messageId);
         if (!message) return;
+        if (message.isDeleted) {
+          return socket.emit('error', 'Cannot react to a deleted message');
+        }
 
         let reactionIndex = message.reactions.findIndex(r => r.emoji === normalizedEmoji);
 
@@ -658,6 +661,7 @@ const socketHandler = (io) => {
           _id: { $in: validIds },
           room: roomId,
           isBot: { $ne: true },
+          isDeleted: { $ne: true },
           sender: { $ne: userId },
           'seenBy.user': { $ne: userId }
         })

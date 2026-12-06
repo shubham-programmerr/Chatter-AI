@@ -19,6 +19,9 @@ router.post('/:messageId/react', authMiddleware, async (req, res) => {
     if (!message) {
       return res.status(404).json({ error: 'Message not found' });
     }
+    if (message.isDeleted) {
+      return res.status(400).json({ error: 'Cannot react to a deleted message' });
+    }
 
     // Find if this emoji reaction already exists
     let reactionIndex = message.reactions.findIndex(r => r.emoji === emoji);
@@ -68,6 +71,9 @@ router.get('/:messageId/reactions', async (req, res) => {
     if (!message) {
       return res.status(404).json({ error: 'Message not found' });
     }
+    if (message.isDeleted) {
+      return res.json([]);
+    }
 
     res.json(message.reactions);
   } catch (err) {
@@ -85,6 +91,9 @@ router.delete('/:messageId/react/:emoji', authMiddleware, async (req, res) => {
     const message = await Message.findById(messageId);
     if (!message) {
       return res.status(404).json({ error: 'Message not found' });
+    }
+    if (message.isDeleted) {
+      return res.status(400).json({ error: 'Cannot react to a deleted message' });
     }
 
     // Find reaction

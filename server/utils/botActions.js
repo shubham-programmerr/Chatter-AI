@@ -197,6 +197,7 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
         const latestBotMsg = await Message.findOne({
           room: room._id,
           isBot: true,
+          isDeleted: { $ne: true },
           senderUsername: { $ne: 'System' }
         })
           .sort({ createdAt: -1 })
@@ -310,7 +311,7 @@ const executeRoomCommand = async ({ command, room, userId, detectMaliciousInput 
 
       const [roomWithMemory, recentMessages] = await Promise.all([
         Room.findById(room._id).select('+botMemory').lean(),
-        Message.find({ room: room._id, senderUsername: { $ne: 'System' } })
+        Message.find({ room: room._id, isDeleted: { $ne: true }, senderUsername: { $ne: 'System' } })
           .populate('sender', 'username')
           .sort({ createdAt: -1 })
           .limit(60)

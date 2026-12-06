@@ -39,7 +39,7 @@ const getConversationMemory = async (roomId, limit = DEFAULT_HISTORY_LIMIT, excl
   try {
     console.log('💾 Fetching conversation memory for room:', roomId);
 
-    const messages = await Message.find({ room: roomId, senderUsername: { $ne: 'System' } })
+    const messages = await Message.find({ room: roomId, isDeleted: { $ne: true }, senderUsername: { $ne: 'System' } })
       .populate('sender', 'username')
       .sort({ createdAt: -1 })
       .limit(limit + 1)
@@ -110,6 +110,7 @@ const searchOlderRoomMessages = async (roomId, query, excludeIds = [], limit = 5
 
     const filter = {
       room: roomId,
+      isDeleted: { $ne: true },
       senderUsername: { $ne: 'System' },
       content: { $regex: keywordRegex }
     };
@@ -213,7 +214,7 @@ const consolidateRoomMemory = async ({ roomId, generateCompletion, force = false
     const room = await Room.findById(roomId).select('+botMemory name').lean();
     if (!room) return false;
 
-    const totalMessages = await Message.countDocuments({ room: roomId });
+    const totalMessages = await Message.countDocuments({ room: roomId, isDeleted: { $ne: true } });
     const existingSummary = room.botMemory?.summary || '';
     const syncedCount = room.botMemory?.lastSyncedCount || 0;
     const delta = totalMessages - syncedCount;
@@ -225,7 +226,7 @@ const consolidateRoomMemory = async ({ roomId, generateCompletion, force = false
     if (!shouldRun) return false;
 
     const [recentMessages, existingFacts] = await Promise.all([
-      Message.find({ room: roomId, senderUsername: { $ne: 'System' } })
+      Message.find({ room: roomId, isDeleted: { $ne: true }, senderUsername: { $ne: 'System' } })
         .populate('sender', 'username')
         .sort({ createdAt: -1 })
         .limit(existingSummary ? 24 : 50)

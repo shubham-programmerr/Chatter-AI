@@ -58,6 +58,7 @@ const ChatWindow = ({
   onPendingMentionConsumed,
   onSendMessage,
   onReact,
+  onDeleteMessage,
   onViewProfile,
   onViewSeenBy,
   onViewImage,
@@ -619,6 +620,7 @@ const ChatWindow = ({
                   key={msg.clientMsgId || msg._id}
                   message={msg}
                   isCurrentUser={msg.sender?._id === currentUser?._id}
+                  isAdminView={Boolean(currentUser?.isAdmin)}
                   isBot={msg.isBot}
                   currentUsername={currentUser?.username}
                   knownMentionNames={knownMentionNames}
@@ -626,6 +628,7 @@ const ChatWindow = ({
                   isGroupedWithPrev={isSameConsecutiveGroup(prevMsg, msg)}
                   isGroupedWithNext={isSameConsecutiveGroup(msg, nextMsg)}
                   onReact={onReact}
+                  onDelete={onDeleteMessage}
                   onViewProfile={onViewProfile}
                   onViewSeenBy={onViewSeenBy}
                   onViewImage={onViewImage}

@@ -38,14 +38,20 @@ const renderMessageText = (segments, isCurrentUser) =>
     );
   });
 
-const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji, onMoreEmojis }) => (
+const ReactionPickerBar = ({
+  alignRight,
+  openBelow,
+  onSelectEmoji,
+  onMoreEmojis,
+  onRequestDelete
+}) => (
   <div
     onClick={(e) => e.stopPropagation()}
     className={`absolute ${openBelow ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${
       alignRight ? 'right-0' : 'left-0'
     } bg-white border border-gray-200 rounded-full px-1.5 py-1 shadow-xl flex items-center gap-0.5 z-50 w-max max-w-[calc(100vw-2rem)] overflow-x-auto animate-fadeIn`}
     role="toolbar"
-    aria-label="React with emoji"
+    aria-label="Message actions"
   >
     {QUICK_REACTION_EMOJIS.map((emoji) => (
       <button
@@ -69,6 +75,84 @@ const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji, onMoreEmojis 
         +
       </button>
     )}
+    {onRequestDelete && (
+      <>
+        <span className="h-5 w-px bg-gray-200 mx-0.5 flex-shrink-0" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={onRequestDelete}
+          className="w-7 h-7 rounded-full bg-red-50 hover:bg-red-100 text-red-600 text-sm leading-none flex items-center justify-center flex-shrink-0 transition"
+          title="Delete message"
+          aria-label="Delete message"
+        >
+          🗑️
+        </button>
+      </>
+    )}
+  </div>
+);
+
+const DeleteConfirmPopover = ({
+  alignRight,
+  openBelow,
+  deleting,
+  error,
+  onCancel,
+  onConfirm
+}) => (
+  <div
+    onClick={(e) => e.stopPropagation()}
+    className={`absolute ${openBelow ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${
+      alignRight ? 'right-0' : 'left-0'
+    } bg-white border border-red-200 rounded-2xl px-3 py-2 shadow-xl flex items-center gap-2 z-50 w-max max-w-[calc(100vw-2rem)] animate-fadeIn`}
+    role="alertdialog"
+    aria-label="Confirm message deletion"
+  >
+    <span className="text-xs font-semibold text-red-700 whitespace-nowrap">
+      {error || 'Delete message?'}
+    </span>
+    <button
+      type="button"
+      disabled={deleting}
+      onClick={onCancel}
+      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition disabled:opacity-50"
+    >
+      Cancel
+    </button>
+    <button
+      type="button"
+      disabled={deleting}
+      onClick={onConfirm}
+      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white transition disabled:opacity-50"
+    >
+      {deleting ? 'Deleting...' : 'Delete'}
+    </button>
+  </div>
+);
+
+const DeletedMessagePlaceholder = ({ isCurrentUser, isBot }) => (
+  <div
+    className={`px-3.5 py-2 rounded-2xl border text-sm italic select-none flex items-center gap-1.5 w-fit max-w-full ${
+      isCurrentUser
+        ? 'bg-blue-50/80 text-blue-700/80 border-blue-200 rounded-br-none'
+        : isBot
+        ? 'bg-gray-100/90 text-gray-500 border-gray-200 rounded-tl-sm'
+        : 'bg-gray-100/90 text-gray-500 border-gray-200 rounded-bl-none'
+    }`}
+  >
+    <span aria-hidden="true">🚫</span>
+    <span>This message was deleted</span>
+  </div>
+);
+
+const AdminDeletedBanner = ({ deletedBy, isCurrentUser }) => (
+  <div
+    className={`inline-flex items-center gap-1 text-[11px] font-semibold mb-1 px-2 py-0.5 rounded-full w-fit ${
+      isCurrentUser ? 'bg-white/20 text-white' : 'bg-red-100 text-red-700'
+    }`}
+  >
+    <span aria-hidden="true">🗑️</span>
+    <span>Deleted{deletedBy?.username ? ` by ${deletedBy.username}` : ''}</span>
   </div>
 );
 
@@ -187,6 +271,7 @@ const MessagePhoto = ({ fileUrl, caption, hasCaption, onOpen }) => {
 const MessageBubble = ({
   message,
   isCurrentUser,
+  isAdminView = false,
   isBot,
   currentUsername = '',
   knownMentionNames = [],
@@ -194,12 +279,16 @@ const MessageBubble = ({
   isGroupedWithPrev = false,
   isGroupedWithNext = false,
   onReact,
+  onDelete,
   onViewProfile,
   onViewSeenBy,
   onViewImage,
   onOpenEmojiPicker
 }) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [openPickerBelow, setOpenPickerBelow] = useState(false);
   const bubbleAnchorRef = useRef(null);
 
@@ -208,20 +297,35 @@ const MessageBubble = ({
     [message.content, knownMentionNames, currentUsername]
   );
   const mentionsMe = !isCurrentUser && segments.some((seg) => seg.isMention && seg.isSelf);
-  const canReact = !String(message._id || '').startsWith('tmp-');
+  const isPending = String(message._id || '').startsWith('tmp-');
+  const isDeleted = Boolean(message.isDeleted);
+  const showDeletedPlaceholder = isDeleted && !isAdminView;
+  const showAdminDeletedBanner = isDeleted && isAdminView;
+  const canReact = !isPending && !isDeleted;
+  const canDelete = Boolean(
+    !isPending && !isDeleted && onDelete && (isCurrentUser || isAdminView) && message.senderUsername !== 'System'
+  );
 
   useEffect(() => {
-    if (!showReactionPicker) return undefined;
+    if (!showReactionPicker && !confirmDeleteOpen) return undefined;
 
     const handleOutsidePointer = (event) => {
       if (!bubbleAnchorRef.current?.contains(event.target)) {
         setShowReactionPicker(false);
+        if (!deleting) {
+          setConfirmDeleteOpen(false);
+          setDeleteError('');
+        }
       }
     };
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         setShowReactionPicker(false);
+        if (!deleting) {
+          setConfirmDeleteOpen(false);
+          setDeleteError('');
+        }
       }
     };
 
@@ -231,18 +335,50 @@ const MessageBubble = ({
       document.removeEventListener('pointerdown', handleOutsidePointer);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showReactionPicker]);
+  }, [showReactionPicker, confirmDeleteOpen, deleting]);
+
+  const computePopoverPlacement = () => {
+    if (bubbleAnchorRef.current) {
+      const rect = bubbleAnchorRef.current.getBoundingClientRect();
+      setOpenPickerBelow(rect.top < 120);
+    }
+  };
 
   const handleToggleBubbleReaction = () => {
     if (!canReact) return;
     if (typeof window !== 'undefined' && window.getSelection?.()?.toString()?.trim()) {
       return;
     }
-    if (!showReactionPicker && bubbleAnchorRef.current) {
-      const rect = bubbleAnchorRef.current.getBoundingClientRect();
-      setOpenPickerBelow(rect.top < 120);
+    if (!showReactionPicker) {
+      computePopoverPlacement();
     }
+    setConfirmDeleteOpen(false);
+    setDeleteError('');
     setShowReactionPicker((prev) => !prev);
+  };
+
+  const handleOpenDeleteConfirm = (e) => {
+    e?.stopPropagation?.();
+    if (!canDelete) return;
+    computePopoverPlacement();
+    setShowReactionPicker(false);
+    setDeleteError('');
+    setConfirmDeleteOpen(true);
+  };
+
+  const handleConfirmDelete = async (e) => {
+    e?.stopPropagation?.();
+    if (!canDelete || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await onDelete(message._id);
+      setConfirmDeleteOpen(false);
+    } catch (err) {
+      setDeleteError(err?.response?.data?.error || err?.message || 'Failed to delete');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleReaction = (emoji) => {
@@ -263,7 +399,7 @@ const MessageBubble = ({
   const hasMedia = hasPhoto || hasVoice;
   const hasText = Boolean(typeof message.content === 'string' && message.content.trim().length > 0);
   const bubblePaddingClass =
-    hasPhoto && !hasText && !hasVoice
+    hasPhoto && !hasText && !hasVoice && !showAdminDeletedBanner
       ? 'p-1.5'
       : hasPhoto
       ? 'p-1.5 pb-2'
@@ -277,7 +413,7 @@ const MessageBubble = ({
       caption: message.content || '',
       senderName: isBot ? 'Rivo' : senderName,
       createdAt: message.createdAt,
-      canDelete: Boolean(isCurrentUser && !String(message._id || '').startsWith('tmp-'))
+      canDelete
     });
 
   if (isBot) {
@@ -295,49 +431,87 @@ const MessageBubble = ({
             {!isGroupedWithPrev && (
               <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">Rivo</p>
             )}
-            <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
-              <div
-                onClick={handleToggleBubbleReaction}
-                className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 ${bubblePaddingClass} rounded-2xl rounded-tl-sm shadow-sm border transition ${
-                  canReact ? 'cursor-pointer active:scale-[0.98]' : ''
-                } ${
-                  showReactionPicker
-                    ? 'ring-2 ring-purple-300 border-purple-300'
-                    : mentionsMe
-                    ? 'border-amber-300 ring-1 ring-amber-200'
-                    : 'border-purple-100'
-                }`}
-                title={canReact ? 'Tap to react with emoji' : undefined}
-              >
-                <MessagePhoto
-                  fileUrl={message.fileUrl}
-                  caption={message.content}
-                  hasCaption={hasText}
-                  onOpen={openPhotoPreview}
-                />
-                {hasText && (
-                  <p className={`break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed ${hasPhoto ? 'px-2' : ''}`}>
-                    {renderMessageText(segments, false)}
-                  </p>
-                )}
-              </div>
-              {showReactionPicker && (
-                <ReactionPickerBar
+            {showDeletedPlaceholder ? (
+              <DeletedMessagePlaceholder isCurrentUser={false} isBot />
+            ) : (
+              <>
+                <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
+                  <div
+                    onClick={handleToggleBubbleReaction}
+                    className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 ${bubblePaddingClass} rounded-2xl rounded-tl-sm shadow-sm transition ${
+                      canReact ? 'cursor-pointer active:scale-[0.98]' : ''
+                    } ${
+                      showAdminDeletedBanner
+                        ? 'border-2 border-dashed border-red-300 opacity-90'
+                        : showReactionPicker
+                        ? 'border ring-2 ring-purple-300 border-purple-300'
+                        : mentionsMe
+                        ? 'border border-amber-300 ring-1 ring-amber-200'
+                        : 'border border-purple-100'
+                    }`}
+                    title={canReact ? 'Tap to react with emoji' : undefined}
+                  >
+                    {showAdminDeletedBanner && (
+                      <AdminDeletedBanner deletedBy={message.deletedBy} isCurrentUser={false} />
+                    )}
+                    <MessagePhoto
+                      fileUrl={message.fileUrl}
+                      caption={message.content}
+                      hasCaption={hasText}
+                      onOpen={openPhotoPreview}
+                    />
+                    {hasText && (
+                      <p className={`break-words whitespace-pre-wrap text-[17px] md:text-base leading-relaxed ${hasPhoto ? 'px-2' : ''}`}>
+                        {renderMessageText(segments, false)}
+                      </p>
+                    )}
+                  </div>
+                  {showReactionPicker && (
+                    <ReactionPickerBar
+                      alignRight={false}
+                      openBelow={openPickerBelow}
+                      onSelectEmoji={handleReaction}
+                      onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
+                      onRequestDelete={canDelete ? handleOpenDeleteConfirm : undefined}
+                    />
+                  )}
+                  {confirmDeleteOpen && (
+                    <DeleteConfirmPopover
+                      alignRight={false}
+                      openBelow={openPickerBelow}
+                      deleting={deleting}
+                      error={deleteError}
+                      onCancel={() => {
+                        setConfirmDeleteOpen(false);
+                        setDeleteError('');
+                      }}
+                      onConfirm={handleConfirmDelete}
+                    />
+                  )}
+                </div>
+                <ReactionBadges
+                  reactions={message.reactions}
                   alignRight={false}
-                  openBelow={openPickerBelow}
                   onSelectEmoji={handleReaction}
-                  onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
                 />
+              </>
+            )}
+            <div className="flex items-center gap-1.5 mt-0.5 leading-none">
+              <span className="text-xs text-gray-400">
+                {formatTime(message.createdAt)}
+              </span>
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={handleOpenDeleteConfirm}
+                  className="text-xs text-gray-400 hover:text-red-600 transition px-1 py-0.5 rounded-full hover:bg-red-50 opacity-60 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100"
+                  title="Delete message"
+                  aria-label="Delete message"
+                >
+                  🗑️
+                </button>
               )}
             </div>
-            <ReactionBadges
-              reactions={message.reactions}
-              alignRight={false}
-              onSelectEmoji={handleReaction}
-            />
-            <span className="text-xs text-gray-400 mt-0.5 leading-none">
-              {formatTime(message.createdAt)}
-            </span>
           </div>
         </div>
       </div>
@@ -374,64 +548,93 @@ const MessageBubble = ({
               {message.sender?.username || 'Unknown'}
             </p>
           )}
-          <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
-            <div
-              onClick={handleToggleBubbleReaction}
-              className={`${bubblePaddingClass} rounded-2xl shadow-sm text-[17px] md:text-base max-w-full transition ${
-                canReact ? 'cursor-pointer active:scale-[0.98]' : ''
-              } ${
-                isCurrentUser
-                  ? `bg-gradient-to-br from-blue-500 to-blue-600 text-white rounded-br-none ${
-                      showReactionPicker ? 'ring-2 ring-blue-300' : ''
-                    }`
-                  : showReactionPicker
-                  ? 'bg-blue-50/70 text-gray-900 rounded-bl-none border border-blue-300 ring-2 ring-blue-200'
-                  : mentionsMe
-                  ? 'bg-amber-50/70 text-gray-900 rounded-bl-none border border-amber-300 ring-1 ring-amber-200'
-                  : 'bg-white text-gray-900 rounded-bl-none border border-gray-200'
-              }`}
-              title={canReact ? 'Tap to react with emoji' : undefined}
-            >
-              <MessagePhoto
-                fileUrl={message.fileUrl}
-                caption={message.content}
-                hasCaption={hasText}
-                onOpen={openPhotoPreview}
-              />
-              {hasVoice && (
-                <div className={`${hasPhoto ? 'px-1.5 mt-1' : ''} ${hasText ? 'mb-1.5' : ''}`}>
-                  <VoiceMessagePlayer
-                    src={message.audioUrl}
-                    duration={message.audioDuration}
-                    variant={isCurrentUser ? 'sent' : 'received'}
+          {showDeletedPlaceholder ? (
+            <DeletedMessagePlaceholder isCurrentUser={isCurrentUser} isBot={false} />
+          ) : (
+            <>
+              <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
+                <div
+                  onClick={handleToggleBubbleReaction}
+                  className={`${bubblePaddingClass} rounded-2xl shadow-sm text-[17px] md:text-base max-w-full transition ${
+                    canReact ? 'cursor-pointer active:scale-[0.98]' : ''
+                  } ${
+                    isCurrentUser
+                      ? `bg-gradient-to-br from-blue-500 to-blue-600 text-white rounded-br-none ${
+                          showAdminDeletedBanner
+                            ? 'ring-2 ring-red-400 opacity-90'
+                            : showReactionPicker
+                            ? 'ring-2 ring-blue-300'
+                            : ''
+                        }`
+                      : showAdminDeletedBanner
+                      ? 'bg-red-50/40 text-gray-900 rounded-bl-none border-2 border-dashed border-red-300 opacity-90'
+                      : showReactionPicker
+                      ? 'bg-blue-50/70 text-gray-900 rounded-bl-none border border-blue-300 ring-2 ring-blue-200'
+                      : mentionsMe
+                      ? 'bg-amber-50/70 text-gray-900 rounded-bl-none border border-amber-300 ring-1 ring-amber-200'
+                      : 'bg-white text-gray-900 rounded-bl-none border border-gray-200'
+                  }`}
+                  title={canReact ? 'Tap to react with emoji' : undefined}
+                >
+                  {showAdminDeletedBanner && (
+                    <AdminDeletedBanner deletedBy={message.deletedBy} isCurrentUser={isCurrentUser} />
+                  )}
+                  <MessagePhoto
+                    fileUrl={message.fileUrl}
+                    caption={message.content}
+                    hasCaption={hasText}
+                    onOpen={openPhotoPreview}
                   />
+                  {hasVoice && (
+                    <div className={`${hasPhoto ? 'px-1.5 mt-1' : ''} ${hasText ? 'mb-1.5' : ''}`}>
+                      <VoiceMessagePlayer
+                        src={message.audioUrl}
+                        duration={message.audioDuration}
+                        variant={isCurrentUser ? 'sent' : 'received'}
+                      />
+                    </div>
+                  )}
+                  {hasText && (
+                    <p className={`break-words whitespace-pre-wrap leading-relaxed ${hasPhoto ? 'px-2' : ''}`}>
+                      {renderMessageText(segments, isCurrentUser)}
+                    </p>
+                  )}
                 </div>
-              )}
-              {hasText && (
-                <p className={`break-words whitespace-pre-wrap leading-relaxed ${hasPhoto ? 'px-2' : ''}`}>
-                  {renderMessageText(segments, isCurrentUser)}
-                </p>
-              )}
-            </div>
-            {showReactionPicker && (
-              <ReactionPickerBar
+                {showReactionPicker && (
+                  <ReactionPickerBar
+                    alignRight={isCurrentUser}
+                    openBelow={openPickerBelow}
+                    onSelectEmoji={handleReaction}
+                    onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
+                    onRequestDelete={canDelete ? handleOpenDeleteConfirm : undefined}
+                  />
+                )}
+                {confirmDeleteOpen && (
+                  <DeleteConfirmPopover
+                    alignRight={isCurrentUser}
+                    openBelow={openPickerBelow}
+                    deleting={deleting}
+                    error={deleteError}
+                    onCancel={() => {
+                      setConfirmDeleteOpen(false);
+                      setDeleteError('');
+                    }}
+                    onConfirm={handleConfirmDelete}
+                  />
+                )}
+              </div>
+              <ReactionBadges
+                reactions={message.reactions}
                 alignRight={isCurrentUser}
-                openBelow={openPickerBelow}
                 onSelectEmoji={handleReaction}
-                onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
               />
-            )}
-          </div>
-          <ReactionBadges
-            reactions={message.reactions}
-            alignRight={isCurrentUser}
-            onSelectEmoji={handleReaction}
-          />
+            </>
+          )}
           <div className="flex items-center gap-1.5 mt-0.5 leading-none">
             <span className="text-xs text-gray-400">
               {formatTime(message.createdAt)}
             </span>
-            {hasMedia && canReact && (
+            {!showDeletedPlaceholder && hasMedia && canReact && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -443,6 +646,17 @@ const MessageBubble = ({
                 aria-label={hasVoice && !hasPhoto ? 'React to voice message' : 'React to media'}
               >
                 ☺
+              </button>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                onClick={handleOpenDeleteConfirm}
+                className="text-xs text-gray-400 hover:text-red-600 transition px-1 py-0.5 rounded-full hover:bg-red-50 opacity-60 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100"
+                title="Delete message"
+                aria-label="Delete message"
+              >
+                🗑️
               </button>
             )}
           </div>
