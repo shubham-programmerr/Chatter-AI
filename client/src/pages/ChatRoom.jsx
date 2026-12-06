@@ -1100,12 +1100,12 @@ const ChatRoom = () => {
                     setSidebarOpen((prev) => !prev);
                   }
                 }}
-                className="flex items-center justify-center gap-1 min-w-[36px] h-9 px-1.5 md:w-auto md:min-w-[68px] md:px-3 rounded-lg bg-gradient-to-r from-emerald-100 to-teal-100 hover:from-emerald-200 hover:to-teal-200 md:hover:from-emerald-100 md:hover:to-teal-100 border border-emerald-300 transition font-medium text-emerald-800 text-xs leading-none flex-shrink-0 md:cursor-default"
+                className="flex items-center justify-center gap-1.5 h-9 px-1 text-gray-700 hover:text-gray-900 md:hover:text-gray-700 transition font-semibold leading-none flex-shrink-0 md:cursor-default"
                 title="Room members"
                 aria-label={`${Math.max(room.users?.length || 0, enrichedOnlineUsers.filter((u) => u.isOnline).length)} room members`}
               >
-                <span className="text-sm md:text-base leading-none">👥</span>
-                <span className="text-xs font-semibold tabular-nums">
+                <span className="text-xl leading-none">👥</span>
+                <span className="text-base md:text-lg font-bold tabular-nums leading-none">
                   {Math.max(room.users?.length || 0, enrichedOnlineUsers.filter((u) => u.isOnline).length)}
                 </span>
               </button>
