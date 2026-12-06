@@ -18,7 +18,7 @@ const RoomList = ({ rooms, currentRoomId, onJoinRoom }) => {
 
   const canJoinRoom = (room) => {
     // Public rooms and password-protected private rooms are joinable
-    if (!room.isPrivate || room.passwordProtected || user?.isAdmin) return true;
+    if (!room.isPrivate || room.passwordProtected || user?.isAdmin || room.isMember) return true;
 
     const isOwner = room.owner?._id === user?._id || room.owner?.toString?.() === user?._id;
     const isMember = Array.isArray(room.users) && room.users.some((u) => (u._id || u)?.toString?.() === user?._id);

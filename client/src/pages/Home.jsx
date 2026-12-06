@@ -6,6 +6,7 @@ import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl } from '../utils/avatar';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import RoomPasswordModal from '../components/Common/RoomPasswordModal';
+import { getCachedHomeRooms, setCachedHomeRooms } from '../utils/roomCache';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -32,7 +33,7 @@ const Home = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalRooms, setTotalRooms] = useState(0);
-  const [isLoadingRooms, setIsLoadingRooms] = useState(false);
+  const [isLoadingRooms, setIsLoadingRooms] = useState(true);
 
   useEffect(() => {
     if (!loading && !token) {
@@ -42,13 +43,27 @@ const Home = () => {
 
   useEffect(() => {
     if (token) {
-      fetchRooms();
+      const cached = getCachedHomeRooms(user?._id, 1);
+      if (cached && Array.isArray(cached.rooms) && cached.rooms.length > 0) {
+        setRooms(cached.rooms);
+        if (cached.pagination) {
+          setCurrentPage(cached.pagination.page || 1);
+          setTotalPages(cached.pagination.pages || 1);
+          setTotalRooms(cached.pagination.total || cached.rooms.length);
+        }
+        setIsLoadingRooms(false);
+        fetchRooms(1, { background: true });
+      } else {
+        fetchRooms(1);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [token, user?._id]);
 
-  const fetchRooms = async (page = 1) => {
-    setIsLoadingRooms(true);
+  const fetchRooms = async (page = 1, { background = false } = {}) => {
+    if (!background) {
+      setIsLoadingRooms(true);
+    }
     try {
       const response = await axios.get(`${API_URL}/rooms?page=${page}&limit=15`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -58,9 +73,12 @@ const Home = () => {
       setCurrentPage(pagination.page);
       setTotalPages(pagination.pages);
       setTotalRooms(pagination.total);
+      setCachedHomeRooms(user?._id, pagination.page, { rooms: roomsData, pagination });
     } catch (err) {
       console.error('Failed to fetch rooms', err);
-      setError('Failed to load rooms');
+      if (!background) {
+        setError('Failed to load rooms');
+      }
     } finally {
       setIsLoadingRooms(false);
     }
@@ -119,32 +137,39 @@ const Home = () => {
   };
 
   const submitJoinRoom = async (roomId, password = '') => {
-    await axios.post(
+    const response = await axios.post(
       `${API_URL}/rooms/${roomId}/join`,
       { password },
       {
         headers: { Authorization: `Bearer ${token}` }
       }
     );
-    navigate(`/chat/${roomId}`);
+    navigate(`/chat/${roomId}`, { state: { preloadedRoom: response.data } });
   };
 
-  const handleJoinRoom = async (roomId, passwordProtected = false, roomTitle = '') => {
+  const handleJoinRoom = async (room) => {
+    if (!room?._id) return;
     try {
       setError('');
 
       // If room is password protected, open the in-page password prompt unless admin
-      if (passwordProtected && !user?.isAdmin) {
+      if (room.passwordProtected && !user?.isAdmin) {
         setPasswordModal({
-          roomId,
-          roomName: roomTitle,
+          roomId: room._id,
+          roomName: room.name || '',
           error: '',
           submitting: false
         });
         return;
       }
 
-      await submitJoinRoom(roomId, '');
+      // Public rooms enter ChatRoom immediately; Socket.IO joinRoom handles membership cleanly
+      if (!room.isPrivate && !room.isPersonal) {
+        navigate(`/chat/${room._id}`, { state: { preloadedRoom: room } });
+        return;
+      }
+
+      await submitJoinRoom(room._id, '');
     } catch (err) {
       const errorMsg = err.response?.data?.error || 'Failed to join room';
 
@@ -436,7 +461,24 @@ const Home = () => {
               </h2>
             </div>
 
-            {rooms.length === 0 ? (
+            {isLoadingRooms && rooms.length === 0 ? (
+              <div className="space-y-3 md:space-y-4">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className="bg-white rounded-2xl shadow-md border border-gray-200 p-4 md:p-6 animate-pulse"
+                  >
+                    <div className="h-5 bg-gray-200 rounded w-1/3 mb-2.5" />
+                    <div className="h-3.5 bg-gray-100 rounded w-1/4 mb-3" />
+                    <div className="h-3.5 bg-gray-100 rounded w-2/3 mb-4" />
+                    <div className="flex items-center justify-between pt-3 border-t border-gray-100">
+                      <div className="h-4 bg-gray-100 rounded w-24" />
+                      <div className="h-8 bg-blue-100 rounded-lg w-20" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : rooms.length === 0 ? (
               <div className="bg-white rounded-2xl shadow-lg p-8 md:p-12 text-center border border-gray-200">
                 <div className="text-5xl md:text-6xl mb-4">📭</div>
                 <p className="text-gray-600 text-base md:text-lg mb-4">No rooms available yet.</p>
@@ -447,7 +489,12 @@ const Home = () => {
                 <div className="space-y-3 md:space-y-4">
                   {rooms.map((room) => {
                     const isOwner = room.owner?._id === user?._id || room.owner?.toString?.() === user?._id;
-                    const isMember = room.users.some((u) => u._id === user?._id);
+                    const isMember = typeof room.isMember === 'boolean'
+                      ? room.isMember
+                      : Array.isArray(room.users) && room.users.some((u) => (u._id || u) === user?._id);
+                    const memberCount = typeof room.memberCount === 'number'
+                      ? room.memberCount
+                      : (room.users?.length || 0);
                     const canEnterDirectly = isOwner || isMember || user?.isAdmin;
                     const isLockedPrivate = room.isPrivate && !room.passwordProtected && !canEnterDirectly;
 
@@ -483,7 +530,7 @@ const Home = () => {
                             <div className="flex items-center gap-2">
                               <span className="text-lg">👥</span>
                               <span className="text-xs md:text-sm font-medium">
-                                {room.users.length} member{room.users.length !== 1 ? 's' : ''}
+                                {memberCount} member{memberCount !== 1 ? 's' : ''}
                               </span>
                             </div>
                             {room.isPrivate && !isMember && (
@@ -503,9 +550,9 @@ const Home = () => {
                           <button
                             onClick={() => {
                               if (canEnterDirectly) {
-                                navigate(`/chat/${room._id}`);
+                                navigate(`/chat/${room._id}`, { state: { preloadedRoom: room } });
                               } else {
-                                handleJoinRoom(room._id, room.passwordProtected, room.name);
+                                handleJoinRoom(room);
                               }
                             }}
                             disabled={isLockedPrivate}

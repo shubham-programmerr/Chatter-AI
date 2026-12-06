@@ -1,13 +1,30 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const Room = require('../models/Room');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
-const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers } = require('../utils/roomAccess');
+const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers, getAdminIdSet } = require('../utils/roomAccess');
 const { getMergedRoomUsers } = require('../utils/roomPresence');
+const { fetchCompactRoomMessages } = require('../utils/messageLoader');
 
 const ROOM_USER_FIELDS = 'username avatar profilePicture isOnline isAdmin';
+
+const buildRoomAccessDeniedPayload = (room) => {
+  const requiresPassword = Boolean(!room.isPersonal && room.passwordProtected);
+  return {
+    error: room.isPersonal
+      ? 'Access denied. This is a personal room.'
+      : requiresPassword
+      ? 'This room is password protected. Please enter the password to join.'
+      : 'Access denied. You must join this private room first.',
+    requiresPassword,
+    isPrivate: Boolean(room.isPrivate),
+    isPersonal: Boolean(room.isPersonal),
+    roomName: room.isPersonal ? undefined : room.name
+  };
+};
 
 const sanitizeRoomUsers = (roomDoc) => {
   if (!roomDoc) return roomDoc;
@@ -35,21 +52,26 @@ const isRoomOwnerOrAdmin = async (room, userId) => {
 // Get all rooms with pagination (requires auth; hides other users' personal rooms unless admin)
 router.get('/', authMiddleware, async (req, res) => {
   try {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 15;
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 15, 1), 50);
     const skip = (page - 1) * limit;
 
-    const requester = await User.findById(req.userId).select('isAdmin').lean();
-    const filter = requester?.isAdmin
+    const adminIds = await getAdminIdSet();
+    let isAdminRequester = adminIds.has(req.userId.toString());
+    if (!isAdminRequester && typeof User.find !== 'function') {
+      const requester = await User.findById(req.userId).select('isAdmin').lean();
+      isAdminRequester = Boolean(requester?.isAdmin);
+    }
+
+    const filter = isAdminRequester
       ? {}
       : { $or: [{ isPersonal: { $ne: true } }, { owner: req.userId }] };
 
-    // Fetch total count and paginated rooms in parallel
+    // Fetch count and lightweight paginated rooms in parallel (no heavy users population on list)
     const [total, rooms] = await Promise.all([
       Room.countDocuments(filter),
       Room.find(filter)
-        .select('-password')
-        .populate('users', 'username isOnline isAdmin')
+        .select('name description isPrivate isPersonal passwordProtected owner users createdAt')
         .populate('owner', 'username')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -57,8 +79,26 @@ router.get('/', authMiddleware, async (req, res) => {
         .lean()
     ]);
 
-    const visibleRooms = rooms.map(sanitizeRoomUsers);
-    console.log('⚡ Rooms fetched:', visibleRooms.length, 'Page:', page, 'Total:', total, 'Time: O(1) query');
+    const uidStr = req.userId.toString();
+    const visibleRooms = rooms.map((room) => {
+      const rawUsers = Array.isArray(room.users) ? room.users : [];
+      let memberCount = 0;
+      let isMember = false;
+      for (const u of rawUsers) {
+        const id = (u?._id || u)?.toString?.() || '';
+        if (!id || adminIds.has(id)) continue;
+        memberCount += 1;
+        if (id === uidStr) isMember = true;
+      }
+      const { users: _omitUsers, ...rest } = room;
+      return {
+        ...rest,
+        memberCount,
+        isMember,
+        users: isMember ? [{ _id: uidStr }] : []
+      };
+    });
+
     res.json({
       rooms: visibleRooms,
       pagination: {
@@ -74,33 +114,71 @@ router.get('/', authMiddleware, async (req, res) => {
   }
 });
 
+// Single round-trip room bootstrap (room metadata + presence + compact initial messages)
+router.get('/:id/bootstrap', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid room ID' });
+    }
+
+    const [room, requester] = await Promise.all([
+      Room.findById(req.params.id)
+        .select('-password -botMemory')
+        .populate('users', ROOM_USER_FIELDS)
+        .populate('owner', 'username')
+        .lean(),
+      User.findById(req.userId).select('isAdmin').lean()
+    ]);
+
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    const access = await checkRoomAccess(room, req.userId, requester);
+    if (!access.allowed) {
+      console.warn(`🚨 SECURITY: Unauthorized room bootstrap attempt by ${req.userId} to room ${room._id}`);
+      return res.status(403).json(buildRoomAccessDeniedPayload(room));
+    }
+
+    const [roomData, msgPayload] = await Promise.all([
+      serializeRoomWithLivePresence(req, room),
+      fetchCompactRoomMessages({
+        roomId: req.params.id,
+        limit: req.query.limit,
+        before: req.query.before,
+        isAdmin: access.isAdmin
+      })
+    ]);
+
+    res.json({
+      room: roomData,
+      messages: msgPayload.messages,
+      profiles: msgPayload.profiles,
+      hasMore: msgPayload.hasMore
+    });
+  } catch (error) {
+    console.error('❌ Bootstrap room error:', error);
+    res.status(500).json({ error: 'Failed to load chat room' });
+  }
+});
+
 // Get a specific room
 router.get('/:id', authMiddleware, async (req, res) => {
   try {
-    const room = await Room.findById(req.params.id)
-      .select('-password')
-      .populate('users', 'username avatar profilePicture isOnline isAdmin')
-      .populate('owner', 'username')
-      .lean();
+    const [room, requester] = await Promise.all([
+      Room.findById(req.params.id)
+        .select('-password -botMemory')
+        .populate('users', ROOM_USER_FIELDS)
+        .populate('owner', 'username')
+        .lean(),
+      User.findById(req.userId).select('isAdmin').lean()
+    ]);
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
     // SECURITY: IDOR Check - enforce personal and private room access rules
-    const access = await checkRoomAccess(room, req.userId);
+    const access = await checkRoomAccess(room, req.userId, requester);
     if (!access.allowed) {
       console.warn(`🚨 SECURITY: Unauthorized room access attempt by ${req.userId} to room ${room._id}`);
-      const requiresPassword = Boolean(!room.isPersonal && room.passwordProtected);
-      return res.status(403).json({
-        error: room.isPersonal
-          ? 'Access denied. This is a personal room.'
-          : requiresPassword
-          ? 'This room is password protected. Please enter the password to join.'
-          : 'Access denied. You must join this private room first.',
-        requiresPassword,
-        isPrivate: Boolean(room.isPrivate),
-        isPersonal: Boolean(room.isPersonal),
-        roomName: room.isPersonal ? undefined : room.name
-      });
+      return res.status(403).json(buildRoomAccessDeniedPayload(room));
     }
 
     res.json(await serializeRoomWithLivePresence(req, room));
@@ -171,82 +249,58 @@ router.post('/', authMiddleware, async (req, res) => {
 // Join a room
 router.post('/:id/join', authMiddleware, async (req, res) => {
   try {
-    console.log('📍 Join room attempt:', { roomId: req.params.id, userId: req.userId, hasPassword: !!req.body.password });
-
-    const room = await Room.findById(req.params.id)
-      .populate('users', ROOM_USER_FIELDS)
-      .populate('owner', 'username');
+    const [room, user] = await Promise.all([
+      Room.findById(req.params.id).select('-botMemory'),
+      User.findById(req.userId).select('isAdmin').lean()
+    ]);
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    console.log('🏠 Room found:', { name: room.name, isPrivate: room.isPrivate, passwordProtected: room.passwordProtected, ownerId: room.owner?._id });
-
-    // Check if user is the owner
-    const isOwner = room.owner && room.owner._id.toString() === req.userId;
-    
-    // Check if user is an admin
-    const user = await User.findById(req.userId);
-    const isAdmin = Boolean(user && user.isAdmin);
-    const isMember = room.users.some(u => u._id.toString() === req.userId);
-    
-    console.log('👤 Is owner?', isOwner, '| Is admin?', isAdmin, '| Is member?', isMember);
+    const isOwner = Boolean(room.owner && room.owner.toString() === req.userId);
+    const isAdmin = Boolean(user?.isAdmin);
+    const userExists = Array.isArray(room.users) && room.users.some((u) => u.toString() === req.userId);
 
     // Strict personal rooms: only owner and admins can enter
     if (room.isPersonal) {
       if (!isOwner && !isAdmin) {
-        console.log('🛡️ Personal room - owner/admin only');
         return res.status(403).json({ error: 'This is a personal room. Only the owner can enter.' });
       }
-    } else if (room.isPrivate) {
-      if (isOwner) {
-        console.log('✅ Owner can always join private room');
-      } else if (isAdmin) {
-        console.log('✅ Admin can always join private room stealthily');
-      } else if (isMember) {
-        console.log('✅ Existing member can re-enter private room without password');
-      } else if (room.passwordProtected) {
-        // Verify password
+    } else if (room.isPrivate && !isOwner && !isAdmin && !userExists) {
+      if (room.passwordProtected) {
         const { password } = req.body;
         if (!password) {
           return res.status(403).json({ error: 'This room is password protected. Please provide password.' });
         }
-
         const isPasswordCorrect = await verifyRoomPassword(password, room.password);
         if (!isPasswordCorrect) {
-          console.log('❌ Incorrect password');
           return res.status(403).json({ error: 'Incorrect password. Access denied.' });
         }
-        console.log('✅ Password verified');
       } else {
-        // Private room without password - owner only
-        console.log('🔒 Private room (no password) - owner only');
         return res.status(403).json({ error: 'This is a private room. Only the owner can join.' });
       }
     }
 
-    // Admins enter ALL rooms stealthily (never added to room.users; remove stale entry if present)
-    const isStealthAdmin = isAdmin;
-    const userExists = room.users.some(u => u._id.toString() === req.userId);
-    if (isStealthAdmin) {
+    let updatedRoom = room;
+    if (isAdmin) {
       if (userExists) {
-        room.users = room.users.filter(u => u._id.toString() !== req.userId);
-        await room.save();
+        updatedRoom = await Room.findByIdAndUpdate(
+          req.params.id,
+          { $pull: { users: req.userId } },
+          { returnDocument: 'after' }
+        ).select('-password -botMemory');
       }
-      console.log('🕵️ Stealth admin enter (no online/member visibility in any room)');
     } else if (!userExists) {
-      room.users.push(req.userId);
-      await room.save();
-      console.log('✅ User added to room');
-    } else {
-      console.log('ℹ️ User already in room');
+      updatedRoom = await Room.findByIdAndUpdate(
+        req.params.id,
+        { $addToSet: { users: req.userId } },
+        { returnDocument: 'after' }
+      ).select('-password -botMemory');
     }
 
-    // Re-populate after save
-    await room.populate('users', ROOM_USER_FIELDS);
-    await room.populate('owner', 'username');
-    console.log('✅ Room returned');
-    
-    const roomData = await serializeRoomWithLivePresence(req, room);
+    await updatedRoom.populate('users', ROOM_USER_FIELDS);
+    await updatedRoom.populate('owner', 'username');
+
+    const roomData = await serializeRoomWithLivePresence(req, updatedRoom);
     delete roomData.password;
     res.json(roomData);
   } catch (error) {

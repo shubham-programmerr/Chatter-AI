@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import useSocket from '../hooks/useSocket';
 import useVisualViewport from '../hooks/useVisualViewport';
@@ -14,6 +14,17 @@ import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl, sanitizeAvatarUrl } from '../utils/avatar';
 import { isBotTriggerMessage } from '../utils/mentions';
+import { getCachedChatState, setCachedChatState, clearCachedChatState } from '../utils/roomCache';
+
+const hydrateCompactMessages = (rawMessages = [], profiles = {}) =>
+  rawMessages.map((msg) => {
+    const senderId = msg.sender?._id;
+    if (!senderId || !profiles[senderId]) return msg;
+    return {
+      ...msg,
+      sender: { ...msg.sender, ...profiles[senderId] }
+    };
+  });
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -43,11 +54,15 @@ const ChatRoom = () => {
   const { roomId } = useParams();
   const { user, token } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const viewport = useVisualViewport({ lockBodyScroll: true });
   const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [hasMoreOlder, setHasMoreOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [syncingInitialMessages, setSyncingInitialMessages] = useState(false);
   const [typing, setTyping] = useState([]);
   const [loading, setLoading] = useState(true);
   const [togglingPrivacy, setTogglingPrivacy] = useState(false);
@@ -71,12 +86,17 @@ const ChatRoom = () => {
   const typingTimersRef = useRef({});
   const initialProfilesRef = useRef({});
   const activeRoomIdRef = useRef(roomId);
+  const preloadedRoomRef = useRef(null);
   const joinedRoomRef = useRef(null);
   const roomUsersSyncedRef = useRef(false);
   const lastJoinEmitAtRef = useRef(0);
   const branding = getCustomBranding(user?.email);
 
   activeRoomIdRef.current = roomId;
+  preloadedRoomRef.current =
+    location.state?.preloadedRoom && String(location.state.preloadedRoom._id) === String(roomId)
+      ? location.state.preloadedRoom
+      : null;
 
   useEffect(() => {
     document.title = branding.isCustom
@@ -116,58 +136,58 @@ const ChatRoom = () => {
     const requestedRoomId = roomId;
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const roomPromise = axios.get(`${API_URL}/rooms/${requestedRoomId}`, { headers });
-      const messagesPromise = axios.get(`${API_URL}/messages/room/${requestedRoomId}?compact=1`, { headers });
-      messagesPromise.catch(() => {});
-
-      const currentRoomRes = await roomPromise;
+      const response = await axios.get(`${API_URL}/rooms/${requestedRoomId}/bootstrap?limit=30`, { headers });
       if (activeRoomIdRef.current !== requestedRoomId) return;
+
+      const { room: fetchedRoom, messages: rawMessages = [], profiles = {}, hasMore = false } = response.data || {};
 
       setPasswordGate(null);
       setRoom((prev) => {
-        if (prev && prev._id === currentRoomRes.data?._id && roomUsersSyncedRef.current) {
-          return { ...currentRoomRes.data, users: prev.users };
+        if (prev && prev._id === fetchedRoom?._id && roomUsersSyncedRef.current) {
+          return { ...fetchedRoom, users: prev.users };
         }
-        return currentRoomRes.data;
+        return fetchedRoom;
       });
 
-      const messagesRes = await messagesPromise;
-      if (activeRoomIdRef.current !== requestedRoomId) return;
+      initialProfilesRef.current = profiles;
+      const hydrated = hydrateCompactMessages(rawMessages, profiles);
+      setMessages(hydrated);
+      setHasMoreOlder(Boolean(hasMore));
 
-      const data = messagesRes.data;
-      if (Array.isArray(data)) {
-        setMessages(data);
-      } else {
-        const profiles = data.profiles || {};
-        initialProfilesRef.current = profiles;
-        const hydrated = (data.messages || []).map((msg) => {
-          const senderId = msg.sender?._id;
-          if (!senderId || !profiles[senderId]) return msg;
-          return {
-            ...msg,
-            sender: { ...msg.sender, ...profiles[senderId] }
-          };
-        });
-        setMessages(hydrated);
-      }
+      setCachedChatState(user?._id, requestedRoomId, {
+        room: fetchedRoom,
+        messages: hydrated,
+        profiles,
+        hasMore: Boolean(hasMore)
+      });
 
+      setSyncingInitialMessages(false);
       setLoading(false);
     } catch (error) {
       if (activeRoomIdRef.current !== requestedRoomId) return;
       if (error.response?.status === 403 && error.response?.data?.requiresPassword) {
+        clearCachedChatState(user?._id, requestedRoomId);
+        setRoom(null);
+        setMessages([]);
         setPasswordGate({
           roomName: error.response.data.roomName || 'Private Room',
           error: '',
           submitting: false
         });
       } else {
+        if (error.response?.status === 403 || error.response?.status === 404) {
+          clearCachedChatState(user?._id, requestedRoomId);
+          setRoom(null);
+          setMessages([]);
+        }
         console.error('Failed to fetch data', error);
       }
+      setSyncingInitialMessages(false);
       setLoading(false);
     }
-  }, [roomId, token]);
+  }, [roomId, token, user?._id]);
 
-  // Fetch room details and messages in parallel
+  // Seed instant room UI from session cache or Home navigation state, then refresh live via single bootstrap request
   useEffect(() => {
     seenEmittedIdsRef.current = new Set();
     Object.values(typingTimersRef.current).forEach(clearTimeout);
@@ -175,14 +195,74 @@ const ChatRoom = () => {
     setTyping([]);
     roomUsersSyncedRef.current = false;
     setIsStealthSession(false);
-    setLoading(true);
-    setRoom(null);
     setPasswordGate(null);
     setPreviewImage(null);
     setEmojiPickerMessage(null);
     setSeenModalData(null);
+
+    const cached = getCachedChatState(user?._id, roomId);
+    const preloaded = preloadedRoomRef.current;
+
+    if (cached?.room) {
+      setRoom(cached.room);
+      if (Array.isArray(cached.messages)) {
+        initialProfilesRef.current = cached.profiles || {};
+        setMessages(cached.messages);
+        setHasMoreOlder(Boolean(cached.hasMore));
+        setSyncingInitialMessages(false);
+      } else {
+        setMessages([]);
+        setHasMoreOlder(false);
+        setSyncingInitialMessages(true);
+      }
+      setLoading(false);
+    } else if (preloaded) {
+      setRoom(preloaded);
+      setMessages([]);
+      setHasMoreOlder(false);
+      setSyncingInitialMessages(true);
+      setLoading(false);
+    } else {
+      setRoom(null);
+      setMessages([]);
+      setHasMoreOlder(false);
+      setSyncingInitialMessages(false);
+      setLoading(true);
+    }
+
     fetchData();
-  }, [fetchData]);
+  }, [fetchData, roomId, user?._id]);
+
+  const handleLoadOlderMessages = useCallback(async () => {
+    if (!roomId || !token || loadingOlder || !hasMoreOlder || messages.length === 0) return;
+    const oldest = messages[0];
+    if (!oldest?.createdAt) return;
+    const requestedRoomId = roomId;
+    setLoadingOlder(true);
+    try {
+      const res = await axios.get(
+        `${API_URL}/messages/room/${requestedRoomId}?compact=1&limit=30&before=${encodeURIComponent(oldest.createdAt)}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (activeRoomIdRef.current !== requestedRoomId) return;
+      const data = res.data || {};
+      const mergedProfiles = { ...initialProfilesRef.current, ...(data.profiles || {}) };
+      initialProfilesRef.current = mergedProfiles;
+      const olderHydrated = hydrateCompactMessages(data.messages || [], mergedProfiles);
+      setMessages((prev) => {
+        const existingIds = new Set(prev.map((m) => String(m._id || m.clientMsgId)));
+        const freshOlder = olderHydrated.filter((m) => !existingIds.has(String(m._id)));
+        return freshOlder.length > 0 ? [...freshOlder, ...prev] : prev;
+      });
+      setHasMoreOlder(Boolean(data.hasMore));
+    } catch (error) {
+      console.error('Failed to load older messages:', error);
+    } finally {
+      if (activeRoomIdRef.current === requestedRoomId) {
+        setLoadingOlder(false);
+      }
+    }
+  }, [roomId, token, loadingOlder, hasMoreOlder, messages]);
 
   const applyLiveRoomUsers = useCallback((users) => {
     if (!Array.isArray(users)) return;
@@ -1035,6 +1115,10 @@ const ChatRoom = () => {
               onOpenEmojiPicker={setEmojiPickerMessage}
               onStartTyping={handleStartTyping}
               onStopTyping={handleStopTyping}
+              hasMoreOlder={hasMoreOlder}
+              loadingOlder={loadingOlder}
+              onLoadOlder={handleLoadOlderMessages}
+              isSyncingMessages={syncingInitialMessages}
             />
           </div>
         </div>

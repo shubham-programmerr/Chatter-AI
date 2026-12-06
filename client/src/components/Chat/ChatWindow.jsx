@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import MessageBubble from './MessageBubble';
 import TypingIndicator from './TypingIndicator';
 import VoiceMessagePlayer from './VoiceMessagePlayer';
@@ -108,7 +108,11 @@ const ChatWindow = ({
   onViewImage,
   onOpenEmojiPicker,
   onStartTyping,
-  onStopTyping
+  onStopTyping,
+  hasMoreOlder = false,
+  loadingOlder = false,
+  onLoadOlder,
+  isSyncingMessages = false
 }) => {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -136,6 +140,8 @@ const ChatWindow = ({
   const fileInputRef = useRef(null);
   const plusMenuContainerRef = useRef(null);
   const messagesContainerRef = useRef(null);
+  const prependAnchorRef = useRef(null);
+  const didRestorePrependRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const lastTypingEmitAtRef = useRef(0);
   const stopTypingTimerRef = useRef(null);
@@ -335,11 +341,40 @@ const ChatWindow = ({
     isNearBottomRef.current = distanceFromBottom < 120;
   };
 
+  const firstMessageId = messages[0]?._id || null;
+  useLayoutEffect(() => {
+    const anchor = prependAnchorRef.current;
+    const container = messagesContainerRef.current;
+    if (anchor && container && firstMessageId && firstMessageId !== anchor.firstId) {
+      const heightDiff = container.scrollHeight - anchor.prevScrollHeight;
+      container.scrollTop = anchor.prevScrollTop + Math.max(0, heightDiff);
+      prependAnchorRef.current = null;
+      didRestorePrependRef.current = true;
+    }
+  }, [firstMessageId, messages.length]);
+
   useEffect(() => {
+    if (didRestorePrependRef.current) {
+      didRestorePrependRef.current = false;
+      return;
+    }
     if (isNearBottomRef.current) {
       requestAnimationFrame(scrollToBottom);
     }
   }, [messages.length, typing.length, scrollToBottom]);
+
+  const handleTriggerLoadOlder = () => {
+    if (!onLoadOlder || loadingOlder) return;
+    const container = messagesContainerRef.current;
+    if (container) {
+      prependAnchorRef.current = {
+        prevScrollHeight: container.scrollHeight,
+        prevScrollTop: container.scrollTop,
+        firstId: messages[0]?._id || null
+      };
+    }
+    onLoadOlder();
+  };
 
   // Keep latest messages visible when mobile soft keyboard / emoji picker resizes the chat container
   useEffect(() => {
@@ -689,14 +724,45 @@ const ChatWindow = ({
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
         {messages.length === 0 ? (
-          <div className="h-full flex items-center justify-center">
-            <div className="text-center px-4">
-              <div className="text-4xl md:text-5xl mb-3">💬</div>
-              <p className="text-gray-400 text-base md:text-base">No messages yet. Start the conversation!</p>
+          isSyncingMessages ? (
+            <div className="space-y-3 py-2 animate-pulse" aria-label="Loading messages">
+              <div className="flex items-end gap-2">
+                <div className="w-7 h-7 rounded-full bg-gray-200 flex-shrink-0" />
+                <div className="bg-gray-200 rounded-2xl rounded-bl-none h-10 w-44" />
+              </div>
+              <div className="flex justify-end">
+                <div className="bg-blue-100 rounded-2xl rounded-br-none h-10 w-36" />
+              </div>
+              <div className="flex items-end gap-2">
+                <div className="w-7 h-7 rounded-full bg-gray-200 flex-shrink-0" />
+                <div className="bg-gray-200 rounded-2xl rounded-bl-none h-12 w-56" />
+              </div>
+              <div className="flex justify-end">
+                <div className="bg-blue-100 rounded-2xl rounded-br-none h-9 w-28" />
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="h-full flex items-center justify-center">
+              <div className="text-center px-4">
+                <div className="text-4xl md:text-5xl mb-3">💬</div>
+                <p className="text-gray-400 text-base md:text-base">No messages yet. Start the conversation!</p>
+              </div>
+            </div>
+          )
         ) : (
           <>
+            {hasMoreOlder && (
+              <div className="flex justify-center mb-3">
+                <button
+                  type="button"
+                  onClick={handleTriggerLoadOlder}
+                  disabled={loadingOlder}
+                  className="text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3.5 py-1.5 rounded-full shadow-sm transition disabled:opacity-60"
+                >
+                  {loadingOlder ? '⏳ Loading older messages...' : '⬆️ Load older messages'}
+                </button>
+              </div>
+            )}
             {messages.map((msg, idx) => {
               const prevMsg = idx > 0 ? messages[idx - 1] : null;
               const nextMsg = idx < messages.length - 1 ? messages[idx + 1] : null;

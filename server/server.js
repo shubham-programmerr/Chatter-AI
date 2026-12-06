@@ -141,7 +141,11 @@ socketHandler(io);
 // --- DATABASE CONNECTION ---
 const connectDB = async () => {
   try {
-    const conn = await mongoose.connect(process.env.MONGO_URI);
+    const conn = await mongoose.connect(process.env.MONGO_URI, {
+      maxPoolSize: 20,
+      minPoolSize: 2,
+      serverSelectionTimeoutMS: 5000
+    });
     console.log(`✅ MongoDB Connected: ${conn.connection.host}`);
 
     // Fix: Drop the old unique googleId index if it exists
@@ -170,7 +174,8 @@ const connectDB = async () => {
 // --- START SERVER ---
 const PORT = process.env.PORT || 5000;
 
-server.listen(PORT, () => {
-  connectDB();
-  console.log(`🚀 Server running on port ${PORT}`);
+connectDB().then(() => {
+  server.listen(PORT, () => {
+    console.log(`🚀 Server running on port ${PORT}`);
+  });
 });

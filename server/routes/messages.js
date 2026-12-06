@@ -5,11 +5,12 @@ const Message = require('../models/Message');
 const authMiddleware = require('../middleware/authMiddleware');
 const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
 const { checkRoomAccess } = require('../utils/roomAccess');
-const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
-const { formatSeenByFromMap, formatPopulatedSeenBy } = require('../utils/seenReceipts');
+const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
+const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
 const { validateChatImageUrl } = require('../utils/imageValidator');
 const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
 const { redactDeletedMessage } = require('../utils/messageRedaction');
+const { fetchCompactRoomMessages } = require('../utils/messageLoader');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -32,58 +33,15 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
     }
 
     if (compact) {
-      const messages = await Message.find({ room: req.params.roomId })
-        .populate('sender', 'username')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean();
-
-      const senderIds = messages.map(m => m.sender?._id?.toString()).filter(Boolean);
-      const seenUserIds = messages.flatMap(m => (m.seenBy || []).map(s => s?.user?.toString()).filter(Boolean));
-      const deletedByIds = access.isAdmin
-        ? messages.map(m => (m.isDeleted && m.deletedBy ? m.deletedBy.toString() : null)).filter(Boolean)
-        : [];
-      const allProfileIds = [...new Set([...senderIds, ...seenUserIds, ...deletedByIds])];
-
-      const profiles = {};
-      const allUsersMap = {};
-      if (allProfileIds.length > 0) {
-        const User = require('../models/User');
-        const userDocs = await User.find({ _id: { $in: allProfileIds } })
-          .select('username avatar profilePicture isAdmin')
-          .lean();
-        const senderIdSet = new Set(senderIds);
-        userDocs.forEach((u) => {
-          const idStr = u._id.toString();
-          allUsersMap[idStr] = u;
-          if (senderIdSet.has(idStr)) {
-            profiles[idStr] = {
-              username: u.username,
-              avatar: '',
-              profilePicture: sanitizeProfilePicture(u.profilePicture)
-            };
-          }
-        });
-      }
-
-      const hydratedMessages = messages.reverse().map((m) => {
-        const deletedById = access.isAdmin && m.isDeleted && m.deletedBy ? m.deletedBy.toString() : '';
-        const deletedByUser = deletedById && allUsersMap[deletedById]
-          ? { _id: deletedById, username: allUsersMap[deletedById].username || 'User' }
-          : null;
-
-        return redactDeletedMessage(
-          {
-            ...m,
-            seenBy: formatSeenByFromMap(m.seenBy, allUsersMap, m.sender?._id),
-            ...(deletedByUser ? { deletedBy: deletedByUser } : {})
-          },
-          { isAdmin: access.isAdmin }
-        );
+      const payload = await fetchCompactRoomMessages({
+        roomId: req.params.roomId,
+        page,
+        limit: req.query.limit,
+        before: req.query.before,
+        isAdmin: access.isAdmin
       });
 
-      return res.json({ messages: hydratedMessages, profiles });
+      return res.json(payload);
     }
 
     const messages = await Message.find({ room: req.params.roomId })

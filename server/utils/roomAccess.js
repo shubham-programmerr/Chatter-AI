@@ -1,6 +1,37 @@
 const User = require('../models/User');
 const { sanitizeUserAvatarFields } = require('./avatarFilter');
 
+const ADMIN_CACHE_TTL_MS = 30000;
+let adminIdSetCache = new Set();
+let adminCacheExpiresAt = 0;
+let pendingAdminLoad = null;
+
+/**
+ * Return cached Set of admin user IDs so room list & access checks skip redundant per-user DB queries.
+ */
+const getAdminIdSet = async () => {
+  const now = Date.now();
+  if (now < adminCacheExpiresAt) {
+    return adminIdSetCache;
+  }
+  if (typeof User.find !== 'function') {
+    return adminIdSetCache;
+  }
+  if (!pendingAdminLoad) {
+    pendingAdminLoad = Promise.resolve(User.find({ isAdmin: true }).select('_id').lean())
+      .then((admins) => {
+        adminIdSetCache = new Set((admins || []).map((a) => a._id.toString()));
+        adminCacheExpiresAt = Date.now() + ADMIN_CACHE_TTL_MS;
+        return adminIdSetCache;
+      })
+      .catch(() => adminIdSetCache)
+      .finally(() => {
+        pendingAdminLoad = null;
+      });
+  }
+  return pendingAdminLoad;
+};
+
 const PERSONAL_ROOM_ALLOWED_EMAILS = new Set([
   'kiku08325@gmail.com',
   'dadhichshubham32@gmail.com'
@@ -53,4 +84,4 @@ const filterVisibleUsers = (users) => {
     });
 };
 
-module.exports = { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers };
+module.exports = { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers, getAdminIdSet };
