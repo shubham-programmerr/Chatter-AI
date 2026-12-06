@@ -63,6 +63,7 @@ const ChatRoom = () => {
   const [togglingPrivacy, setTogglingPrivacy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [hasToggledSidebar, setHasToggledSidebar] = useState(false);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
@@ -190,6 +191,8 @@ const ChatRoom = () => {
     roomUsersSyncedRef.current = false;
     setIsStealthSession(false);
     setPasswordGate(null);
+    setSidebarOpen(false);
+    setHasToggledSidebar(false);
     setPreviewImage(null);
     setEmojiPickerMessage(null);
     setSeenModalData(null);
@@ -951,7 +954,13 @@ const ChatRoom = () => {
     >
       {/* Sidebar - Overlay within chat viewport on mobile, flex column on desktop */}
       <div
-        className={`w-72 flex flex-col overflow-hidden border-r border-gray-200 transition-transform duration-300 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} absolute md:relative inset-y-0 left-0 h-full z-30 md:z-auto bg-white shadow-xl`}
+        className={`w-72 flex flex-col overflow-hidden border-r border-gray-200 ${
+          hasToggledSidebar ? 'transition-[transform,opacity,visibility] duration-200 ease-out' : ''
+        } ${
+          sidebarOpen
+            ? 'translate-x-0 visible opacity-100 pointer-events-auto'
+            : '-translate-x-full invisible opacity-0 pointer-events-none md:visible md:opacity-100 md:pointer-events-auto md:translate-x-0'
+        } absolute md:relative inset-y-0 left-0 h-full z-30 md:z-auto bg-white shadow-xl`}
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
         {/* Logo */}
@@ -966,7 +975,10 @@ const ChatRoom = () => {
             </div>
             {/* Close button on mobile */}
             <button
-              onClick={() => setSidebarOpen(false)}
+              onClick={() => {
+                setHasToggledSidebar(true);
+                setSidebarOpen(false);
+              }}
               className="md:hidden text-gray-500 hover:text-gray-700 text-xl"
             >
               ✕
@@ -1005,7 +1017,10 @@ const ChatRoom = () => {
       {sidebarOpen && (
         <div
           className="absolute inset-0 bg-black/50 md:hidden z-20"
-          onClick={() => setSidebarOpen(false)}
+          onClick={() => {
+            setHasToggledSidebar(true);
+            setSidebarOpen(false);
+          }}
         />
       )}
 
@@ -1018,7 +1033,10 @@ const ChatRoom = () => {
           <div className="flex items-center justify-between gap-2 md:gap-4">
             {/* Mobile menu button */}
             <button
-              onClick={() => setSidebarOpen(true)}
+              onClick={() => {
+                setHasToggledSidebar(true);
+                setSidebarOpen(true);
+              }}
               className="md:hidden text-gray-600 hover:text-gray-800 p-1 -ml-1 flex-shrink-0 text-xl"
               aria-label="Open online users"
             >
