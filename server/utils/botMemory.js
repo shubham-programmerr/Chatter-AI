@@ -31,7 +31,15 @@ const formatMemoryLine = (msg, index, maxChars = MAX_MSG_CHARS) => {
   const time = formatTimestamp(msg.createdAt || Date.now());
   const raw = (msg.content || '').trim();
   const content = raw.length > maxChars ? raw.substring(0, maxChars) + '...' : raw;
-  return `${index + 1}. [${time}] ${sender}: ${content}\n`;
+  const replyName = msg.replyTo?.senderUsername
+    ? (msg.replyTo.isBot ? 'Rivo' : msg.replyTo.senderUsername)
+    : '';
+  const replyRaw = typeof msg.replyTo?.content === 'string' ? msg.replyTo.content.trim() : '';
+  const replySnippet = replyRaw.length > 90 ? `${replyRaw.slice(0, 87)}...` : replyRaw;
+  const replyPrefix = replyName
+    ? `[replying to ${replyName}${replySnippet ? `: "${replySnippet}"` : ''}] `
+    : '';
+  return `${index + 1}. [${time}] ${sender}: ${replyPrefix}${content}\n`;
 };
 
 // Fetch recent conversation history for context
@@ -343,6 +351,7 @@ GROUND TRUTH RULES:
 module.exports = {
   getConversationMemory,
   formatConversationContext,
+  formatMemoryLine,
   searchOlderRoomMessages,
   formatRecalledMessages,
   formatLongTermSummary,

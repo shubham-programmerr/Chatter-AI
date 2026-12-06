@@ -59,6 +59,30 @@ const messageSchema = new mongoose.Schema({
     ref: 'User',
     default: null
   },
+  replyTo: {
+    messageId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Message',
+      default: null
+    },
+    senderUsername: {
+      type: String,
+      default: ''
+    },
+    isBot: {
+      type: Boolean,
+      default: false
+    },
+    content: {
+      type: String,
+      default: ''
+    },
+    mediaType: {
+      type: String,
+      enum: ['', 'photo', 'voice'],
+      default: ''
+    }
+  },
   reactions: [{
     emoji: {
       type: String,

@@ -3,6 +3,7 @@ const User = require('../models/User');
 const { sanitizeProfilePicture } = require('./avatarFilter');
 const { formatSeenByFromMap } = require('./seenReceipts');
 const { redactDeletedMessage } = require('./messageRedaction');
+const { redactDeletedReplyQuotes } = require('./replyHelper');
 
 const DEFAULT_COMPACT_LIMIT = 30;
 const MAX_COMPACT_LIMIT = 60;
@@ -88,8 +89,10 @@ const fetchCompactRoomMessages = async ({
     );
   });
 
+  const finalMessages = await redactDeletedReplyQuotes(hydratedMessages, { isAdmin });
+
   return {
-    messages: hydratedMessages,
+    messages: finalMessages,
     profiles,
     hasMore
   };

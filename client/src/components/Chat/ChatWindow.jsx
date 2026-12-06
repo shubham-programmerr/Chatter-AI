@@ -10,6 +10,7 @@ import {
   getOnlineMentionTargets
 } from '../../utils/mentions';
 import { processChatImageFile } from '../../utils/imageUpload';
+import { formatReplyPreviewData } from '../../utils/replyPreview';
 import {
   MAX_VOICE_DATA_URL_CHARS,
   MAX_VOICE_DURATION_SEC,
@@ -99,6 +100,42 @@ const isSameConsecutiveGroup = (prevMsg, currMsg) => {
   return isSameCalendarDay(prevMsg.createdAt, currMsg.createdAt);
 };
 
+const ReplyComposerBanner = ({ replyingTo, onCancel }) => {
+  const preview = formatReplyPreviewData(replyingTo);
+  if (!preview) return null;
+
+  return (
+    <div
+      className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border border-gray-200 border-l-4 ${
+        preview.isBot
+          ? 'border-l-purple-500 bg-purple-50/70'
+          : 'border-l-blue-500 bg-blue-50/70'
+      }`}
+      role="status"
+      aria-label={`Replying to ${preview.senderLabel}`}
+    >
+      <span className="text-sm flex-shrink-0" aria-hidden="true">↩️</span>
+      <div className="flex-1 min-w-0">
+        <p className={`text-xs font-bold truncate ${preview.isBot ? 'text-purple-700' : 'text-blue-700'}`}>
+          Replying to {preview.senderLabel}
+        </p>
+        <p className="text-xs text-gray-600 truncate">
+          {preview.previewText || 'Message'}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onCancel}
+        className="text-gray-400 hover:text-gray-700 text-sm font-bold px-1.5 py-0.5 rounded-lg hover:bg-white transition flex-shrink-0"
+        title="Cancel reply"
+        aria-label="Cancel reply"
+      >
+        ✕
+      </button>
+    </div>
+  );
+};
+
 const ChatWindow = ({
   messages,
   typing,
@@ -113,6 +150,9 @@ const ChatWindow = ({
   onViewSeenBy,
   onViewImage,
   onOpenEmojiPicker,
+  replyingTo = null,
+  onReplyMessage,
+  onCancelReply,
   onStartTyping,
   onStopTyping,
   hasMoreOlder = false,
@@ -133,6 +173,44 @@ const ChatWindow = ({
   const [encodingAudio, setEncodingAudio] = useState(false);
   const [attachmentError, setAttachmentError] = useState('');
   const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState('');
+  const highlightTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (replyingTo?._id) {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [replyingTo?._id]);
+
+  const handleJumpToMessage = useCallback((targetMessageId) => {
+    if (!targetMessageId || !messagesContainerRef.current) return;
+    const targetStr = String(targetMessageId);
+    const candidates = messagesContainerRef.current.querySelectorAll('[data-message-id]');
+    let targetEl = null;
+    for (const el of candidates) {
+      if (el.getAttribute('data-message-id') === targetStr) {
+        targetEl = el;
+        break;
+      }
+    }
+    if (!targetEl) return;
+
+    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMessageId(targetStr);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMessageId('');
+      highlightTimerRef.current = null;
+    }, 1500);
+  }, []);
 
   const voiceSupported = useMemo(() => isVoiceRecordingSupported(), []);
   const supportsPlainTextOnly = useMemo(() => {
@@ -740,6 +818,12 @@ const ChatWindow = ({
       }
     }
 
+    if (e.key === 'Escape' && replyingTo) {
+      e.preventDefault();
+      onCancelReply?.();
+      return;
+    }
+
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
       e.preventDefault();
       handleSubmit();
@@ -760,7 +844,7 @@ const ChatWindow = ({
       <div
         ref={messagesContainerRef}
         onScroll={handleMessagesScroll}
-        className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-2.5 py-2 md:p-4 min-h-0"
+        className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y px-2.5 py-2 md:p-4 min-h-0"
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
         {messages.length === 0 ? (
@@ -824,6 +908,9 @@ const ChatWindow = ({
                   onViewSeenBy={onViewSeenBy}
                   onViewImage={onViewImage}
                   onOpenEmojiPicker={onOpenEmojiPicker}
+                  onReply={onReplyMessage}
+                  onJumpToMessage={handleJumpToMessage}
+                  isHighlighted={highlightedMessageId === String(msg._id)}
                 />
               );
             })}
@@ -923,8 +1010,11 @@ const ChatWindow = ({
             className="hidden"
           />
 
-          {(attachmentError || processingImage || encodingAudio || pendingImage || pendingAudio) && (
+          {(replyingTo || attachmentError || processingImage || encodingAudio || pendingImage || pendingAudio) && (
             <div className="space-y-1.5">
+              {replyingTo && (
+                <ReplyComposerBanner replyingTo={replyingTo} onCancel={onCancelReply} />
+              )}
               {attachmentError && (
                 <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl border border-red-200 bg-red-50/70">
                   <span className="text-xs md:text-sm text-red-600 font-medium flex-1 truncate">{attachmentError}</span>

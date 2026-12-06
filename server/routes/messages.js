@@ -11,6 +11,7 @@ const { validateChatImageUrl } = require('../utils/imageValidator');
 const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
 const { redactDeletedMessage } = require('../utils/messageRedaction');
 const { fetchCompactRoomMessages } = require('../utils/messageLoader');
+const { resolveValidatedReplySnapshot, redactDeletedReplyQuotes } = require('../utils/replyHelper');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -63,7 +64,8 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
         { isAdmin: access.isAdmin }
       )
     );
-    res.json(sanitized); // Reverse to show oldest first
+    const finalMessages = await redactDeletedReplyQuotes(sanitized, { isAdmin: access.isAdmin });
+    res.json(finalMessages); // Reverse to show oldest first
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch messages' });
   }
@@ -72,7 +74,7 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
 // Send a message
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    const { room, content, isBot, fileUrl, audioUrl, audioDuration } = req.body;
+    const { room, content, isBot, fileUrl, audioUrl, audioDuration, replyToId } = req.body;
     const rawContent = typeof content === 'string' ? content : '';
     const trimmedContent = rawContent.trim();
     const imageCheck = validateChatImageUrl(fileUrl);
@@ -110,6 +112,7 @@ router.post('/', authMiddleware, async (req, res) => {
     const User = require('../models/User');
     const sender = await User.findById(req.userId).lean();
     const senderUsername = sender?.username || 'Anonymous';
+    const replySnapshot = replyToId ? await resolveValidatedReplySnapshot(room, replyToId) : null;
 
     const message = await Message.create({
       room,
@@ -120,6 +123,7 @@ router.post('/', authMiddleware, async (req, res) => {
       audioUrl: audioCheck.url,
       audioDuration: safeAudioDuration,
       isBot: isBot || false,
+      ...(replySnapshot ? { replyTo: replySnapshot } : {}),
       ipAddress: req.clientIP,
       isFlagged: filterResult.isFlagged,
       flaggedWords: filterResult.flaggedWords

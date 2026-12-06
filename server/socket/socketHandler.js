@@ -14,6 +14,7 @@ const socketHandler = (io) => {
   const { emitRoomPresence, hasActiveUserSocket } = require('../utils/roomPresence');
   const { validateChatImageUrl } = require('../utils/imageValidator');
   const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
+  const { resolveValidatedReplySnapshot } = require('../utils/replyHelper');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 
   const USER_CACHE_TTL_MS = 30 * 1000;
@@ -376,7 +377,7 @@ const socketHandler = (io) => {
     // Send message
     socket.on('sendMessage', async (data) => {
       try {
-        const { roomId, userId, content, isBot, clientMsgId, fileUrl, audioUrl, audioDuration } = data || {};
+        const { roomId, userId, content, isBot, clientMsgId, fileUrl, audioUrl, audioDuration, replyToId } = data || {};
 
         // SECURITY: Validate inputs
         if (!roomId || !userId || !isValidObjectId(roomId) || !isValidObjectId(userId)) {
@@ -411,11 +412,12 @@ const socketHandler = (io) => {
                          socket.conn.remoteAddress ||
                          'unknown').trim();
 
-        // Fetch room access (+autoReact flag), cached sender summary, and cached IP ban check in parallel
-        const [roomAccessCheck, sender, activeBan] = await Promise.all([
+        // Fetch room access (+autoReact flag), cached sender summary, cached IP ban check, and validated reply target in parallel
+        const [roomAccessCheck, sender, activeBan, replySnapshot] = await Promise.all([
           Room.findById(roomId).select('isPrivate isPersonal owner users botConfig.autoReact').lean(),
           getSocketUserSummary(socket, userId),
-          isIPBannedFast(clientIP)
+          isIPBannedFast(clientIP),
+          replyToId ? resolveValidatedReplySnapshot(roomId, replyToId) : Promise.resolve(null)
         ]);
 
         if (!roomAccessCheck) {
@@ -463,6 +465,7 @@ const socketHandler = (io) => {
           audioUrl: audioCheck.url,
           audioDuration: safeAudioDuration,
           isBot: isBot || false,
+          ...(replySnapshot ? { replyTo: replySnapshot } : {}),
           ipAddress: clientIP,
           isFlagged: filterResult.isFlagged,
           flaggedWords: filterResult.flaggedWords

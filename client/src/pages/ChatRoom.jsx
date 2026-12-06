@@ -14,6 +14,7 @@ import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl, sanitizeAvatarUrl } from '../utils/avatar';
 import { isBotTriggerMessage } from '../utils/mentions';
+import { buildOptimisticReplySnapshot } from '../utils/replyPreview';
 import {
   getCachedChatState,
   clearCachedChatState,
@@ -64,6 +65,11 @@ const ChatRoom = () => {
   const [showSettings, setShowSettings] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [hasToggledSidebar, setHasToggledSidebar] = useState(false);
+  const [replyingTo, setReplyingTo] = useState(null);
+
+  useEffect(() => {
+    setReplyingTo(null);
+  }, [roomId]);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
@@ -483,28 +489,42 @@ const ChatRoom = () => {
 
       setMessages((prev) =>
         prev.map((m) => {
-          if (String(m._id) !== targetId) return m;
-          if (isAdminViewer) {
+          if (String(m._id) === targetId) {
+            if (isAdminViewer) {
+              return {
+                ...m,
+                isDeleted: true,
+                deletedAt: resolvedDeletedAt,
+                ...(deletedBy ? { deletedBy } : {})
+              };
+            }
             return {
               ...m,
               isDeleted: true,
               deletedAt: resolvedDeletedAt,
-              ...(deletedBy ? { deletedBy } : {})
+              content: '',
+              fileUrl: '',
+              audioUrl: '',
+              audioDuration: 0,
+              reactions: []
             };
           }
-          return {
-            ...m,
-            isDeleted: true,
-            deletedAt: resolvedDeletedAt,
-            content: '',
-            fileUrl: '',
-            audioUrl: '',
-            audioDuration: 0,
-            reactions: []
-          };
+          if (!isAdminViewer && m.replyTo?.messageId && String(m.replyTo.messageId) === targetId) {
+            return {
+              ...m,
+              replyTo: {
+                ...m.replyTo,
+                content: 'This message was deleted',
+                mediaType: '',
+                isDeleted: true
+              }
+            };
+          }
+          return m;
         })
       );
 
+      setReplyingTo((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
       setEmojiPickerMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
       setSeenModalData((prev) => {
         if (!prev?.message?._id || String(prev.message._id) !== targetId || isAdminViewer) {
@@ -676,6 +696,15 @@ const ChatRoom = () => {
 
     const isBotMessage = Boolean(trimmed) && isBotTriggerMessage(trimmed);
     const clientMsgId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const activeReplyTarget =
+      replyingTo && !replyingTo.isDeleted && !String(replyingTo._id || '').startsWith('tmp-')
+        ? replyingTo
+        : null;
+    const optimisticReplyTo = activeReplyTarget ? buildOptimisticReplySnapshot(activeReplyTarget) : null;
+    const replyToId = activeReplyTarget ? activeReplyTarget._id : null;
+    if (replyingTo) {
+      setReplyingTo(null);
+    }
 
     // Optimistic UI update so the message appears instantaneously for the sender
     const optimisticMessage = {
@@ -693,6 +722,7 @@ const ChatRoom = () => {
       audioUrl: cleanAudioUrl,
       audioDuration: cleanAudioDuration,
       isBot: false,
+      ...(optimisticReplyTo ? { replyTo: optimisticReplyTo } : {}),
       reactions: [],
       createdAt: new Date().toISOString(),
       isPending: true
@@ -708,7 +738,8 @@ const ChatRoom = () => {
       clientMsgId,
       cleanFileUrl,
       cleanAudioUrl,
-      cleanAudioDuration
+      cleanAudioDuration,
+      replyToId
     );
 
     if (isBotMessage) {
@@ -1141,6 +1172,9 @@ const ChatRoom = () => {
               onViewSeenBy={setSeenModalData}
               onViewImage={handleOpenPhotoPreview}
               onOpenEmojiPicker={setEmojiPickerMessage}
+              replyingTo={replyingTo}
+              onReplyMessage={setReplyingTo}
+              onCancelReply={() => setReplyingTo(null)}
               onStartTyping={handleStartTyping}
               onStopTyping={handleStopTyping}
               hasMoreOlder={hasMoreOlder}

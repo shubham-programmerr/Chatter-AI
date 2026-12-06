@@ -2,10 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserAvatar } from '../Common/DemoPersonAvatar';
 import { splitMessageWithMentions } from '../../utils/mentions';
 import { QUICK_REACTION_EMOJIS, recordRecentEmoji } from '../../utils/emojiCatalog';
+import { formatReplyPreviewData } from '../../utils/replyPreview';
 import VoiceMessagePlayer from './VoiceMessagePlayer';
 
 const LONG_PRESS_DELAY_MS = 450;
 const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
+const SWIPE_START_DEADZONE_PX = 12;
+const SWIPE_DIRECTION_RATIO = 1.35;
+const SWIPE_DAMPED_KNEE_PX = 52;
+const SWIPE_MAX_DRAG_PX = 68;
+const SWIPE_TRIGGER_PX = 40;
 
 const copyTextToClipboard = async (text) => {
   if (!text) return false;
@@ -111,10 +117,12 @@ const MessageActionPopover = ({
   mode,
   alignRight,
   openBelow,
+  canReply,
   canCopy,
   canDelete,
   deleting,
   error,
+  onReply,
   onCopy,
   onChooseDelete,
   onCancel,
@@ -126,7 +134,7 @@ const MessageActionPopover = ({
   }`;
 
   if (mode === 'menu') {
-    if (!canCopy && !canDelete) return null;
+    if (!canReply && !canCopy && !canDelete) return null;
     return (
       <div
         onClick={(e) => e.stopPropagation()}
@@ -134,12 +142,25 @@ const MessageActionPopover = ({
         role="menu"
         aria-label="Message actions"
       >
+        {canReply && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={onReply}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-gray-700 hover:bg-blue-50 hover:text-blue-700 active:bg-blue-100 transition whitespace-nowrap"
+          >
+            <span aria-hidden="true">↩️</span>
+            <span>Reply</span>
+          </button>
+        )}
         {canCopy && (
           <button
             type="button"
             role="menuitem"
             onClick={onCopy}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-gray-700 hover:bg-blue-50 hover:text-blue-700 active:bg-blue-100 transition whitespace-nowrap"
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-gray-700 hover:bg-blue-50 hover:text-blue-700 active:bg-blue-100 transition whitespace-nowrap ${
+              canReply ? 'border-t border-gray-100 mt-0.5' : ''
+            }`}
           >
             <span aria-hidden="true">📋</span>
             <span>Copy message</span>
@@ -151,7 +172,7 @@ const MessageActionPopover = ({
             role="menuitem"
             onClick={onChooseDelete}
             className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 transition whitespace-nowrap ${
-              canCopy ? 'border-t border-gray-100 mt-0.5' : ''
+              canReply || canCopy ? 'border-t border-gray-100 mt-0.5' : ''
             }`}
           >
             <span aria-hidden="true">🗑️</span>
@@ -195,6 +216,7 @@ const MessageActionPopover = ({
 const BubblePopovers = ({
   showReactionPicker,
   actionMenuMode,
+  canReply,
   canCopy,
   canDelete,
   alignRight,
@@ -203,6 +225,7 @@ const BubblePopovers = ({
   deleteError,
   onSelectEmoji,
   onMoreEmojis,
+  onReply,
   onCopy,
   onChooseDelete,
   onCancelDelete,
@@ -221,10 +244,12 @@ const BubblePopovers = ({
       mode={actionMenuMode}
       alignRight={alignRight}
       openBelow={openBelow}
+      canReply={canReply}
       canCopy={canCopy}
       canDelete={canDelete}
       deleting={deleting}
       error={deleteError}
+      onReply={onReply}
       onCopy={onCopy}
       onChooseDelete={onChooseDelete}
       onCancel={onCancelDelete}
@@ -232,6 +257,62 @@ const BubblePopovers = ({
     />
   </>
 );
+
+const ReplyQuoteCard = ({ replyTo, variant = 'received', onJumpToMessage }) => {
+  const preview = formatReplyPreviewData(replyTo);
+  if (!preview) return null;
+
+  const canJump = Boolean(!preview.isDeleted && replyTo?.messageId && onJumpToMessage);
+  const styleByVariant =
+    variant === 'sent'
+      ? 'bg-black/15 hover:bg-black/20 border-l-[3px] border-white/85 text-white'
+      : variant === 'bot'
+      ? 'bg-purple-100/80 hover:bg-purple-200/70 border-l-[3px] border-purple-500 text-gray-800'
+      : 'bg-gray-100/90 hover:bg-gray-200/75 border-l-[3px] border-blue-500 text-gray-800';
+
+  const labelColor =
+    variant === 'sent'
+      ? 'text-blue-100'
+      : preview.isBot
+      ? 'text-purple-700'
+      : 'text-blue-700';
+
+  const snippetColor =
+    variant === 'sent'
+      ? 'text-white/90'
+      : preview.isDeleted
+      ? 'text-gray-500 italic'
+      : 'text-gray-600';
+
+  return (
+    <div
+      role={canJump ? 'button' : undefined}
+      tabIndex={canJump ? 0 : undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (canJump) onJumpToMessage(replyTo.messageId);
+      }}
+      onKeyDown={(e) => {
+        if (canJump && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          e.stopPropagation();
+          onJumpToMessage(replyTo.messageId);
+        }
+      }}
+      className={`mb-1.5 px-2.5 py-1.5 rounded-lg text-left max-w-full transition ${
+        canJump ? 'cursor-pointer' : 'cursor-default'
+      } ${styleByVariant}`}
+      title={canJump ? 'Tap to jump to replied message' : undefined}
+    >
+      <p className={`text-[11px] font-bold leading-tight truncate ${labelColor}`}>
+        {preview.senderLabel}
+      </p>
+      <p className={`text-xs leading-snug truncate mt-0.5 ${snippetColor}`}>
+        {preview.previewText || 'Message'}
+      </p>
+    </div>
+  );
+};
 
 const DeletedMessagePlaceholder = ({ isCurrentUser, isBot }) => (
   <div
@@ -388,6 +469,9 @@ const MessageBubble = ({
   isGroupedWithNext = false,
   onReact,
   onDelete,
+  onReply,
+  onJumpToMessage,
+  isHighlighted = false,
   onViewProfile,
   onViewSeenBy,
   onViewImage,
@@ -400,6 +484,9 @@ const MessageBubble = ({
   const [deleteError, setDeleteError] = useState('');
   const [openPickerBelow, setOpenPickerBelow] = useState(false);
   const bubbleAnchorRef = useRef(null);
+  const swipeContentRef = useRef(null);
+  const swipeBadgeRef = useRef(null);
+  const swipeStateRef = useRef(null);
   const longPressTimerRef = useRef(null);
   const pressOriginRef = useRef(null);
   const suppressNextClickRef = useRef(false);
@@ -441,12 +528,17 @@ const MessageBubble = ({
   const hasVoice = Boolean(message.audioUrl);
   const hasMedia = hasPhoto || hasVoice;
   const hasText = Boolean(typeof message.content === 'string' && message.content.trim().length > 0);
+  const hasReplyQuote = Boolean(
+    message.replyTo &&
+      (message.replyTo.senderUsername || message.replyTo.content || message.replyTo.isDeleted)
+  );
   const canReact = !isPending && !isDeleted;
+  const canReply = Boolean(!isPending && !isDeleted && onReply && message.senderUsername !== 'System');
   const canCopy = Boolean(!showDeletedPlaceholder && hasText);
   const canDelete = Boolean(
     !isPending && !isDeleted && onDelete && (isCurrentUser || isAdminView) && message.senderUsername !== 'System'
   );
-  const hasLongPressMenu = canCopy || canDelete;
+  const hasLongPressMenu = canReply || canCopy || canDelete;
 
   useEffect(() => {
     if (!showReactionPicker && !actionMenuMode) return undefined;
@@ -555,6 +647,147 @@ const MessageBubble = ({
     }
   };
 
+  const resetSwipeVisuals = (animate = true) => {
+    const contentEl = swipeContentRef.current;
+    const badgeEl = swipeBadgeRef.current;
+    if (contentEl) {
+      contentEl.style.transition = animate
+        ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none';
+      contentEl.style.transform = 'translate3d(0px, 0, 0)';
+    }
+    if (badgeEl) {
+      badgeEl.style.transition = animate ? 'opacity 180ms ease, transform 180ms ease' : 'none';
+      badgeEl.style.opacity = '0';
+      badgeEl.style.transform = 'translateY(-50%) scale(0.7)';
+      badgeEl.style.backgroundColor = '#ffffff';
+      badgeEl.style.color = '#4b5563';
+      badgeEl.style.borderColor = '#e5e7eb';
+    }
+  };
+
+  const handleSwipePointerDown = (e) => {
+    if (!canReply || showReactionPicker || actionMenuMode) return;
+    if (e.pointerType === 'mouse') return;
+    if (e.target?.closest?.('input, [data-no-swipe="true"]')) return;
+
+    swipeStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      locked: null,
+      triggered: false,
+      active: true
+    };
+  };
+
+  const handleSwipePointerMove = (e) => {
+    const state = swipeStateRef.current;
+    if (!state || !state.active || state.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - state.startX;
+    const dy = e.clientY - state.startY;
+
+    if (state.locked === null) {
+      if (Math.abs(dx) < SWIPE_START_DEADZONE_PX && Math.abs(dy) < SWIPE_START_DEADZONE_PX) {
+        return;
+      }
+      if (dx >= SWIPE_START_DEADZONE_PX && dx > Math.abs(dy) * SWIPE_DIRECTION_RATIO) {
+        state.locked = 'horizontal';
+        clearLongPressTimer();
+        try {
+          if (typeof window !== 'undefined') {
+            window.getSelection?.()?.removeAllRanges?.();
+          }
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore pointer capture or selection errors
+        }
+      } else {
+        state.locked = 'vertical';
+        state.active = false;
+        return;
+      }
+    }
+
+    if (state.locked !== 'horizontal') return;
+
+    const rawDx = Math.max(0, dx);
+    const dampedDx = Math.min(
+      rawDx <= SWIPE_DAMPED_KNEE_PX
+        ? rawDx
+        : SWIPE_DAMPED_KNEE_PX + (rawDx - SWIPE_DAMPED_KNEE_PX) * 0.35,
+      SWIPE_MAX_DRAG_PX
+    );
+
+    const contentEl = swipeContentRef.current;
+    const badgeEl = swipeBadgeRef.current;
+    if (contentEl) {
+      contentEl.style.transition = 'none';
+      contentEl.style.transform = `translate3d(${dampedDx}px, 0, 0)`;
+    }
+
+    const progress = Math.min(dampedDx / SWIPE_TRIGGER_PX, 1);
+    const ready = dampedDx >= SWIPE_TRIGGER_PX;
+    if (badgeEl) {
+      badgeEl.style.transition = 'none';
+      badgeEl.style.opacity = String(progress);
+      badgeEl.style.transform = `translateY(-50%) scale(${ready ? 1.08 : 0.7 + 0.3 * progress})`;
+      badgeEl.style.backgroundColor = ready ? '#2563eb' : '#ffffff';
+      badgeEl.style.color = ready ? '#ffffff' : '#4b5563';
+      badgeEl.style.borderColor = ready ? '#2563eb' : '#e5e7eb';
+    }
+
+    if (ready !== state.triggered) {
+      state.triggered = ready;
+      if (ready && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(12);
+        } catch {
+          // Ignore vibration restrictions
+        }
+      }
+    }
+  };
+
+  const finishSwipeGesture = (e, shouldTrigger) => {
+    const state = swipeStateRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    const wasHorizontal = state.locked === 'horizontal';
+    const didTrigger = Boolean(shouldTrigger && wasHorizontal && state.triggered);
+    swipeStateRef.current = null;
+
+    try {
+      if (wasHorizontal && e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      }
+    } catch {
+      // Ignore capture release errors
+    }
+
+    if (wasHorizontal) {
+      clearLongPressTimer();
+      suppressNextClickRef.current = true;
+      scheduleSuppressClickReset();
+      resetSwipeVisuals(true);
+      if (didTrigger && canReply) {
+        onReply(message);
+      }
+    }
+  };
+
+  const handleSwipePointerEnd = (e) => finishSwipeGesture(e, true);
+  const handleSwipePointerCancel = (e) => finishSwipeGesture(e, false);
+
+  const handleReplyFromMenu = (e) => {
+    e?.stopPropagation?.();
+    if (!canReply) return;
+    setActionMenuMode(null);
+    setDeleteError('');
+    setShowReactionPicker(false);
+    onReply(message);
+  };
+
   const handleBubbleContextMenu = (e) => {
     if (!hasLongPressMenu) return;
     e.preventDefault();
@@ -645,13 +878,16 @@ const MessageBubble = ({
   const rowSpacingClass = isGroupedWithNext ? 'mb-1' : 'mb-2.5 md:mb-3';
   const senderName = message.sender?.username || message.senderUsername || 'User';
   const bubblePaddingClass =
-    hasPhoto && !hasText && !hasVoice && !showAdminDeletedBanner
+    hasPhoto && !hasText && !hasVoice && !showAdminDeletedBanner && !hasReplyQuote
       ? 'p-1.5'
       : hasPhoto
       ? 'p-1.5 pb-2'
       : hasVoice
       ? 'px-3 py-2'
       : 'px-3.5 py-2';
+  const rowHighlightClass = isHighlighted
+    ? 'bg-blue-100/70 ring-2 ring-blue-300/80 rounded-2xl px-1.5 -mx-1.5 py-0.5 transition-colors duration-300'
+    : 'transition-colors duration-300';
   const openPhotoPreview = () =>
     onViewImage?.({
       messageId: message._id,
@@ -664,8 +900,28 @@ const MessageBubble = ({
 
   if (isBot) {
     return (
-      <div className={`flex justify-start ${rowSpacingClass} animate-fadeIn group`}>
-        <div className="flex gap-2 max-w-[85%] sm:max-w-sm lg:max-w-md xl:max-w-lg">
+      <div
+        data-message-id={message._id}
+        className={`relative flex justify-start ${rowSpacingClass} ${rowHighlightClass} animate-fadeIn group`}
+      >
+        <div
+          ref={swipeContentRef}
+          onClickCapture={handleBubbleClickCapture}
+          onPointerDown={handleSwipePointerDown}
+          onPointerMove={handleSwipePointerMove}
+          onPointerUp={handleSwipePointerEnd}
+          onPointerCancel={handleSwipePointerCancel}
+          className="relative flex gap-2 max-w-[85%] sm:max-w-sm lg:max-w-md xl:max-w-lg will-change-transform"
+        >
+          {canReply && (
+            <div
+              ref={swipeBadgeRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-9 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-gray-200 bg-white text-gray-600 shadow-md flex items-center justify-center text-xs opacity-0 scale-75"
+            >
+              ↩️
+            </div>
+          )}
           <div className={isGroupedWithPrev ? 'w-7 flex-shrink-0' : 'flex-shrink-0'} aria-hidden={isGroupedWithPrev || undefined}>
             {!isGroupedWithPrev && (
               <div className="flex items-center justify-center h-7 w-7 rounded-full bg-gradient-to-br from-violet-400 to-purple-600 text-white text-base font-bold shadow-md">
@@ -683,7 +939,6 @@ const MessageBubble = ({
               <>
                 <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
                   <div
-                    onClickCapture={handleBubbleClickCapture}
                     onClick={handleToggleBubbleReaction}
                     onPointerDown={handlePointerDown}
                     onPointerMove={handlePointerMove}
@@ -708,6 +963,13 @@ const MessageBubble = ({
                     {showAdminDeletedBanner && (
                       <AdminDeletedBanner deletedBy={message.deletedBy} isCurrentUser={false} />
                     )}
+                    {hasReplyQuote && (
+                      <ReplyQuoteCard
+                        replyTo={message.replyTo}
+                        variant="bot"
+                        onJumpToMessage={onJumpToMessage}
+                      />
+                    )}
                     <MessagePhoto
                       fileUrl={message.fileUrl}
                       caption={message.content}
@@ -723,6 +985,7 @@ const MessageBubble = ({
                   <BubblePopovers
                     showReactionPicker={showReactionPicker}
                     actionMenuMode={actionMenuMode}
+                    canReply={canReply}
                     canCopy={canCopy}
                     canDelete={canDelete}
                     alignRight={false}
@@ -731,6 +994,7 @@ const MessageBubble = ({
                     deleteError={deleteError}
                     onSelectEmoji={handleReaction}
                     onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
+                    onReply={handleReplyFromMenu}
                     onCopy={handleCopyMessage}
                     onChooseDelete={() => {
                       setDeleteError('');
@@ -768,8 +1032,28 @@ const MessageBubble = ({
     : [];
 
   return (
-    <div className={`flex ${rowSpacingClass} animate-fadeIn group ${isCurrentUser ? 'justify-end' : 'justify-start'}`}>
-      <div className={`flex gap-2 max-w-[85%] sm:max-w-sm lg:max-w-md xl:max-w-lg ${isCurrentUser ? 'flex-row-reverse' : ''}`}>
+    <div
+      data-message-id={message._id}
+      className={`relative flex ${rowSpacingClass} ${rowHighlightClass} animate-fadeIn group ${isCurrentUser ? 'justify-end' : 'justify-start'}`}
+    >
+      <div
+        ref={swipeContentRef}
+        onClickCapture={handleBubbleClickCapture}
+        onPointerDown={handleSwipePointerDown}
+        onPointerMove={handleSwipePointerMove}
+        onPointerUp={handleSwipePointerEnd}
+        onPointerCancel={handleSwipePointerCancel}
+        className={`relative flex gap-2 max-w-[85%] sm:max-w-sm lg:max-w-md xl:max-w-lg will-change-transform ${isCurrentUser ? 'flex-row-reverse' : ''}`}
+      >
+        {canReply && (
+          <div
+            ref={swipeBadgeRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute -left-9 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-gray-200 bg-white text-gray-600 shadow-md flex items-center justify-center text-xs opacity-0 scale-75"
+          >
+            ↩️
+          </div>
+        )}
         <div className={isGroupedWithPrev ? 'w-7 flex-shrink-0' : 'flex-shrink-0'} aria-hidden={isGroupedWithPrev || undefined}>
           {!isGroupedWithPrev && (
             <UserAvatar
@@ -797,7 +1081,6 @@ const MessageBubble = ({
             <>
               <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
                 <div
-                  onClickCapture={handleBubbleClickCapture}
                   onClick={handleToggleBubbleReaction}
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
@@ -830,6 +1113,13 @@ const MessageBubble = ({
                   {showAdminDeletedBanner && (
                     <AdminDeletedBanner deletedBy={message.deletedBy} isCurrentUser={isCurrentUser} />
                   )}
+                  {hasReplyQuote && (
+                    <ReplyQuoteCard
+                      replyTo={message.replyTo}
+                      variant={isCurrentUser ? 'sent' : 'received'}
+                      onJumpToMessage={onJumpToMessage}
+                    />
+                  )}
                   <MessagePhoto
                     fileUrl={message.fileUrl}
                     caption={message.content}
@@ -854,6 +1144,7 @@ const MessageBubble = ({
                 <BubblePopovers
                   showReactionPicker={showReactionPicker}
                   actionMenuMode={actionMenuMode}
+                  canReply={canReply}
                   canCopy={canCopy}
                   canDelete={canDelete}
                   alignRight={isCurrentUser}
@@ -862,6 +1153,7 @@ const MessageBubble = ({
                   deleteError={deleteError}
                   onSelectEmoji={handleReaction}
                   onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
+                  onReply={handleReplyFromMenu}
                   onCopy={handleCopyMessage}
                   onChooseDelete={() => {
                     setDeleteError('');
