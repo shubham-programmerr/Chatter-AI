@@ -4,6 +4,9 @@ import { splitMessageWithMentions } from '../../utils/mentions';
 import { QUICK_REACTION_EMOJIS, recordRecentEmoji } from '../../utils/emojiCatalog';
 import VoiceMessagePlayer from './VoiceMessagePlayer';
 
+const LONG_PRESS_DELAY_MS = 450;
+const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
+
 const formatTime = (date) =>
   new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -38,20 +41,14 @@ const renderMessageText = (segments, isCurrentUser) =>
     );
   });
 
-const ReactionPickerBar = ({
-  alignRight,
-  openBelow,
-  onSelectEmoji,
-  onMoreEmojis,
-  onRequestDelete
-}) => (
+const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji, onMoreEmojis }) => (
   <div
     onClick={(e) => e.stopPropagation()}
     className={`absolute ${openBelow ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${
       alignRight ? 'right-0' : 'left-0'
     } bg-white border border-gray-200 rounded-full px-1.5 py-1 shadow-xl flex items-center gap-0.5 z-50 w-max max-w-[calc(100vw-2rem)] overflow-x-auto animate-fadeIn`}
     role="toolbar"
-    aria-label="Message actions"
+    aria-label="React with emoji"
   >
     {QUICK_REACTION_EMOJIS.map((emoji) => (
       <button
@@ -75,59 +72,108 @@ const ReactionPickerBar = ({
         +
       </button>
     )}
-    {onRequestDelete && (
-      <>
-        <span className="h-5 w-px bg-gray-200 mx-0.5 flex-shrink-0" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={onRequestDelete}
-          className="w-7 h-7 rounded-full bg-red-50 hover:bg-red-100 text-red-600 text-sm leading-none flex items-center justify-center flex-shrink-0 transition"
-          title="Delete message"
-          aria-label="Delete message"
-        >
-          🗑️
-        </button>
-      </>
-    )}
   </div>
 );
 
-const DeleteConfirmPopover = ({
+const DeleteActionPopover = ({
+  mode,
   alignRight,
   openBelow,
   deleting,
   error,
+  onChooseDelete,
   onCancel,
   onConfirm
+}) => {
+  if (!mode) return null;
+  const positionClass = `${openBelow ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${
+    alignRight ? 'right-0' : 'left-0'
+  }`;
+
+  if (mode === 'menu') {
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute ${positionClass} bg-white border border-gray-200 rounded-xl p-1 shadow-xl z-50 w-max max-w-[calc(100vw-2rem)] animate-fadeIn`}
+        role="menu"
+        aria-label="Message actions"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={onChooseDelete}
+          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 transition whitespace-nowrap"
+        >
+          <span aria-hidden="true">🗑️</span>
+          <span>Delete message</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className={`absolute ${positionClass} bg-white border border-red-200 rounded-2xl px-3 py-2 shadow-xl flex items-center gap-2 z-50 w-max max-w-[calc(100vw-2rem)] animate-fadeIn`}
+      role="alertdialog"
+      aria-label="Confirm message deletion"
+    >
+      <span className="text-xs font-semibold text-red-700 whitespace-nowrap">
+        {error || 'Delete message?'}
+      </span>
+      <button
+        type="button"
+        disabled={deleting}
+        onClick={onCancel}
+        className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition disabled:opacity-50"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        disabled={deleting}
+        onClick={onConfirm}
+        className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white transition disabled:opacity-50"
+      >
+        {deleting ? 'Deleting...' : 'Delete'}
+      </button>
+    </div>
+  );
+};
+
+const BubblePopovers = ({
+  showReactionPicker,
+  deleteMenuMode,
+  alignRight,
+  openBelow,
+  deleting,
+  deleteError,
+  onSelectEmoji,
+  onMoreEmojis,
+  onChooseDelete,
+  onCancelDelete,
+  onConfirmDelete
 }) => (
-  <div
-    onClick={(e) => e.stopPropagation()}
-    className={`absolute ${openBelow ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${
-      alignRight ? 'right-0' : 'left-0'
-    } bg-white border border-red-200 rounded-2xl px-3 py-2 shadow-xl flex items-center gap-2 z-50 w-max max-w-[calc(100vw-2rem)] animate-fadeIn`}
-    role="alertdialog"
-    aria-label="Confirm message deletion"
-  >
-    <span className="text-xs font-semibold text-red-700 whitespace-nowrap">
-      {error || 'Delete message?'}
-    </span>
-    <button
-      type="button"
-      disabled={deleting}
-      onClick={onCancel}
-      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition disabled:opacity-50"
-    >
-      Cancel
-    </button>
-    <button
-      type="button"
-      disabled={deleting}
-      onClick={onConfirm}
-      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white transition disabled:opacity-50"
-    >
-      {deleting ? 'Deleting...' : 'Delete'}
-    </button>
-  </div>
+  <>
+    {showReactionPicker && (
+      <ReactionPickerBar
+        alignRight={alignRight}
+        openBelow={openBelow}
+        onSelectEmoji={onSelectEmoji}
+        onMoreEmojis={onMoreEmojis}
+      />
+    )}
+    <DeleteActionPopover
+      mode={deleteMenuMode}
+      alignRight={alignRight}
+      openBelow={openBelow}
+      deleting={deleting}
+      error={deleteError}
+      onChooseDelete={onChooseDelete}
+      onCancel={onCancelDelete}
+      onConfirm={onConfirmDelete}
+    />
+  </>
 );
 
 const DeletedMessagePlaceholder = ({ isCurrentUser, isBot }) => (
@@ -158,14 +204,18 @@ const AdminDeletedBanner = ({ deletedBy, isCurrentUser }) => (
 
 const ReactionBadges = ({ reactions, alignRight, onSelectEmoji }) => {
   if (!reactions || reactions.length === 0) return null;
+  const clickable = typeof onSelectEmoji === 'function';
   return (
     <div className={`flex gap-1 flex-wrap mt-1 ${alignRight ? 'justify-end' : ''}`}>
       {reactions.map((reaction, idx) => (
         <button
           key={idx}
           type="button"
-          onClick={() => onSelectEmoji(reaction.emoji)}
-          className="flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-gray-100 hover:bg-gray-200 transition text-sm md:text-xs border border-gray-200 hover:border-gray-300"
+          disabled={!clickable}
+          onClick={() => onSelectEmoji?.(reaction.emoji)}
+          className={`flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-gray-100 transition text-sm md:text-xs border border-gray-200 ${
+            clickable ? 'hover:bg-gray-200 hover:border-gray-300' : 'cursor-default opacity-80'
+          }`}
           title={getReactionTooltip(reaction)}
         >
           <span>{reaction.emoji}</span>
@@ -262,7 +312,8 @@ const MessagePhoto = ({ fileUrl, caption, hasCaption, onOpen }) => {
         src={fileUrl}
         alt={caption || 'Shared photo'}
         loading="lazy"
-        className="max-w-[230px] sm:max-w-[280px] max-h-72 w-auto rounded-xl object-cover bg-black/5 hover:opacity-95 transition"
+        draggable={false}
+        className="max-w-[230px] sm:max-w-[280px] max-h-72 w-auto rounded-xl object-cover bg-black/5 hover:opacity-95 transition select-none"
       />
     </button>
   );
@@ -286,11 +337,34 @@ const MessageBubble = ({
   onOpenEmojiPicker
 }) => {
   const [showReactionPicker, setShowReactionPicker] = useState(false);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteMenuMode, setDeleteMenuMode] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [openPickerBelow, setOpenPickerBelow] = useState(false);
   const bubbleAnchorRef = useRef(null);
+  const longPressTimerRef = useRef(null);
+  const pressOriginRef = useRef(null);
+  const suppressNextClickRef = useRef(false);
+  const suppressResetTimerRef = useRef(null);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pressOriginRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+      }
+      if (suppressResetTimerRef.current) {
+        clearTimeout(suppressResetTimerRef.current);
+      }
+    };
+  }, []);
 
   const segments = useMemo(
     () => splitMessageWithMentions(message.content, knownMentionNames, currentUsername),
@@ -307,13 +381,13 @@ const MessageBubble = ({
   );
 
   useEffect(() => {
-    if (!showReactionPicker && !confirmDeleteOpen) return undefined;
+    if (!showReactionPicker && !deleteMenuMode) return undefined;
 
     const handleOutsidePointer = (event) => {
       if (!bubbleAnchorRef.current?.contains(event.target)) {
         setShowReactionPicker(false);
         if (!deleting) {
-          setConfirmDeleteOpen(false);
+          setDeleteMenuMode(null);
           setDeleteError('');
         }
       }
@@ -323,7 +397,7 @@ const MessageBubble = ({
       if (event.key === 'Escape') {
         setShowReactionPicker(false);
         if (!deleting) {
-          setConfirmDeleteOpen(false);
+          setDeleteMenuMode(null);
           setDeleteError('');
         }
       }
@@ -335,7 +409,7 @@ const MessageBubble = ({
       document.removeEventListener('pointerdown', handleOutsidePointer);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showReactionPicker, confirmDeleteOpen, deleting]);
+  }, [showReactionPicker, deleteMenuMode, deleting]);
 
   const computePopoverPlacement = () => {
     if (bubbleAnchorRef.current) {
@@ -344,26 +418,84 @@ const MessageBubble = ({
     }
   };
 
+  const openLongPressDeleteMenu = () => {
+    if (!canDelete) return;
+    computePopoverPlacement();
+    setShowReactionPicker(false);
+    setDeleteError('');
+    setDeleteMenuMode('menu');
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(15);
+      }
+    } catch {
+      // Ignore vibration errors in restricted browsers
+    }
+  };
+
+  const handlePointerDown = (e) => {
+    suppressNextClickRef.current = false;
+    if (!canDelete) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    clearLongPressTimer();
+    pressOriginRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      pressOriginRef.current = null;
+      suppressNextClickRef.current = true;
+      if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
+      suppressResetTimerRef.current = setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 800);
+      openLongPressDeleteMenu();
+    }, LONG_PRESS_DELAY_MS);
+  };
+
+  const handlePointerMove = (e) => {
+    if (!longPressTimerRef.current || !pressOriginRef.current) return;
+    const dx = e.clientX - pressOriginRef.current.x;
+    const dy = e.clientY - pressOriginRef.current.y;
+    if (Math.hypot(dx, dy) > LONG_PRESS_MOVE_THRESHOLD_PX) {
+      clearLongPressTimer();
+    }
+  };
+
+  const handleBubbleContextMenu = (e) => {
+    if (!canDelete) return;
+    e.preventDefault();
+    clearLongPressTimer();
+    openLongPressDeleteMenu();
+  };
+
+  const handleBubbleClickCapture = (e) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      if (suppressResetTimerRef.current) {
+        clearTimeout(suppressResetTimerRef.current);
+        suppressResetTimerRef.current = null;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
   const handleToggleBubbleReaction = () => {
     if (!canReact) return;
+    if (deleteMenuMode) {
+      if (!deleting) {
+        setDeleteMenuMode(null);
+        setDeleteError('');
+      }
+      return;
+    }
     if (typeof window !== 'undefined' && window.getSelection?.()?.toString()?.trim()) {
       return;
     }
     if (!showReactionPicker) {
       computePopoverPlacement();
     }
-    setConfirmDeleteOpen(false);
-    setDeleteError('');
     setShowReactionPicker((prev) => !prev);
-  };
-
-  const handleOpenDeleteConfirm = (e) => {
-    e?.stopPropagation?.();
-    if (!canDelete) return;
-    computePopoverPlacement();
-    setShowReactionPicker(false);
-    setDeleteError('');
-    setConfirmDeleteOpen(true);
   };
 
   const handleConfirmDelete = async (e) => {
@@ -373,12 +505,18 @@ const MessageBubble = ({
     setDeleteError('');
     try {
       await onDelete(message._id);
-      setConfirmDeleteOpen(false);
+      setDeleteMenuMode(null);
     } catch (err) {
       setDeleteError(err?.response?.data?.error || err?.message || 'Failed to delete');
     } finally {
       setDeleting(false);
     }
+  };
+
+  const handleCancelDelete = (e) => {
+    e?.stopPropagation?.();
+    setDeleteMenuMode(null);
+    setDeleteError('');
   };
 
   const handleReaction = (emoji) => {
@@ -437,19 +575,26 @@ const MessageBubble = ({
               <>
                 <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
                   <div
+                    onClickCapture={handleBubbleClickCapture}
                     onClick={handleToggleBubbleReaction}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={clearLongPressTimer}
+                    onPointerCancel={clearLongPressTimer}
+                    onContextMenu={handleBubbleContextMenu}
+                    style={canDelete ? { WebkitTouchCallout: 'none' } : undefined}
                     className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 ${bubblePaddingClass} rounded-2xl rounded-tl-sm shadow-sm transition ${
                       canReact ? 'cursor-pointer active:scale-[0.98]' : ''
                     } ${
                       showAdminDeletedBanner
                         ? 'border-2 border-dashed border-red-300 opacity-90'
-                        : showReactionPicker
+                        : showReactionPicker || deleteMenuMode
                         ? 'border ring-2 ring-purple-300 border-purple-300'
                         : mentionsMe
                         ? 'border border-amber-300 ring-1 ring-amber-200'
                         : 'border border-purple-100'
                     }`}
-                    title={canReact ? 'Tap to react with emoji' : undefined}
+                    title={canReact ? (canDelete ? 'Tap to react · Long press to delete' : 'Tap to react with emoji') : undefined}
                   >
                     {showAdminDeletedBanner && (
                       <AdminDeletedBanner deletedBy={message.deletedBy} isCurrentUser={false} />
@@ -466,33 +611,27 @@ const MessageBubble = ({
                       </p>
                     )}
                   </div>
-                  {showReactionPicker && (
-                    <ReactionPickerBar
-                      alignRight={false}
-                      openBelow={openPickerBelow}
-                      onSelectEmoji={handleReaction}
-                      onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
-                      onRequestDelete={canDelete ? handleOpenDeleteConfirm : undefined}
-                    />
-                  )}
-                  {confirmDeleteOpen && (
-                    <DeleteConfirmPopover
-                      alignRight={false}
-                      openBelow={openPickerBelow}
-                      deleting={deleting}
-                      error={deleteError}
-                      onCancel={() => {
-                        setConfirmDeleteOpen(false);
-                        setDeleteError('');
-                      }}
-                      onConfirm={handleConfirmDelete}
-                    />
-                  )}
+                  <BubblePopovers
+                    showReactionPicker={showReactionPicker}
+                    deleteMenuMode={deleteMenuMode}
+                    alignRight={false}
+                    openBelow={openPickerBelow}
+                    deleting={deleting}
+                    deleteError={deleteError}
+                    onSelectEmoji={handleReaction}
+                    onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
+                    onChooseDelete={() => {
+                      setDeleteError('');
+                      setDeleteMenuMode('confirm');
+                    }}
+                    onCancelDelete={handleCancelDelete}
+                    onConfirmDelete={handleConfirmDelete}
+                  />
                 </div>
                 <ReactionBadges
                   reactions={message.reactions}
                   alignRight={false}
-                  onSelectEmoji={handleReaction}
+                  onSelectEmoji={canReact ? handleReaction : undefined}
                 />
               </>
             )}
@@ -500,17 +639,6 @@ const MessageBubble = ({
               <span className="text-xs text-gray-400">
                 {formatTime(message.createdAt)}
               </span>
-              {canDelete && (
-                <button
-                  type="button"
-                  onClick={handleOpenDeleteConfirm}
-                  className="text-xs text-gray-400 hover:text-red-600 transition px-1 py-0.5 rounded-full hover:bg-red-50 opacity-60 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100"
-                  title="Delete message"
-                  aria-label="Delete message"
-                >
-                  🗑️
-                </button>
-              )}
             </div>
           </div>
         </div>
@@ -554,7 +682,14 @@ const MessageBubble = ({
             <>
               <div ref={bubbleAnchorRef} className="relative w-fit max-w-full">
                 <div
+                  onClickCapture={handleBubbleClickCapture}
                   onClick={handleToggleBubbleReaction}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={clearLongPressTimer}
+                  onPointerCancel={clearLongPressTimer}
+                  onContextMenu={handleBubbleContextMenu}
+                  style={canDelete ? { WebkitTouchCallout: 'none' } : undefined}
                   className={`${bubblePaddingClass} rounded-2xl shadow-sm text-[17px] md:text-base max-w-full transition ${
                     canReact ? 'cursor-pointer active:scale-[0.98]' : ''
                   } ${
@@ -562,19 +697,19 @@ const MessageBubble = ({
                       ? `bg-gradient-to-br from-blue-500 to-blue-600 text-white rounded-br-none ${
                           showAdminDeletedBanner
                             ? 'ring-2 ring-red-400 opacity-90'
-                            : showReactionPicker
+                            : showReactionPicker || deleteMenuMode
                             ? 'ring-2 ring-blue-300'
                             : ''
                         }`
                       : showAdminDeletedBanner
                       ? 'bg-red-50/40 text-gray-900 rounded-bl-none border-2 border-dashed border-red-300 opacity-90'
-                      : showReactionPicker
+                      : showReactionPicker || deleteMenuMode
                       ? 'bg-blue-50/70 text-gray-900 rounded-bl-none border border-blue-300 ring-2 ring-blue-200'
                       : mentionsMe
                       ? 'bg-amber-50/70 text-gray-900 rounded-bl-none border border-amber-300 ring-1 ring-amber-200'
                       : 'bg-white text-gray-900 rounded-bl-none border border-gray-200'
                   }`}
-                  title={canReact ? 'Tap to react with emoji' : undefined}
+                  title={canReact ? (canDelete ? 'Tap to react · Long press to delete' : 'Tap to react with emoji') : undefined}
                 >
                   {showAdminDeletedBanner && (
                     <AdminDeletedBanner deletedBy={message.deletedBy} isCurrentUser={isCurrentUser} />
@@ -600,33 +735,27 @@ const MessageBubble = ({
                     </p>
                   )}
                 </div>
-                {showReactionPicker && (
-                  <ReactionPickerBar
-                    alignRight={isCurrentUser}
-                    openBelow={openPickerBelow}
-                    onSelectEmoji={handleReaction}
-                    onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
-                    onRequestDelete={canDelete ? handleOpenDeleteConfirm : undefined}
-                  />
-                )}
-                {confirmDeleteOpen && (
-                  <DeleteConfirmPopover
-                    alignRight={isCurrentUser}
-                    openBelow={openPickerBelow}
-                    deleting={deleting}
-                    error={deleteError}
-                    onCancel={() => {
-                      setConfirmDeleteOpen(false);
-                      setDeleteError('');
-                    }}
-                    onConfirm={handleConfirmDelete}
-                  />
-                )}
+                <BubblePopovers
+                  showReactionPicker={showReactionPicker}
+                  deleteMenuMode={deleteMenuMode}
+                  alignRight={isCurrentUser}
+                  openBelow={openPickerBelow}
+                  deleting={deleting}
+                  deleteError={deleteError}
+                  onSelectEmoji={handleReaction}
+                  onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
+                  onChooseDelete={() => {
+                    setDeleteError('');
+                    setDeleteMenuMode('confirm');
+                  }}
+                  onCancelDelete={handleCancelDelete}
+                  onConfirmDelete={handleConfirmDelete}
+                />
               </div>
               <ReactionBadges
                 reactions={message.reactions}
                 alignRight={isCurrentUser}
-                onSelectEmoji={handleReaction}
+                onSelectEmoji={canReact ? handleReaction : undefined}
               />
             </>
           )}
@@ -646,17 +775,6 @@ const MessageBubble = ({
                 aria-label={hasVoice && !hasPhoto ? 'React to voice message' : 'React to media'}
               >
                 ☺
-              </button>
-            )}
-            {canDelete && (
-              <button
-                type="button"
-                onClick={handleOpenDeleteConfirm}
-                className="text-xs text-gray-400 hover:text-red-600 transition px-1 py-0.5 rounded-full hover:bg-red-50 opacity-60 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100"
-                title="Delete message"
-                aria-label="Delete message"
-              >
-                🗑️
               </button>
             )}
           </div>
