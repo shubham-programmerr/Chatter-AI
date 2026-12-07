@@ -10,31 +10,41 @@ export const useTheme = () => {
   return context;
 };
 
+const THEME_STORAGE_KEY = 'chatterai_theme_mode';
+
 export const ThemeProvider = ({ children }) => {
   const [isDarkMode, setIsDarkMode] = useState(() => {
-    // Check localStorage for saved preference
-    const saved = localStorage.getItem('theme');
-    if (saved) {
-      return saved === 'dark';
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'dark' || saved === 'light') {
+        return saved === 'dark';
+      }
+      // Clear legacy auto-populated key that previously defaulted from OS dark mode
+      localStorage.removeItem('theme');
+    } catch {
+      // Ignore storage access errors and keep Sun (light) mode as default
     }
-    // Check system preference
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    return false;
   });
 
-  // Apply theme to document
+  // Apply theme class to document root without forcing OS dark mode on first visit
   useEffect(() => {
     const html = document.documentElement;
     if (isDarkMode) {
       html.classList.add('dark');
-      localStorage.setItem('theme', 'dark');
     } else {
       html.classList.remove('dark');
-      localStorage.setItem('theme', 'light');
     }
   }, [isDarkMode]);
 
   const toggleTheme = () => {
-    setIsDarkMode(!isDarkMode);
+    const next = !isDarkMode;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next ? 'dark' : 'light');
+    } catch {
+      // Ignore storage write errors
+    }
+    setIsDarkMode(next);
   };
 
   const value = {
