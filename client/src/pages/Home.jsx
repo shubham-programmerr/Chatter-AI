@@ -57,6 +57,7 @@ const Home = () => {
   const [busyFriendActionId, setBusyFriendActionId] = useState('');
   const [unreadDmRoomIds, setUnreadDmRoomIds] = useState(() => new Set());
   const [friendBannerError, setFriendBannerError] = useState('');
+  const [preferredFriendsSubView, setPreferredFriendsSubView] = useState(null);
   const branding = getCustomBranding(user?.email);
 
   useEffect(() => {
@@ -708,7 +709,10 @@ const Home = () => {
               {activeHomeTab === 'rooms' && friendsData.incomingRequests.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setActiveHomeTab('friends')}
+                  onClick={() => {
+                    setPreferredFriendsSubView('requests');
+                    setActiveHomeTab('friends');
+                  }}
                   className="text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-200 dark:hover:bg-emerald-900/70 transition"
                 >
                   📩 {friendsData.incomingRequests.length} friend request{friendsData.incomingRequests.length > 1 ? 's' : ''}
@@ -732,6 +736,8 @@ const Home = () => {
                   loading={loadingFriends}
                   busyActionId={busyFriendActionId}
                   unreadDmRoomIds={unreadDmRoomIds}
+                  preferredView={preferredFriendsSubView}
+                  onPreferredViewHandled={() => setPreferredFriendsSubView(null)}
                   onAcceptRequest={handleAcceptFriendRequest}
                   onDeclineRequest={handleDeclineFriendRequest}
                   onOpenDmWithFriend={handleOpenDmWithFriend}
