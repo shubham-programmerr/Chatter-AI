@@ -1,4 +1,5 @@
 // Using Groq API
+const mongoose = require('mongoose');
 const { googleSearch, formatSearchResults } = require('../utils/googleSearch');
 const { getWeather, formatWeather } = require('../utils/weatherAPI');
 const {
@@ -18,9 +19,10 @@ const {
   formatLearnedFacts,
   touchFactsUsage
 } = require('../utils/botLearning');
-const { parseBotCommand, executeRoomCommand, generateBotCompletion } = require('../utils/botActions');
+const { parseBotCommand, executeRoomCommand, generateBotCompletion, VISION_MODEL_PRIORITY } = require('../utils/botActions');
 const { checkRoomAccess } = require('../utils/roomAccess');
 const { filterContent } = require('../utils/contentFilter');
+const { validateChatImageUrl } = require('../utils/imageValidator');
 const { extractBotPrompt, extractCommandPrompt } = require('../utils/botTrigger');
 const { classifyBotConversationMode, getConversationToneInstruction } = require('../utils/botTone');
 
@@ -228,19 +230,93 @@ const shouldSearch = (query) => {
   return searchPatterns.some(pattern => pattern.test(lowerQuery));
 };
 
+const EXPLICIT_PHOTO_REFERENCE_RE =
+  /\b(?:this|that|last|above|previous|is|ye|us|wo|the)\s+(?:photo|pic|picture|image|screenshot|img|snap)\b|\b(?:photo|pic|picture|image|screenshot)\s+(?:mein|me|pe|ko|dekho|dekh|batao|padho|read|check|solve|explain)\b/i;
+
+const BARE_TAG_ONLY_RE = /^(?:hey|hi|hii+|hello|rivo|riv|bot)[!.,\s]*$/i;
+
+/**
+ * Resolve a validated image URL for Rivo Vision from direct attachment,
+ * replied-to photo message, or an explicit recent photo reference in the room.
+ */
+const resolveVisionPhotoContext = async ({ roomId, directImageUrl, replyToId, botPrompt }) => {
+  if (directImageUrl) {
+    return {
+      imageUrl: directImageUrl,
+      source: 'attached',
+      sourceCaption: '',
+      sourceSender: ''
+    };
+  }
+
+  if (replyToId && mongoose.isValidObjectId(String(replyToId).trim())) {
+    const repliedMsg = await Message.findOne({
+      _id: String(replyToId).trim(),
+      room: roomId,
+      isDeleted: { $ne: true },
+      senderUsername: { $ne: 'System' }
+    })
+      .select('fileUrl content senderUsername isBot')
+      .lean();
+
+    if (repliedMsg?.fileUrl) {
+      const check = validateChatImageUrl(repliedMsg.fileUrl);
+      if (check.valid && check.url) {
+        return {
+          imageUrl: check.url,
+          source: 'replied',
+          sourceCaption: typeof repliedMsg.content === 'string' ? repliedMsg.content.trim() : '',
+          sourceSender: repliedMsg.isBot ? 'Rivo' : (repliedMsg.senderUsername || 'User')
+        };
+      }
+    }
+  }
+
+  if (EXPLICIT_PHOTO_REFERENCE_RE.test(botPrompt || '')) {
+    const recentPhotoMsg = await Message.findOne({
+      room: roomId,
+      isDeleted: { $ne: true },
+      senderUsername: { $ne: 'System' },
+      fileUrl: { $nin: ['', null] }
+    })
+      .sort({ createdAt: -1 })
+      .select('fileUrl content senderUsername isBot')
+      .lean();
+
+    if (recentPhotoMsg?.fileUrl) {
+      const check = validateChatImageUrl(recentPhotoMsg.fileUrl);
+      if (check.valid && check.url) {
+        return {
+          imageUrl: check.url,
+          source: 'recent',
+          sourceCaption: typeof recentPhotoMsg.content === 'string' ? recentPhotoMsg.content.trim() : '',
+          sourceSender: recentPhotoMsg.isBot ? 'Rivo' : (recentPhotoMsg.senderUsername || 'User')
+        };
+      }
+    }
+  }
+
+  return { imageUrl: '', source: '', sourceCaption: '', sourceSender: '' };
+};
+
 const handleBotMessage = async (req, res, io) => {
   try {
-    const { roomId, userId, messageContent } = req.body;
+    const { roomId, userId, messageContent, imageUrl, replyToId } = req.body;
     const authUserId = req.userId || userId;
-    console.log('🤖 Bot request received:', { roomId, userId: authUserId });
+    console.log('🤖 Bot request received:', { roomId, userId: authUserId, hasImage: Boolean(imageUrl), hasReplyTo: Boolean(replyToId) });
 
     // SECURITY: Validate required fields
-    if (!roomId || !authUserId || !messageContent) {
+    const imageCheck = validateChatImageUrl(imageUrl);
+    if (!imageCheck.valid) {
+      return res.status(400).json({ error: imageCheck.error });
+    }
+
+    if (!roomId || !authUserId || (!messageContent && !imageCheck.url)) {
       return res.status(400).json({ error: 'Missing required fields' });
     }
 
     // SECURITY: Enforce message length limit
-    if (messageContent.length > MAX_MESSAGE_LENGTH) {
+    if (typeof messageContent === 'string' && messageContent.length > MAX_MESSAGE_LENGTH) {
       return res.status(400).json({ error: `Message too long. Maximum ${MAX_MESSAGE_LENGTH} characters allowed.` });
     }
 
@@ -255,7 +331,7 @@ const handleBotMessage = async (req, res, io) => {
     }
 
     // Extract bot prompt cleanly from @bot / @rivo / @riv / natural "rivo" / "riv" messages
-    let botPrompt = extractBotPrompt(messageContent);
+    let botPrompt = extractBotPrompt(messageContent || (imageCheck.url ? '@rivo' : ''));
     const commandPrompt = extractCommandPrompt(botPrompt) || botPrompt;
 
     if (!botPrompt) {
@@ -314,12 +390,24 @@ const handleBotMessage = async (req, res, io) => {
       }
     }
 
-    // Load conversation memory (25 recent turns), relevant learned facts (up to 20), and older keyword matches in parallel
-    const [currentUser, conversationHistory, learnedFacts] = await Promise.all([
+    // Load conversation memory (25 recent turns), relevant learned facts (up to 20), and optional photo vision context in parallel
+    const [currentUser, conversationHistory, learnedFacts, visionContext] = await Promise.all([
       User.findById(authUserId).select('username').lean(),
-      getConversationMemory(roomId, 25, messageContent),
-      getLearnedFacts(roomId, 20, botPrompt)
+      getConversationMemory(roomId, 25, messageContent || ''),
+      getLearnedFacts(roomId, 20, botPrompt),
+      resolveVisionPhotoContext({
+        roomId,
+        directImageUrl: imageCheck.url,
+        replyToId,
+        botPrompt
+      })
     ]);
+
+    const visionImageUrl = visionContext?.imageUrl || '';
+    const effectiveVisionPrompt =
+      visionImageUrl && BARE_TAG_ONLY_RE.test(botPrompt)
+        ? 'Please inspect this photo carefully and describe or helpfully answer about what is shown.'
+        : botPrompt;
 
     const currentUsername = currentUser?.username || 'User';
     const recentIds = conversationHistory.map((m) => m._id).filter(Boolean);
@@ -358,8 +446,8 @@ const handleBotMessage = async (req, res, io) => {
       hasWeather: Boolean(weatherInfo)
     });
 
-    // Check if query needs general search (skip search for playful romantic or weather turns)
-    if (!weatherInfo && preliminaryMode !== 'romantic' && shouldSearch(botPrompt)) {
+    // Check if query needs general search (skip search for vision photo queries, weather, or playful romantic turns)
+    if (!visionImageUrl && !weatherInfo && preliminaryMode !== 'romantic' && shouldSearch(botPrompt)) {
       searchResults = await googleSearch(botPrompt);
       searchContext = formatSearchResults(searchResults);
     }
@@ -424,12 +512,23 @@ Base your answer primarily on these search results.` : ''}
 
 ${hasContextReference ? 'The user is referencing earlier context - answer strictly from actual human statements in the memory summary, learned facts, recalled older messages, and conversation history above (never fabricate missing info).' : ''}
 
+${visionImageUrl ? `PHOTO / VISION CONTEXT:
+The user ${visionContext.source === 'attached' ? 'attached a photo' : visionContext.source === 'replied' ? `replied to ${visionContext.sourceSender}'s photo${visionContext.sourceCaption ? ` (caption: "${visionContext.sourceCaption}")` : ''}` : `referenced ${visionContext.sourceSender}'s recent photo${visionContext.sourceCaption ? ` (caption: "${visionContext.sourceCaption}")` : ''}`}.
+Inspect the image directly (objects, text/OCR, code, errors, UI, math, food, scenes) and give an accurate, helpful answer in the user's language without claiming you cannot see images or guessing real-life private identities.` : ''}
+
 ${isTeaching ? 'The user just shared something to remember. Acknowledge naturally and let them know you will remember it.' : ''}`;
 
     if (!process.env.GROQ_API_KEY) {
       console.error('❌ Bot error: GROQ_API_KEY is not configured');
       return res.status(500).json({ error: 'Bot service is not configured (missing GROQ_API_KEY)' });
     }
+
+    const userTurnContent = visionImageUrl
+      ? [
+          { type: 'text', text: effectiveVisionPrompt },
+          { type: 'image_url', image_url: { url: visionImageUrl } }
+        ]
+      : botPrompt;
 
     let botReply = '';
     if (io) {
@@ -442,8 +541,9 @@ ${isTeaching ? 'The user just shared something to remember. Acknowledge naturall
     try {
       botReply = await generateBotCompletion({
         maxTokens: 700,
-        temperature: 0.76,
+        temperature: visionImageUrl ? 0.55 : 0.76,
         allowDevanagari: userHasDevanagari,
+        ...(visionImageUrl ? { models: VISION_MODEL_PRIORITY } : {}),
         messages: [
           {
             role: 'system',
@@ -451,10 +551,20 @@ ${isTeaching ? 'The user just shared something to remember. Acknowledge naturall
           },
           {
             role: 'user',
-            content: botPrompt
+            content: userTurnContent
           }
         ]
       });
+    } catch (visionErr) {
+      if (visionImageUrl && visionErr?.status === 400 && /image|pixel|dimension|media/i.test(visionErr.message || '')) {
+        const fallbackMsg = await saveAndEmitBotMessage({
+          roomId,
+          content: '📷 This image is a bit too small or unclear for me to inspect properly. Try sharing a clearer photo and ask again!',
+          io
+        });
+        return res.json(fallbackMsg);
+      }
+      throw visionErr;
     } finally {
       if (io) {
         io.to(roomId.toString()).emit('userStoppedTyping', {

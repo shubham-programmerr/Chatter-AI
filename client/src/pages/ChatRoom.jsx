@@ -738,6 +738,27 @@ const ChatRoom = () => {
     setEditingMessage(msg);
   }, []);
 
+  const handleAskRivoAboutPhoto = useCallback(
+    (targetMessage) => {
+      const targetId = targetMessage?._id || targetMessage?.messageId;
+      if (!targetId || String(targetId).startsWith('tmp-')) return;
+      const fullMsg = messages.find((m) => String(m._id) === String(targetId)) || targetMessage;
+      if (fullMsg?.isDeleted) return;
+
+      setEditingMessage(null);
+      setReplyingTo(fullMsg);
+      setPreviewImage(null);
+      setConfirmDeleteImage(false);
+      mentionNonceRef.current += 1;
+      setPendingMention({
+        username: 'rivo',
+        key: mentionNonceRef.current,
+        avoidDuplicateBotTag: true
+      });
+    },
+    [messages]
+  );
+
   const handleEditMessage = useCallback(
     async (messageId, nextContent) => {
       if (!messageId || String(messageId).startsWith('tmp-')) return;
@@ -868,7 +889,9 @@ const ChatRoom = () => {
         {
           roomId,
           userId: user._id,
-          messageContent: trimmed
+          messageContent: trimmed,
+          ...(cleanFileUrl ? { imageUrl: cleanFileUrl } : {}),
+          ...(replyToId ? { replyToId } : {})
         },
         {
           headers: { Authorization: `Bearer ${token}` }
@@ -1296,6 +1319,7 @@ const ChatRoom = () => {
               canManageRoom={canManageRoom}
               onPinMessage={handlePinMessage}
               onUnpinMessage={handleUnpinMessage}
+              onAskBotPhoto={handleAskRivoAboutPhoto}
               onViewProfile={setPreviewProfile}
               onViewSeenBy={setSeenModalData}
               onViewImage={handleOpenPhotoPreview}
@@ -1371,6 +1395,23 @@ const ChatRoom = () => {
                 )}
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
+                {previewImage.messageId && !String(previewImage.messageId).startsWith('tmp-') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAskRivoAboutPhoto({
+                        _id: previewImage.messageId,
+                        senderUsername: previewImage.senderName,
+                        fileUrl: previewImage.url,
+                        content: previewImage.caption || ''
+                      })
+                    }
+                    className="text-xs font-semibold bg-purple-100 dark:bg-purple-950/70 hover:bg-purple-200 dark:hover:bg-purple-900/70 text-purple-700 dark:text-purple-300 px-3 py-1.5 rounded-lg transition"
+                    title="Ask Rivo AI about this photo"
+                  >
+                    🤖 Ask Rivo
+                  </button>
+                )}
                 <a
                   href={previewImage.url}
                   download={`chatter-photo-${Date.now()}.jpg`}

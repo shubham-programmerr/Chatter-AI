@@ -8,6 +8,7 @@ import {
   filterMentionSuggestions,
   findActiveMentionQuery,
   getOnlineMentionTargets,
+  isBotTriggerMessage,
   splitMessageWithMentions
 } from '../../utils/mentions';
 import { processChatImageFile } from '../../utils/imageUpload';
@@ -234,6 +235,7 @@ const ChatWindow = ({
   canManageRoom = false,
   onPinMessage,
   onUnpinMessage,
+  onAskBotPhoto,
   onViewProfile,
   onViewSeenBy,
   onViewImage,
@@ -761,12 +763,16 @@ const ChatWindow = ({
     [input, cursorPos, notifyTypingActivity]
   );
 
-  // Consume quick `@` mentions triggered from OnlineUsers sidebar
+  // Consume quick `@` mentions triggered from OnlineUsers sidebar or Ask Rivo Photo shortcut
   useEffect(() => {
     if (!pendingMention?.username) return;
-    insertMentionUsername(pendingMention.username, true);
+    if (pendingMention.avoidDuplicateBotTag && isBotTriggerMessage(input)) {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } else {
+      insertMentionUsername(pendingMention.username, true);
+    }
     onPendingMentionConsumed?.();
-  }, [pendingMention, insertMentionUsername, onPendingMentionConsumed]);
+  }, [pendingMention, input, insertMentionUsername, onPendingMentionConsumed]);
 
   const handleInputChange = (e) => {
     const el = e.currentTarget;
@@ -1181,6 +1187,7 @@ const ChatWindow = ({
                     canManageRoom={canManageRoom}
                     onPin={onPinMessage}
                     onUnpin={onUnpinMessage}
+                    onAskBotPhoto={onAskBotPhoto}
                     onViewProfile={onViewProfile}
                     onViewSeenBy={onViewSeenBy}
                     onViewImage={onViewImage}
@@ -1367,8 +1374,27 @@ const ChatWindow = ({
                   />
                   <div className="flex-1 min-w-0">
                     <p className="text-xs md:text-sm font-semibold text-gray-800 dark:text-slate-100 truncate">{pendingImage.name}</p>
-                    <p className="text-[11px] text-gray-500 dark:text-slate-400">Photo ready — add a caption or tap Send</p>
+                    <p className="text-[11px] text-gray-500 dark:text-slate-400">Photo ready — add a caption or tap 🤖 Ask Rivo</p>
                   </div>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      if (!isBotTriggerMessage(input)) {
+                        insertMentionUsername('rivo', false);
+                      } else {
+                        requestAnimationFrame(() => inputRef.current?.focus());
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex-shrink-0 border ${
+                      isBotTriggerMessage(input)
+                        ? 'bg-purple-600 text-white border-purple-600'
+                        : 'bg-purple-100 dark:bg-purple-950/70 hover:bg-purple-200 dark:hover:bg-purple-900/70 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800'
+                    }`}
+                    title="Ask Rivo AI about this photo"
+                  >
+                    🤖 Ask Rivo
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

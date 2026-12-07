@@ -118,6 +118,7 @@ const MessageActionPopover = ({
   alignRight,
   openBelow,
   canReply,
+  canAskBotPhoto,
   canEdit,
   canPin,
   isPinned,
@@ -127,6 +128,7 @@ const MessageActionPopover = ({
   pinning,
   error,
   onReply,
+  onAskBotPhoto,
   onEdit,
   onTogglePin,
   onCopy,
@@ -147,6 +149,16 @@ const MessageActionPopover = ({
         icon: '↩️',
         label: 'Reply',
         onClick: onReply,
+        danger: false,
+        disabled: false
+      });
+    }
+    if (canAskBotPhoto) {
+      items.push({
+        key: 'ask-bot-photo',
+        icon: '🤖',
+        label: 'Ask Rivo',
+        onClick: onAskBotPhoto,
         danger: false,
         disabled: false
       });
@@ -257,6 +269,7 @@ const BubblePopovers = ({
   showReactionPicker,
   actionMenuMode,
   canReply,
+  canAskBotPhoto,
   canEdit,
   canPin,
   isPinned,
@@ -270,6 +283,7 @@ const BubblePopovers = ({
   onSelectEmoji,
   onMoreEmojis,
   onReply,
+  onAskBotPhoto,
   onEdit,
   onTogglePin,
   onCopy,
@@ -291,6 +305,7 @@ const BubblePopovers = ({
       alignRight={alignRight}
       openBelow={openBelow}
       canReply={canReply}
+      canAskBotPhoto={canAskBotPhoto}
       canEdit={canEdit}
       canPin={canPin}
       isPinned={isPinned}
@@ -300,6 +315,7 @@ const BubblePopovers = ({
       pinning={pinning}
       error={deleteError}
       onReply={onReply}
+      onAskBotPhoto={onAskBotPhoto}
       onEdit={onEdit}
       onTogglePin={onTogglePin}
       onCopy={onCopy}
@@ -526,6 +542,7 @@ const MessageBubble = ({
   canManageRoom = false,
   onPin,
   onUnpin,
+  onAskBotPhoto,
   onReply,
   onJumpToMessage,
   isHighlighted = false,
@@ -592,6 +609,9 @@ const MessageBubble = ({
   );
   const canReact = !isPending && !isDeleted;
   const canReply = Boolean(!isPending && !isDeleted && onReply && message.senderUsername !== 'System');
+  const canAskBotPhoto = Boolean(
+    hasPhoto && !isPending && !isDeleted && onAskBotPhoto && message.senderUsername !== 'System'
+  );
   const canEdit = Boolean(
     isCurrentUser && !isBot && !isPending && !isDeleted && onEdit && message.senderUsername !== 'System'
   );
@@ -603,7 +623,7 @@ const MessageBubble = ({
   const canDelete = Boolean(
     !isPending && !isDeleted && onDelete && (isCurrentUser || isAdminView) && message.senderUsername !== 'System'
   );
-  const hasLongPressMenu = canReply || canEdit || canPin || canCopy || canDelete;
+  const hasLongPressMenu = canReply || canAskBotPhoto || canEdit || canPin || canCopy || canDelete;
 
   useEffect(() => {
     if (!showReactionPicker && !actionMenuMode) return undefined;
@@ -858,21 +878,30 @@ const MessageBubble = ({
   const handleSwipePointerEnd = (e) => finishSwipeGesture(e, true);
   const handleSwipePointerCancel = (e) => finishSwipeGesture(e, false);
 
-  const handleReplyFromMenu = (e) => {
-    e?.stopPropagation?.();
-    if (!canReply) return;
+  const closeMenus = () => {
     setActionMenuMode(null);
     setDeleteError('');
     setShowReactionPicker(false);
+  };
+
+  const handleReplyFromMenu = (e) => {
+    e?.stopPropagation?.();
+    if (!canReply) return;
+    closeMenus();
     onReply(message);
+  };
+
+  const handleAskBotPhotoFromMenu = (e) => {
+    e?.stopPropagation?.();
+    if (!canAskBotPhoto) return;
+    closeMenus();
+    onAskBotPhoto(message);
   };
 
   const handleEditFromMenu = (e) => {
     e?.stopPropagation?.();
     if (!canEdit) return;
-    setActionMenuMode(null);
-    setDeleteError('');
-    setShowReactionPicker(false);
+    closeMenus();
     onEdit(message);
   };
 
@@ -1092,6 +1121,7 @@ const MessageBubble = ({
                     showReactionPicker={showReactionPicker}
                     actionMenuMode={actionMenuMode}
                     canReply={canReply}
+                    canAskBotPhoto={canAskBotPhoto}
                     canEdit={canEdit}
                     canPin={canPin}
                     isPinned={isPinned}
@@ -1105,6 +1135,7 @@ const MessageBubble = ({
                     onSelectEmoji={handleReaction}
                     onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
                     onReply={handleReplyFromMenu}
+                    onAskBotPhoto={handleAskBotPhotoFromMenu}
                     onEdit={handleEditFromMenu}
                     onTogglePin={handleTogglePinFromMenu}
                     onCopy={handleCopyMessage}
@@ -1260,6 +1291,7 @@ const MessageBubble = ({
                   showReactionPicker={showReactionPicker}
                   actionMenuMode={actionMenuMode}
                   canReply={canReply}
+                  canAskBotPhoto={canAskBotPhoto}
                   canEdit={canEdit}
                   canPin={canPin}
                   isPinned={isPinned}
@@ -1273,6 +1305,7 @@ const MessageBubble = ({
                   onSelectEmoji={handleReaction}
                   onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
                   onReply={handleReplyFromMenu}
+                  onAskBotPhoto={handleAskBotPhotoFromMenu}
                   onEdit={handleEditFromMenu}
                   onTogglePin={handleTogglePinFromMenu}
                   onCopy={handleCopyMessage}

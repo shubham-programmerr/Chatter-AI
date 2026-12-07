@@ -30,7 +30,9 @@ const formatMemoryLine = (msg, index, maxChars = MAX_MSG_CHARS) => {
   const sender = msg.isBot ? 'Rivo' : (msg.sender?.username || msg.senderUsername || 'User');
   const time = formatTimestamp(msg.createdAt || Date.now());
   const raw = (msg.content || '').trim();
-  const content = raw.length > maxChars ? raw.substring(0, maxChars) + '...' : raw;
+  const clipped = raw.length > maxChars ? raw.substring(0, maxChars) + '...' : raw;
+  const mediaTag = msg.fileUrl ? '[shared a photo]' : msg.audioUrl ? '[sent a voice message]' : '';
+  const content = [mediaTag, clipped].filter(Boolean).join(' ');
   const replyName = msg.replyTo?.senderUsername
     ? (msg.replyTo.isBot ? 'Rivo' : msg.replyTo.senderUsername)
     : '';

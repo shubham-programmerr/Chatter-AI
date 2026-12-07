@@ -10,6 +10,7 @@ const WELCOME_COOLDOWN_MS = 5 * 60 * 1000;
 const welcomeCooldowns = new Map();
 
 const MODEL_PRIORITY = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+const VISION_MODEL_PRIORITY = ['qwen/qwen3.8-27b'];
 
 const getGroqClient = () => {
   if (!process.env.GROQ_API_KEY) return null;
@@ -577,6 +578,8 @@ const maybeAutoReact = async ({ io, roomId, message, botConfig = null }) => {
 };
 
 module.exports = {
+  MODEL_PRIORITY,
+  VISION_MODEL_PRIORITY,
   parseBotCommand,
   executeRoomCommand,
   sendAutoWelcome,
