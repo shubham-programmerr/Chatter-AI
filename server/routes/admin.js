@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Room = require('../models/Room');
 const Message = require('../models/Message');
 const FriendRequest = require('../models/FriendRequest');
+const RoomInvite = require('../models/RoomInvite');
 const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
 const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 const { hasWarningWindowExpired } = require('../utils/contentFilter');
@@ -82,8 +83,11 @@ router.delete('/rooms/:id', adminMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'Room not found' });
     }
 
-    // Delete all messages in this room
-    await Message.deleteMany({ room: roomId });
+    // Delete all messages and invites in this room
+    await Promise.all([
+      Message.deleteMany({ room: roomId }),
+      typeof RoomInvite.deleteMany === 'function' ? RoomInvite.deleteMany({ room: roomId }) : Promise.resolve()
+    ]);
 
     console.log('✅ Room deleted:', room.name);
     res.json({ message: 'Room deleted successfully', room });

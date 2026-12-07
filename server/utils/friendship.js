@@ -90,7 +90,7 @@ const verifySharedRoomEligibility = async ({ io, roomId, requesterId, recipientI
   }
 
   const [room, requesterUser, recipientUser] = await Promise.all([
-    Room.findById(roomId).select('name isDM isPrivate isPersonal owner users').lean(),
+    Room.findById(roomId).select('name isDM isPrivate isPersonal owner users invitedUsers').lean(),
     User.findById(reqStr).select('username isAdmin').lean(),
     User.findById(recStr).select('username isAdmin').lean()
   ]);

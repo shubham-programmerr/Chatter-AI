@@ -6,6 +6,7 @@ import useVisualViewport from '../hooks/useVisualViewport';
 import ChatWindow from '../components/Chat/ChatWindow';
 import { DoubleCheckIcon } from '../components/Chat/MessageBubble';
 import EmojiPickerModal from '../components/Chat/EmojiPickerModal';
+import InviteFriendsModal from '../components/Chat/InviteFriendsModal';
 import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
@@ -53,7 +54,7 @@ const ChatRoom = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, onRoomInviteReceived, onRoomInviteUpdated, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -73,6 +74,7 @@ const ChatRoom = () => {
     setReplyingTo(null);
     setEditingMessage(null);
     setConfirmUnfriendDm(false);
+    setShowInviteModal(false);
     setFriendError('');
     setBotError('');
   }, [roomId]);
@@ -93,6 +95,8 @@ const ChatRoom = () => {
   const [busyFriendId, setBusyFriendId] = useState('');
   const [friendError, setFriendError] = useState('');
   const [confirmUnfriendDm, setConfirmUnfriendDm] = useState(false);
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [roomInviteNotice, setRoomInviteNotice] = useState(null);
   const mentionNonceRef = useRef(0);
   const seenEmittedIdsRef = useRef(new Set());
   const typingTimersRef = useRef({});
@@ -687,6 +691,68 @@ const ChatRoom = () => {
     };
   }, [token, roomId, room?.isDM, onFriendshipUpdated, onDmFriendshipStatusChanged, fetchRoomFriendStatuses, fetchData]);
 
+  useEffect(() => {
+    if (!token) return undefined;
+    const offInvite = onRoomInviteReceived((payload) => {
+      if (!payload?.roomId || !payload?.dmRoomId) return;
+      if (String(payload.dmRoomId) === String(roomId)) return;
+      setRoomInviteNotice(payload);
+    });
+    const offInviteUpdated = onRoomInviteUpdated((payload) => {
+      if (!payload?.inviteId) return;
+      const targetInviteId = String(payload.inviteId);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.roomInvite?.inviteId && String(m.roomInvite.inviteId) === targetInviteId
+            ? {
+                ...m,
+                roomInvite: {
+                  ...m.roomInvite,
+                  status: payload.status || m.roomInvite.status,
+                  respondedAt: payload.respondedAt || m.roomInvite.respondedAt
+                }
+              }
+            : m
+        )
+      );
+    });
+    return () => {
+      offInvite?.();
+      offInviteUpdated?.();
+    };
+  }, [token, roomId, onRoomInviteReceived, onRoomInviteUpdated]);
+
+  const handleRespondRoomInvite = useCallback(
+    async (inviteId, action) => {
+      if (!inviteId || !token) return;
+      const res = await axios.post(
+        `${API_URL}/friends/room-invites/${inviteId}/respond`,
+        { action },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const updated = res.data || {};
+      const nextStatus = updated.status || (action === 'accept' ? 'accepted' : 'rejected');
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.roomInvite?.inviteId && String(m.roomInvite.inviteId) === String(inviteId)
+            ? {
+                ...m,
+                roomInvite: {
+                  ...m.roomInvite,
+                  status: nextStatus,
+                  respondedAt: updated.respondedAt || new Date().toISOString()
+                }
+              }
+            : m
+        )
+      );
+      if (action === 'accept' && updated.roomId) {
+        navigate(`/chat/${updated.roomId}`);
+      }
+    },
+    [token, navigate]
+  );
+
   const handleSendFriendRequest = useCallback(
     async (targetUser) => {
       const targetId = targetUser?._id || targetUser?.userId;
@@ -1117,6 +1183,9 @@ const ChatRoom = () => {
 
   const canManageRoom = Boolean(
     !isDmRoom && room && (room.owner?._id === user?._id || room.owner?.toString?.() === user?._id || user?.isAdmin)
+  );
+  const canInviteFriends = Boolean(
+    room && !isDmRoom && !room.isPersonal && (!room.isPrivate || canManageRoom)
   );
   const canPinMessages = isDmRoom
     ? Boolean(dmMeta?.areFriends && !dmMeta?.isModeratorView)
@@ -1598,6 +1667,35 @@ const ChatRoom = () => {
 
           {/* Chat Window - Scrollable messages and input */}
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+            {roomInviteNotice && (
+              <div className="bg-emerald-50 dark:bg-emerald-950/60 border-b border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200 px-4 py-2 text-xs md:text-sm flex items-center justify-between gap-2 flex-shrink-0">
+                <span className="truncate">
+                  📩 <span className="font-bold">@{roomInviteNotice.senderUsername || 'Friend'}</span> invited you to{' '}
+                  <span className="font-bold">#{roomInviteNotice.roomName}</span>
+                </span>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetDm = roomInviteNotice.dmRoomId;
+                      setRoomInviteNotice(null);
+                      if (targetDm) navigate(`/chat/${targetDm}`);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition"
+                  >
+                    Open DM
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoomInviteNotice(null)}
+                    className="text-emerald-600 dark:text-emerald-300 hover:text-emerald-900 font-bold px-1"
+                    aria-label="Dismiss invite notification"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
             {(botError || friendError) && (
               <div className="bg-red-50 dark:bg-red-950/60 border-b border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-2 text-xs md:text-sm flex items-center justify-between gap-3 flex-shrink-0">
                 <span>{friendError || botError}</span>
@@ -1639,9 +1737,13 @@ const ChatRoom = () => {
               editingMessage={editingMessage}
               pinnedMessage={room?.pinnedMessage || null}
               canManageRoom={canPinMessages}
+              canInviteFriends={canInviteFriends}
               onPinMessage={handlePinMessage}
               onUnpinMessage={handleUnpinMessage}
               onAskBotPhoto={isDmRoom ? undefined : handleAskRivoAboutPhoto}
+              onOpenInviteFriends={() => setShowInviteModal(true)}
+              onRespondRoomInvite={handleRespondRoomInvite}
+              onEnterInvitedRoom={(targetRoomId) => navigate(`/chat/${targetRoomId}`)}
               onViewProfile={setPreviewProfile}
               onViewSeenBy={setSeenModalData}
               onViewImage={handleOpenPhotoPreview}
@@ -1969,6 +2071,16 @@ const ChatRoom = () => {
         submitting={togglingPrivacy}
         onSubmit={(pwd) => applyPrivacyUpdate(true, pwd)}
         onClose={() => setPrivacyPasswordModal(false)}
+      />
+
+      {/* Invite Friends Modal (opened from composer + button) */}
+      <InviteFriendsModal
+        isOpen={showInviteModal}
+        roomId={room?._id || roomId}
+        roomName={room?.name}
+        isPrivate={Boolean(room?.isPrivate)}
+        token={token}
+        onClose={() => setShowInviteModal(false)}
       />
 
       {/* Full Emoji Reaction Picker Modal (opened from + button) */}

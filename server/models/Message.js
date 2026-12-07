@@ -1,5 +1,35 @@
 const mongoose = require('mongoose');
 
+const roomInviteSnapshotSchema = new mongoose.Schema({
+  inviteId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'RoomInvite',
+    default: null
+  },
+  roomId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Room',
+    default: null
+  },
+  roomName: {
+    type: String,
+    default: ''
+  },
+  isPrivate: {
+    type: Boolean,
+    default: false
+  },
+  status: {
+    type: String,
+    enum: ['pending', 'accepted', 'rejected'],
+    default: 'pending'
+  },
+  respondedAt: {
+    type: Date,
+    default: null
+  }
+}, { _id: false });
+
 const messageSchema = new mongoose.Schema({
   room: {
     type: mongoose.Schema.Types.ObjectId,
@@ -66,6 +96,10 @@ const messageSchema = new mongoose.Schema({
   editedAt: {
     type: Date,
     default: null
+  },
+  roomInvite: {
+    type: roomInviteSnapshotSchema,
+    default: undefined
   },
   replyTo: {
     messageId: {

@@ -35,7 +35,7 @@ const Home = () => {
   const { user, logout, token, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const { onFriendshipUpdated, onDmActivityUpdated } = useSocket();
+  const { onFriendshipUpdated, onDmActivityUpdated, onRoomInviteReceived } = useSocket();
   const [activeHomeTab, setActiveHomeTab] = useState(() =>
     location.search.includes('tab=friends') || location.state?.openTab === 'friends' ? 'friends' : 'rooms'
   );
@@ -58,6 +58,7 @@ const Home = () => {
   const [unreadDmRoomIds, setUnreadDmRoomIds] = useState(() => new Set());
   const [friendBannerError, setFriendBannerError] = useState('');
   const [preferredFriendsSubView, setPreferredFriendsSubView] = useState(null);
+  const [roomInviteNotice, setRoomInviteNotice] = useState(null);
   const branding = getCustomBranding(user?.email);
 
   useEffect(() => {
@@ -131,11 +132,23 @@ const Home = () => {
       }
       fetchFriendsOverview({ silent: true });
     });
+    const offInvite = onRoomInviteReceived((payload) => {
+      if (payload?.roomId && payload?.dmRoomId) {
+        setRoomInviteNotice(payload);
+        setUnreadDmRoomIds((prev) => {
+          const next = new Set(prev);
+          next.add(String(payload.dmRoomId));
+          return next;
+        });
+        fetchFriendsOverview({ silent: true });
+      }
+    });
     return () => {
       offFriend?.();
       offDm?.();
+      offInvite?.();
     };
-  }, [token, user?._id, onFriendshipUpdated, onDmActivityUpdated, fetchFriendsOverview]);
+  }, [token, user?._id, onFriendshipUpdated, onDmActivityUpdated, onRoomInviteReceived, fetchFriendsOverview]);
 
   const handleAcceptFriendRequest = async (requestId) => {
     if (!requestId) return;
@@ -497,6 +510,35 @@ const Home = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 md:px-6 py-8 md:py-12">
+        {roomInviteNotice && (
+          <div className="mb-6 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 rounded-2xl px-4 py-3 shadow-sm flex items-center justify-between gap-3 flex-wrap">
+            <p className="text-xs md:text-sm font-medium">
+              📩 <span className="font-bold">@{roomInviteNotice.senderUsername || 'Friend'}</span> invited you to{' '}
+              <span className="font-bold">#{roomInviteNotice.roomName}</span> — open your 1v1 DM to accept or reject.
+            </p>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const dmId = roomInviteNotice.dmRoomId;
+                  setRoomInviteNotice(null);
+                  if (dmId) handleOpenDmRoom(dmId);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm"
+              >
+                Open DM
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoomInviteNotice(null)}
+                className="text-emerald-600 dark:text-emerald-300 hover:text-emerald-900 font-bold px-1.5"
+                aria-label="Dismiss invite alert"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
         {branding.isCustom && (
           <div className="mb-6 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-500 text-white rounded-2xl px-6 py-4 shadow-md flex items-center justify-between gap-4 flex-wrap">
             <div>

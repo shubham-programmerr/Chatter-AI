@@ -185,6 +185,16 @@ const useSocket = () => {
     return () => socketRef.current?.off('dmActivityUpdated', callback);
   }, []);
 
+  const onRoomInviteReceived = useCallback((callback) => {
+    socketRef.current?.on('roomInviteReceived', callback);
+    return () => socketRef.current?.off('roomInviteReceived', callback);
+  }, []);
+
+  const onRoomInviteUpdated = useCallback((callback) => {
+    socketRef.current?.on('roomInviteUpdated', callback);
+    return () => socketRef.current?.off('roomInviteUpdated', callback);
+  }, []);
+
   return {
     socket,
     isConnected,
@@ -208,7 +218,9 @@ const useSocket = () => {
     onRoomPinnedMessageUpdated,
     onFriendshipUpdated,
     onDmFriendshipStatusChanged,
-    onDmActivityUpdated
+    onDmActivityUpdated,
+    onRoomInviteReceived,
+    onRoomInviteUpdated
   };
 };
 

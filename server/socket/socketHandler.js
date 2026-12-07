@@ -230,7 +230,7 @@ const socketHandler = (io) => {
         }
 
         const [roomCheck, user, alreadyInRoom] = await Promise.all([
-          Room.findById(roomId).select('name isPrivate isPersonal isDM dmParticipants owner users botConfig').lean(),
+          Room.findById(roomId).select('name isPrivate isPersonal isDM dmParticipants owner users invitedUsers botConfig').lean(),
           getSocketUserSummary(socket, userId),
           hasActiveUserSocket(io, userId, roomId, socket.id)
         ]);
@@ -418,7 +418,7 @@ const socketHandler = (io) => {
 
         // Fetch room access (+autoReact flag), cached sender summary, cached IP ban check, and validated reply target in parallel
         const [roomAccessCheck, sender, activeBan, replySnapshot] = await Promise.all([
-          Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users botConfig.autoReact').lean(),
+          Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers botConfig.autoReact').lean(),
           getSocketUserSummary(socket, userId),
           isIPBannedFast(clientIP),
           replyToId ? resolveValidatedReplySnapshot(roomId, replyToId) : Promise.resolve(null)
@@ -618,7 +618,7 @@ const socketHandler = (io) => {
         }
 
         const [roomCheck, actor] = await Promise.all([
-          Room.findById(message.room).select('isPrivate isPersonal isDM dmParticipants owner users').lean(),
+          Room.findById(message.room).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean(),
           getSocketUserSummary(socket, userId)
         ]);
         if (!roomCheck) return;
@@ -694,7 +694,7 @@ const socketHandler = (io) => {
         if (validIds.length === 0) return;
 
         // Verify room access when marking messages seen
-        const roomCheck = await Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users').lean();
+        const roomCheck = await Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean();
         if (!roomCheck) return;
         const access = await checkRoomAccess(roomCheck, userId, reader);
         if (!access.allowed) return;

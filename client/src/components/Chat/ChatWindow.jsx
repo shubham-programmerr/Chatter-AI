@@ -209,9 +209,13 @@ const ChatWindow = ({
   editingMessage = null,
   pinnedMessage = null,
   canManageRoom = false,
+  canInviteFriends = false,
   onPinMessage,
   onUnpinMessage,
   onAskBotPhoto,
+  onOpenInviteFriends,
+  onRespondRoomInvite,
+  onEnterInvitedRoom,
   onViewProfile,
   onViewSeenBy,
   onViewImage,
@@ -1173,6 +1177,8 @@ const ChatWindow = ({
                     isDM={isDM}
                     isReadOnly={isReadOnly}
                     onAskBotPhoto={isDM ? undefined : onAskBotPhoto}
+                    onRespondRoomInvite={onRespondRoomInvite}
+                    onEnterInvitedRoom={onEnterInvitedRoom}
                     onViewProfile={onViewProfile}
                     onViewSeenBy={onViewSeenBy}
                     onViewImage={onViewImage}
@@ -1532,6 +1538,25 @@ const ChatWindow = ({
                         <p className="text-[11px] text-gray-400 dark:text-slate-400 truncate">{onlineTargets.length} online</p>
                       </div>
                     </button>
+                    {canInviteFriends && !isDM && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowPlusMenu(false);
+                          onOpenInviteFriends?.();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-sm text-gray-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-slate-700 hover:text-emerald-700 dark:hover:text-emerald-300 transition"
+                      >
+                        <span className="w-7 h-7 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center text-sm flex-shrink-0">
+                          📩
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium truncate">Invite friend</p>
+                          <p className="text-[11px] text-gray-400 dark:text-slate-400 truncate">Send room invite in DM</p>
+                        </div>
+                      </button>
+                    )}
                   </div>
                 )}
                 <button
@@ -1541,7 +1566,7 @@ const ChatWindow = ({
                   aria-expanded={showPlusMenu}
                   aria-haspopup="menu"
                   aria-label="More message options"
-                  title="Photo & @mention"
+                  title={canInviteFriends && !isDM ? 'Photo, @mention & Invite friend' : 'Photo & @mention'}
                   className={`w-10 h-10 rounded-full flex items-center justify-center transition border disabled:opacity-40 disabled:cursor-not-allowed ${
                     showPlusMenu || pendingImage || showMentionMenu
                       ? 'bg-blue-600 text-white border-blue-600 shadow-sm'

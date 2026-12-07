@@ -3,12 +3,16 @@ const mongoose = require('mongoose');
 const router = express.Router();
 const authMiddleware = require('../middleware/authMiddleware');
 const FriendRequest = require('../models/FriendRequest');
+const RoomInvite = require('../models/RoomInvite');
 const Room = require('../models/Room');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const { checkRoomAccess } = require('../utils/roomAccess');
+const { sanitizeProfilePicture } = require('../utils/avatarFilter');
+const { getLiveRoomUsersMap, hasActiveUserSocket } = require('../utils/roomPresence');
 const {
   buildSortedPairKey,
+  areUsersFriends,
   verifySharedRoomEligibility,
   findOrCreateDmRoom,
   formatDmUserSummary,
@@ -31,7 +35,9 @@ const formatLastMessagePreview = (msg) => {
     };
   }
   return {
-    content: msg.content || '',
+    content: msg.roomInvite?.roomName
+      ? `📩 Invited to #${msg.roomInvite.roomName}`
+      : msg.content || '',
     fileUrl: msg.fileUrl || '',
     audioUrl: msg.audioUrl || '',
     isDeleted: false,
@@ -186,7 +192,7 @@ router.get('/room-statuses/:roomId', authMiddleware, async (req, res) => {
     }
 
     const [room, requester] = await Promise.all([
-      Room.findById(req.params.roomId).select('isDM isPrivate isPersonal owner users').lean(),
+      Room.findById(req.params.roomId).select('isDM isPrivate isPersonal owner users invitedUsers').lean(),
       User.findById(req.userId).select('isAdmin').lean()
     ]);
 
@@ -435,6 +441,327 @@ router.post('/dm/:friendUserId', authMiddleware, async (req, res) => {
     }
     console.error('❌ Open DM error:', error);
     res.status(500).json({ error: 'Failed to open direct message' });
+  }
+});
+
+// Shared check for whether userId can invite friends into target room
+const evaluateRoomInvitePermission = async ({ io, roomId, userId }) => {
+  if (!mongoose.Types.ObjectId.isValid(roomId)) {
+    return { ok: false, status: 400, error: 'Invalid room ID' };
+  }
+
+  const [room, user] = await Promise.all([
+    Room.findById(roomId).select('name isDM isPrivate isPersonal owner users invitedUsers').lean(),
+    User.findById(userId).select('username profilePicture isAdmin').lean()
+  ]);
+
+  if (!room) return { ok: false, status: 404, error: 'Room not found' };
+  if (room.isDM) return { ok: false, status: 400, error: 'Cannot invite friends into a 1v1 DM' };
+  if (room.isPersonal) return { ok: false, status: 403, error: 'Personal rooms are strictly owner-only' };
+  if (!user) return { ok: false, status: 404, error: 'User not found' };
+
+  const uidStr = userId.toString();
+  const isOwner = Boolean(room.owner && room.owner.toString() === uidStr);
+  const isAdmin = Boolean(user.isAdmin);
+
+  if (room.isPrivate) {
+    if (!isOwner && !isAdmin) {
+      return { ok: false, status: 403, error: 'Only the room owner can invite friends into a private room' };
+    }
+    return { ok: true, room, user };
+  }
+
+  const access = await checkRoomAccess(room, uidStr, user);
+  if (!access.allowed) {
+    return { ok: false, status: 403, error: 'You do not have access to this room' };
+  }
+
+  const inUsers = Array.isArray(room.users) && room.users.some((u) => u.toString() === uidStr);
+  const inInvited = Array.isArray(room.invitedUsers) && room.invitedUsers.some((u) => u.toString() === uidStr);
+  const activeInRoom = !isOwner && !inUsers && !inInvited && io
+    ? await hasActiveUserSocket(io, uidStr, roomId.toString())
+    : false;
+  if (!isOwner && !isAdmin && !inUsers && !inInvited && !activeInRoom) {
+    return { ok: false, status: 403, error: 'Enter the room before inviting friends' };
+  }
+
+  return { ok: true, room, user };
+};
+
+// Collect IDs of users currently inside or already granted access to roomId
+const collectCurrentRoomMemberIds = async ({ io, room }) => {
+  const memberIds = new Set();
+  if (room.owner) memberIds.add(room.owner.toString());
+  (room.users || []).forEach((u) => memberIds.add((u._id || u).toString()));
+  (room.invitedUsers || []).forEach((u) => memberIds.add((u._id || u).toString()));
+  if (io && room._id) {
+    const liveMap = await getLiveRoomUsersMap(io, room._id.toString());
+    for (const uid of liveMap.keys()) {
+      memberIds.add(uid);
+    }
+  }
+  return memberIds;
+};
+
+// List ONLY accepted friends who are NOT currently in this room yet (for "+" -> Invite Friend)
+router.get('/invitable/:roomId', authMiddleware, async (req, res) => {
+  try {
+    const io = req.app.get('io');
+    const perm = await evaluateRoomInvitePermission({
+      io,
+      roomId: req.params.roomId,
+      userId: req.userId
+    });
+    if (!perm.ok) {
+      return res.status(perm.status).json({ error: perm.error });
+    }
+
+    const uid = req.userId.toString();
+    const [friendDocs, pendingInvites, inRoomIds] = await Promise.all([
+      FriendRequest.find({
+        status: 'accepted',
+        $or: [{ requester: req.userId }, { recipient: req.userId }]
+      })
+        .populate('requester', SUMMARY_FIELDS)
+        .populate('recipient', SUMMARY_FIELDS)
+        .lean(),
+      RoomInvite.find({
+        room: req.params.roomId,
+        sender: req.userId,
+        status: 'pending'
+      })
+        .select('recipient _id')
+        .lean(),
+      collectCurrentRoomMemberIds({ io, room: perm.room })
+    ]);
+
+    const pendingByRecipient = new Map();
+    pendingInvites.forEach((inv) => {
+      if (inv?.recipient) pendingByRecipient.set(inv.recipient.toString(), inv._id.toString());
+    });
+
+    const invitable = [];
+    for (const rel of friendDocs) {
+      const otherRaw =
+        rel.requester?._id?.toString() === uid ? rel.recipient : rel.requester;
+      const fid = otherRaw?._id?.toString?.();
+      if (!fid || inRoomIds.has(fid)) continue;
+      const summary = await formatDmUserSummary(io, otherRaw);
+      invitable.push({
+        ...summary,
+        alreadyInvited: pendingByRecipient.has(fid),
+        inviteId: pendingByRecipient.get(fid) || null
+      });
+    }
+
+    invitable.sort((a, b) => {
+      if (Boolean(a.isOnline) !== Boolean(b.isOnline)) return a.isOnline ? -1 : 1;
+      return (a.username || '').localeCompare(b.username || '');
+    });
+
+    res.json({ friends: invitable });
+  } catch (error) {
+    console.error('❌ Fetch invitable friends error:', error);
+    res.status(500).json({ error: 'Failed to load friends to invite' });
+  }
+});
+
+// Send a room invite inside 1v1 DM + push live notification to recipient
+router.post('/room-invites', authMiddleware, async (req, res) => {
+  try {
+    const { roomId, friendId } = req.body || {};
+    if (!mongoose.Types.ObjectId.isValid(roomId) || !mongoose.Types.ObjectId.isValid(friendId)) {
+      return res.status(400).json({ error: 'Valid roomId and friendId are required' });
+    }
+    if (friendId.toString() === req.userId.toString()) {
+      return res.status(400).json({ error: 'Cannot invite yourself' });
+    }
+
+    const friends = await areUsersFriends(req.userId, friendId);
+    if (!friends) {
+      return res.status(403).json({ error: 'Only accepted friends can be invited to rooms' });
+    }
+
+    const io = req.app.get('io');
+    const perm = await evaluateRoomInvitePermission({ io, roomId, userId: req.userId });
+    if (!perm.ok) {
+      return res.status(perm.status).json({ error: perm.error });
+    }
+
+    const inRoomIds = await collectCurrentRoomMemberIds({ io, room: perm.room });
+    if (inRoomIds.has(friendId.toString())) {
+      return res.status(400).json({ error: 'This friend is already in the room' });
+    }
+
+    const existingPending = await RoomInvite.findOne({
+      room: roomId,
+      sender: req.userId,
+      recipient: friendId,
+      status: 'pending'
+    }).lean();
+
+    if (existingPending) {
+      return res.json({
+        alreadyInvited: true,
+        inviteId: existingPending._id.toString(),
+        dmRoomId: existingPending.dmRoom?.toString?.() || null,
+        message: 'Room invite already sent in DM'
+      });
+    }
+
+    const dmRoom = await findOrCreateDmRoom({ userIdA: req.userId, userIdB: friendId });
+    const inviteDoc = await RoomInvite.create({
+      room: roomId,
+      sender: req.userId,
+      recipient: friendId,
+      dmRoom: dmRoom._id,
+      status: 'pending'
+    });
+
+    const dmRoomIdStr = dmRoom._id.toString();
+    const senderSummary = perm.user;
+    const inviteMsg = await Message.create({
+      room: dmRoom._id,
+      sender: req.userId,
+      senderUsername: senderSummary?.username || 'User',
+      content: `Invited you to join #${perm.room.name}`,
+      isBot: false,
+      roomInvite: {
+        inviteId: inviteDoc._id,
+        roomId: perm.room._id,
+        roomName: perm.room.name,
+        isPrivate: Boolean(perm.room.isPrivate),
+        status: 'pending'
+      },
+      ipAddress: req.clientIP || 'unknown'
+    });
+
+    inviteDoc.message = inviteMsg._id;
+    await inviteDoc.save();
+
+    const msgPayload = {
+      ...inviteMsg.toObject(),
+      sender: {
+        _id: req.userId,
+        username: senderSummary?.username || 'User',
+        avatar: '',
+        profilePicture: sanitizeProfilePicture(senderSummary?.profilePicture)
+      }
+    };
+
+    if (io) {
+      io.to(dmRoomIdStr).emit('messageReceived', msgPayload);
+      io.to(`user:${friendId}`).to(`user:${req.userId}`).emit('dmActivityUpdated', {
+        roomId: dmRoomIdStr,
+        senderId: req.userId.toString(),
+        senderUsername: senderSummary?.username || 'User',
+        content: `📩 Invited you to #${perm.room.name}`,
+        createdAt: inviteMsg.createdAt
+      });
+      io.to(`user:${friendId}`).emit('roomInviteReceived', {
+        inviteId: inviteDoc._id.toString(),
+        roomId: perm.room._id.toString(),
+        roomName: perm.room.name,
+        isPrivate: Boolean(perm.room.isPrivate),
+        dmRoomId: dmRoomIdStr,
+        senderId: req.userId.toString(),
+        senderUsername: senderSummary?.username || 'User',
+        senderProfilePicture: sanitizeProfilePicture(senderSummary?.profilePicture),
+        createdAt: inviteMsg.createdAt
+      });
+    }
+
+    res.status(201).json({
+      inviteId: inviteDoc._id.toString(),
+      dmRoomId: dmRoomIdStr,
+      message: `Room invite sent to friend in DM`
+    });
+  } catch (error) {
+    console.error('❌ Send room invite error:', error);
+    res.status(500).json({ error: 'Failed to send room invite' });
+  }
+});
+
+// Accept or reject a room invite strictly from inside 1v1 DM
+router.post('/room-invites/:inviteId/respond', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.inviteId)) {
+      return res.status(400).json({ error: 'Invalid invite ID' });
+    }
+    const rawAction = String(req.body?.action || '').trim().toLowerCase();
+    if (rawAction !== 'accept' && rawAction !== 'reject') {
+      return res.status(400).json({ error: 'Action must be accept or reject' });
+    }
+
+    const inviteDoc = await RoomInvite.findById(req.params.inviteId);
+    if (!inviteDoc) {
+      return res.status(404).json({ error: 'Room invite not found' });
+    }
+    if (inviteDoc.recipient.toString() !== req.userId.toString()) {
+      return res.status(403).json({ error: 'Only the invited friend can respond to this invite' });
+    }
+
+    const targetRoom = await Room.findById(inviteDoc.room)
+      .select('name isPrivate isPersonal isDM')
+      .lean();
+    if (!targetRoom || targetRoom.isDM || targetRoom.isPersonal) {
+      return res.status(404).json({ error: 'This room is no longer available' });
+    }
+
+    const nextStatus = rawAction === 'accept' ? 'accepted' : 'rejected';
+    if (nextStatus === 'accepted') {
+      const stillFriends = await areUsersFriends(inviteDoc.sender, inviteDoc.recipient);
+      if (!stillFriends) {
+        return res.status(403).json({ error: 'You must still be friends to accept this room invite' });
+      }
+      await Room.findByIdAndUpdate(inviteDoc.room, {
+        $addToSet: { users: req.userId, invitedUsers: req.userId }
+      });
+    }
+
+    const respondedAt = new Date();
+    if (inviteDoc.status === 'pending') {
+      inviteDoc.status = nextStatus;
+      inviteDoc.respondedAt = respondedAt;
+      await inviteDoc.save();
+    }
+
+    if (inviteDoc.message && typeof Message.updateOne === 'function') {
+      await Message.updateOne(
+        { _id: inviteDoc.message },
+        {
+          $set: {
+            'roomInvite.status': inviteDoc.status,
+            'roomInvite.respondedAt': inviteDoc.respondedAt || respondedAt
+          }
+        }
+      );
+    }
+
+    const io = req.app.get('io');
+    const dmRoomIdStr = inviteDoc.dmRoom ? inviteDoc.dmRoom.toString() : '';
+    const updatePayload = {
+      inviteId: inviteDoc._id.toString(),
+      messageId: inviteDoc.message ? inviteDoc.message.toString() : null,
+      dmRoomId: dmRoomIdStr,
+      roomId: inviteDoc.room.toString(),
+      roomName: targetRoom.name,
+      isPrivate: Boolean(targetRoom.isPrivate),
+      status: inviteDoc.status,
+      respondedAt: (inviteDoc.respondedAt || respondedAt).toISOString()
+    };
+
+    if (io) {
+      if (dmRoomIdStr) {
+        io.to(dmRoomIdStr).emit('roomInviteUpdated', updatePayload);
+      }
+      io.to(`user:${inviteDoc.sender}`).to(`user:${inviteDoc.recipient}`).emit('roomInviteUpdated', updatePayload);
+    }
+
+    res.json(updatePayload);
+  } catch (error) {
+    console.error('❌ Respond room invite error:', error);
+    res.status(500).json({ error: 'Failed to respond to room invite' });
   }
 });
 

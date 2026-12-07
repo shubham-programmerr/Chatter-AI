@@ -24,7 +24,7 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
 
     // SECURITY: IDOR Check - verify user has access to this room
     const Room = require('../models/Room');
-    const room = await Room.findById(req.params.roomId).select('isPrivate isPersonal isDM dmParticipants owner users').lean();
+    const room = await Room.findById(req.params.roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean();
     
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
@@ -93,7 +93,7 @@ router.post('/', authMiddleware, async (req, res) => {
 
     // SECURITY: Prevent unauthorized posting to DM, personal, or private rooms
     const Room = require('../models/Room');
-    const roomCheck = await Room.findById(room).select('isPrivate isPersonal isDM dmParticipants owner users').lean();
+    const roomCheck = await Room.findById(room).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean();
     
     if (!roomCheck) return res.status(404).json({ error: 'Room not found' });
     
@@ -190,8 +190,8 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 
     if (!message) return res.status(404).json({ error: 'Message not found' });
     if (message.isDeleted) return res.status(400).json({ error: 'Cannot edit a deleted message' });
-    if (message.isBot || message.senderUsername === 'System') {
-      return res.status(403).json({ error: 'Bot and system messages cannot be edited' });
+    if (message.isBot || message.senderUsername === 'System' || message.roomInvite?.roomId) {
+      return res.status(403).json({ error: 'This message cannot be edited' });
     }
 
     const isSender = Boolean(message.sender && message.sender.toString() === req.userId);
@@ -205,7 +205,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 
     const Room = require('../models/Room');
     const roomDoc = await Room.findById(message.room)
-      .select('isPrivate isPersonal isDM dmParticipants owner users pinnedMessage')
+      .select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers pinnedMessage')
       .lean();
     if (!roomDoc) return res.status(404).json({ error: 'Room not found' });
 

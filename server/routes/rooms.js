@@ -76,7 +76,7 @@ router.get('/', authMiddleware, async (req, res) => {
     const [total, rooms] = await Promise.all([
       Room.countDocuments(filter),
       Room.find(filter)
-        .select('name description isPrivate isPersonal passwordProtected owner users createdAt')
+        .select('name description isPrivate isPersonal passwordProtected owner users invitedUsers createdAt')
         .populate('owner', 'username')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -87,15 +87,16 @@ router.get('/', authMiddleware, async (req, res) => {
     const uidStr = req.userId.toString();
     const visibleRooms = rooms.map((room) => {
       const rawUsers = Array.isArray(room.users) ? room.users : [];
+      const rawInvited = Array.isArray(room.invitedUsers) ? room.invitedUsers : [];
       let memberCount = 0;
-      let isMember = false;
+      let isMember = rawInvited.some((u) => (u?._id || u)?.toString?.() === uidStr);
       for (const u of rawUsers) {
         const id = (u?._id || u)?.toString?.() || '';
         if (!id || adminIds.has(id)) continue;
         memberCount += 1;
         if (id === uidStr) isMember = true;
       }
-      const { users: _omitUsers, ...rest } = room;
+      const { users: _omitUsers, invitedUsers: _omitInvited, ...rest } = room;
       return {
         ...rest,
         memberCount,
@@ -282,6 +283,7 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
     const isOwner = Boolean(room.owner && room.owner.toString() === req.userId);
     const isAdmin = Boolean(user?.isAdmin);
     const userExists = Array.isArray(room.users) && room.users.some((u) => u.toString() === req.userId);
+    const isInvited = Array.isArray(room.invitedUsers) && room.invitedUsers.some((u) => u.toString() === req.userId);
 
     // Direct Message rooms: only active DM participants and admins can enter
     if (room.isDM) {
@@ -307,7 +309,7 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
       if (!isOwner && !isAdmin) {
         return res.status(403).json({ error: 'This is a personal room. Only the owner can enter.' });
       }
-    } else if (room.isPrivate && !isOwner && !isAdmin && !userExists) {
+    } else if (room.isPrivate && !isOwner && !isAdmin && !userExists && !isInvited) {
       if (room.passwordProtected) {
         const { password } = req.body;
         if (!password) {
@@ -448,9 +450,15 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       return res.status(403).json({ error: 'Only room owner or admin can delete room' });
     }
 
-    // Delete all messages in this room
+    // Delete all messages and invites in this room
     const Message = require('../models/Message');
-    await Message.deleteMany({ room: req.params.id });
+    const RoomInvite = require('../models/RoomInvite');
+    await Promise.all([
+      Message.deleteMany({ room: req.params.id }),
+      typeof RoomInvite.deleteMany === 'function'
+        ? RoomInvite.deleteMany({ room: req.params.id })
+        : Promise.resolve()
+    ]);
 
     // Delete the room
     await Room.findByIdAndDelete(req.params.id);

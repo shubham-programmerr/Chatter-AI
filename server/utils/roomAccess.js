@@ -54,7 +54,9 @@ const checkRoomAccess = async (room, userId, preloadedUser = null) => {
 
   const uid = userId.toString();
   const isOwner = Boolean(room.owner && (room.owner._id || room.owner).toString() === uid);
-  const isMember = Array.isArray(room.users) && room.users.some((u) => (u._id || u).toString() === uid);
+  const isActiveUser = Array.isArray(room.users) && room.users.some((u) => (u._id || u).toString() === uid);
+  const isInvitedUser = Array.isArray(room.invitedUsers) && room.invitedUsers.some((u) => (u._id || u).toString() === uid);
+  const isMember = isActiveUser || isInvitedUser;
 
   const user = preloadedUser !== null ? preloadedUser : await User.findById(uid).select('isAdmin').lean();
   const isAdmin = Boolean(user?.isAdmin);

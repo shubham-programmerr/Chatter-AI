@@ -18,6 +18,9 @@ function buildReplySnippet(msg) {
       ? `${raw.slice(0, MAX_REPLY_SNIPPET_CHARS - 3).trimEnd()}...`
       : raw;
   }
+  if (msg?.roomInvite?.roomName) {
+    return `📩 Invite to #${msg.roomInvite.roomName}`;
+  }
   const mediaType = inferReplyMediaType(msg);
   if (mediaType === 'voice') return 'Voice message';
   if (mediaType === 'photo') return 'Photo';

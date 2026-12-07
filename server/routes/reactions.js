@@ -6,7 +6,7 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { evaluateDmRoomPermission } = require('../utils/friendship');
 
 const verifyReactionWritePermission = async (roomId, userId, res) => {
-  const roomDoc = await Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users').lean();
+  const roomDoc = await Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean();
   if (!roomDoc) {
     res.status(404).json({ error: 'Room not found' });
     return false;

@@ -19,6 +19,7 @@ const redactDeletedMessage = (msg, { isAdmin = false } = {}) => {
     audioDuration: 0,
     reactions: [],
     flaggedWords: [],
+    roomInvite: null,
     deletedBy: null
   };
 };

@@ -397,6 +397,140 @@ const DeletedMessagePlaceholder = ({ isCurrentUser, isBot }) => (
   </div>
 );
 
+const RoomInviteCard = ({
+  invite,
+  isCurrentUser,
+  isAdminView,
+  isReadOnly,
+  onRespond,
+  onEnterRoom
+}) => {
+  const [submitting, setSubmitting] = useState('');
+  const [inviteError, setInviteError] = useState('');
+
+  if (!invite?.roomId) return null;
+
+  const status = invite.status || 'pending';
+  const canRespond = Boolean(
+    status === 'pending' && !isCurrentUser && !isAdminView && !isReadOnly && invite.inviteId && onRespond
+  );
+
+  const handleAction = async (e, action) => {
+    e.stopPropagation();
+    if (!canRespond || submitting) return;
+    setSubmitting(action);
+    setInviteError('');
+    try {
+      await onRespond(invite.inviteId, action);
+    } catch (err) {
+      setInviteError(err?.response?.data?.error || err?.message || 'Failed to respond');
+    } finally {
+      setSubmitting('');
+    }
+  };
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className={`mt-1.5 rounded-xl border p-2.5 text-left min-w-[210px] max-w-[280px] ${
+        isCurrentUser
+          ? 'bg-white/15 border-white/25 text-white'
+          : 'bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-slate-900 dark:to-slate-900 border-blue-200 dark:border-slate-600 text-gray-800 dark:text-slate-100'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className={`text-[11px] font-bold uppercase tracking-wide ${
+            isCurrentUser ? 'text-blue-100' : 'text-blue-700 dark:text-blue-300'
+          }`}
+        >
+          📩 Room Invite
+        </span>
+        {invite.isPrivate && (
+          <span
+            className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full ${
+              isCurrentUser
+                ? 'bg-white/20 text-white'
+                : 'bg-purple-100 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300'
+            }`}
+          >
+            🔒 Private
+          </span>
+        )}
+      </div>
+
+      <p className="font-bold text-sm mt-1 truncate">
+        #{invite.roomName || 'Chat Room'}
+      </p>
+
+      {inviteError && (
+        <p className={`text-[11px] mt-1 ${isCurrentUser ? 'text-red-200' : 'text-red-600 dark:text-red-400'}`}>
+          {inviteError}
+        </p>
+      )}
+
+      {canRespond ? (
+        <div className="mt-2.5 flex items-center gap-2">
+          <button
+            type="button"
+            disabled={Boolean(submitting)}
+            onClick={(e) => handleAction(e, 'accept')}
+            className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition disabled:opacity-50"
+          >
+            {submitting === 'accept' ? 'Joining...' : '✓ Accept'}
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(submitting)}
+            onClick={(e) => handleAction(e, 'reject')}
+            className="flex-1 py-1.5 px-2.5 rounded-lg bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 text-gray-800 dark:text-slate-100 text-xs font-bold transition disabled:opacity-50"
+          >
+            {submitting === 'reject' ? '...' : '✕ Reject'}
+          </button>
+        </div>
+      ) : status === 'accepted' ? (
+        <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+          <span
+            className={`text-xs font-bold ${
+              isCurrentUser ? 'text-emerald-200' : 'text-emerald-700 dark:text-emerald-300'
+            }`}
+          >
+            ✅ Accepted
+          </span>
+          {!isCurrentUser && !isAdminView && onEnterRoom && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEnterRoom(invite.roomId);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition"
+            >
+              Open Room →
+            </button>
+          )}
+        </div>
+      ) : status === 'rejected' ? (
+        <p
+          className={`mt-2 text-xs font-semibold ${
+            isCurrentUser ? 'text-red-200' : 'text-gray-500 dark:text-slate-400'
+          }`}
+        >
+          ❌ Rejected
+        </p>
+      ) : (
+        <p
+          className={`mt-2 text-[11px] font-medium ${
+            isCurrentUser ? 'text-blue-100' : 'text-gray-500 dark:text-slate-400'
+          }`}
+        >
+          {isAdminView ? '⏳ Pending response' : '⏳ Waiting for friend to accept'}
+        </p>
+      )}
+    </div>
+  );
+};
+
 const AdminDeletedBanner = ({ deletedBy, isCurrentUser }) => (
   <div
     className={`inline-flex items-center gap-1 text-[11px] font-semibold mb-1 px-2 py-0.5 rounded-full w-fit ${
@@ -545,6 +679,8 @@ const MessageBubble = ({
   onPin,
   onUnpin,
   onAskBotPhoto,
+  onRespondRoomInvite,
+  onEnterInvitedRoom,
   onReply,
   onJumpToMessage,
   isHighlighted = false,
@@ -615,7 +751,7 @@ const MessageBubble = ({
     !isDM && !isReadOnly && hasPhoto && !isPending && !isDeleted && onAskBotPhoto && message.senderUsername !== 'System'
   );
   const canEdit = Boolean(
-    isCurrentUser && !isBot && !isPending && !isDeleted && !isReadOnly && onEdit && message.senderUsername !== 'System'
+    isCurrentUser && !isBot && !isPending && !isDeleted && !isReadOnly && !message.roomInvite?.roomId && onEdit && message.senderUsername !== 'System'
   );
   const isPinned = Boolean(pinnedMessageId && String(pinnedMessageId) === String(message._id));
   const canPin = Boolean(
@@ -1283,10 +1419,20 @@ const MessageBubble = ({
                       />
                     </div>
                   )}
-                  {hasText && (
+                  {hasText && !message.roomInvite?.roomId && (
                     <p className={`break-words whitespace-pre-wrap leading-relaxed ${hasPhoto ? 'px-2' : ''}`}>
                       {renderMessageText(segments, isCurrentUser)}
                     </p>
+                  )}
+                  {message.roomInvite?.roomId && (
+                    <RoomInviteCard
+                      invite={message.roomInvite}
+                      isCurrentUser={isCurrentUser}
+                      isAdminView={isAdminView}
+                      isReadOnly={isReadOnly}
+                      onRespond={onRespondRoomInvite}
+                      onEnterRoom={onEnterInvitedRoom}
+                    />
                   )}
                 </div>
                 <BubblePopovers
