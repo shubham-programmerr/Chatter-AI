@@ -153,7 +153,7 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-dvh-modal overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-700 rounded-2xl shadow-2xl max-w-md w-full max-h-dvh-modal overflow-y-auto">
         {/* Header */}
         <div className="sticky top-0 bg-gradient-to-r from-blue-500 to-purple-500 text-white p-6 flex items-center justify-between shadow-md">
           <div className="flex items-center gap-2">
@@ -173,23 +173,23 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
         <form onSubmit={handleSaveSettings} className="p-6 space-y-5">
           {/* Success Message */}
           {success && (
-            <div className="bg-green-50 border-2 border-green-300 rounded-lg p-4">
-              <p className="text-green-700 font-semibold text-sm mb-2">{success}</p>
+            <div className="bg-green-50 dark:bg-green-950/60 border-2 border-green-300 dark:border-green-800 rounded-lg p-4">
+              <p className="text-green-700 dark:text-green-300 font-semibold text-sm mb-2">{success}</p>
             </div>
           )}
 
           {/* Password Display - Only after saving with password */}
           {showSavedPassword && savedPassword && (
-            <div className="bg-gradient-to-r from-green-50 to-green-100 border-2 border-green-400 rounded-lg p-4 shadow-lg">
-              <p className="text-green-700 font-bold text-base mb-3">✅ Room Password Saved!</p>
-              <div className="bg-white border-2 border-green-400 rounded p-4">
-                <p className="text-xs text-gray-600 mb-2 font-semibold">📝 YOUR ROOM PASSWORD:</p>
+            <div className="bg-gradient-to-r from-green-50 to-green-100 dark:from-green-950/60 dark:to-emerald-950/60 border-2 border-green-400 dark:border-green-800 rounded-lg p-4 shadow-lg">
+              <p className="text-green-700 dark:text-green-300 font-bold text-base mb-3">✅ Room Password Saved!</p>
+              <div className="bg-white dark:bg-slate-900 border-2 border-green-400 dark:border-green-700 rounded p-4">
+                <p className="text-xs text-gray-600 dark:text-slate-300 mb-2 font-semibold">📝 YOUR ROOM PASSWORD:</p>
                 <div className="flex items-center gap-2 mb-3">
                   <input
                     type="text"
                     value={savedPassword}
                     readOnly
-                    className="flex-1 text-3xl font-mono font-bold text-green-600 bg-green-50 px-3 py-3 rounded border-2 border-green-300 text-center"
+                    className="flex-1 text-3xl font-mono font-bold text-green-600 dark:text-green-400 bg-green-50 dark:bg-slate-800 px-3 py-3 rounded border-2 border-green-300 dark:border-green-800 text-center"
                   />
                   <button
                     type="button"
@@ -203,22 +203,22 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                     📋 Copy
                   </button>
                 </div>
-                <p className="text-xs text-gray-600 font-semibold">💡 Share this password with users who want to join this room</p>
-                <p className="text-xs text-gray-500 mt-2">Window closes automatically in 8 seconds...</p>
+                <p className="text-xs text-gray-600 dark:text-slate-300 font-semibold">💡 Share this password with users who want to join this room</p>
+                <p className="text-xs text-gray-500 dark:text-slate-400 mt-2">Window closes automatically in 8 seconds...</p>
               </div>
             </div>
           )}
 
           {/* Error Message */}
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
+            <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-3 rounded-lg text-sm">
               {error}
             </div>
           )}
 
           {/* Room Name */}
           <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
+            <label className="block text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">
               📝 Room Name
             </label>
             <input
@@ -226,14 +226,14 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
               name="name"
               value={formData.name}
               onChange={handleChange}
-              className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50"
+              className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100"
               required
             />
           </div>
 
           {/* Description */}
           <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
+            <label className="block text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">
               📄 Description
             </label>
             <textarea
@@ -241,14 +241,14 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
               value={formData.description}
               onChange={handleChange}
               placeholder="What's this room about?"
-              className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition resize-none bg-gray-50"
+              className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition resize-none bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500"
               rows="3"
             />
           </div>
 
           {/* Personal Room Toggle (restricted to authorized custom users or existing personal rooms) */}
           {canConfigurePersonal && (
-            <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-4 rounded-lg border border-indigo-200">
+            <div className="bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-950/50 dark:to-purple-950/50 p-4 rounded-lg border border-indigo-200 dark:border-indigo-800">
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
                   type="checkbox"
@@ -265,12 +265,12 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                   }}
                   className="w-5 h-5 cursor-pointer accent-indigo-600"
                 />
-                <span className="flex items-center gap-2 text-sm font-semibold text-indigo-800">
+                <span className="flex items-center gap-2 text-sm font-semibold text-indigo-800 dark:text-indigo-300">
                   <span>🛡️</span>
                   <span>Personal Room (Strictly Only Me)</span>
                 </span>
               </label>
-              <p className="text-xs text-indigo-700 mt-2 ml-8">
+              <p className="text-xs text-indigo-700 dark:text-indigo-300 mt-2 ml-8">
                 Hidden from all other users — nobody else can see or enter this room
               </p>
             </div>
@@ -278,7 +278,7 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
 
           {/* Privacy Toggle */}
           {!formData.isPersonal && (
-            <div className="bg-gradient-to-r from-purple-50 to-pink-50 p-4 rounded-lg border border-purple-200">
+            <div className="bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-950/50 dark:to-pink-950/40 p-4 rounded-lg border border-purple-200 dark:border-purple-800">
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
                   type="checkbox"
@@ -287,12 +287,12 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                   onChange={handleChange}
                   className="w-5 h-5 cursor-pointer accent-purple-600"
                 />
-                <span className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                <span className="flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-slate-200">
                   <span>🔒</span>
                   <span>Make this room private</span>
                 </span>
               </label>
-              <p className="text-xs text-gray-600 mt-2 ml-8">
+              <p className="text-xs text-gray-600 dark:text-slate-400 mt-2 ml-8">
                 Only room members can see and join this room
               </p>
             </div>
@@ -300,8 +300,8 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
 
           {/* Password Field */}
           {formData.isPrivate && !formData.isPersonal && (
-            <div className="bg-gradient-to-r from-blue-50 to-cyan-50 p-4 rounded-lg border border-blue-200">
-              <label className="block text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+            <div className="bg-gradient-to-r from-blue-50 to-cyan-50 dark:from-blue-950/50 dark:to-cyan-950/40 p-4 rounded-lg border border-blue-200 dark:border-blue-800">
+              <label className="block text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2 flex items-center gap-2">
                 <span>🔐</span>
                 <span>{room.passwordProtected ? 'Room Password (Change Password)' : 'Room Password (Required)'}</span>
               </label>
@@ -314,9 +314,9 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                 placeholder="Enter a PIN / password (e.g., 1234)"
                 autoComplete="off"
                 spellCheck="false"
-                className="w-full border border-blue-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-white text-sm font-semibold"
+                className="w-full border border-blue-300 dark:border-blue-700 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 text-sm font-semibold"
               />
-              <p className="text-xs text-gray-600 mt-2">
+              <p className="text-xs text-gray-600 dark:text-slate-400 mt-2">
                 {room.passwordProtected
                   ? '💡 Leave blank to keep the existing password, or enter a new one. Uncheck "Make this room private" above to switch back to Public.'
                   : '🔑 Required for private rooms so invited members can enter via 🔐 Join.'}
@@ -325,8 +325,8 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
           )}
 
           {/* Bot Powers Section */}
-          <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-4 rounded-lg border border-indigo-200 space-y-3">
-            <p className="text-sm font-bold text-indigo-800 flex items-center gap-2">
+          <div className="bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-950/50 dark:to-purple-950/50 p-4 rounded-lg border border-indigo-200 dark:border-indigo-800 space-y-3">
+            <p className="text-sm font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-2">
               <span>🤖</span>
               <span>Rivo AI Room Powers</span>
             </p>
@@ -338,7 +338,7 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                 onChange={handleChange}
                 className="w-4 h-4 cursor-pointer accent-indigo-600"
               />
-              <span className="text-sm font-medium text-gray-700">
+              <span className="text-sm font-medium text-gray-700 dark:text-slate-200">
                 👋 Auto-welcome new users when they join
               </span>
             </label>
@@ -350,7 +350,7 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                 onChange={handleChange}
                 maxLength={200}
                 placeholder="Optional custom welcome (use {username} or leave blank for AI)"
-                className="w-full border border-indigo-200 rounded-lg px-3 py-2 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                className="w-full border border-indigo-200 dark:border-indigo-800 rounded-lg px-3 py-2 text-xs bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-400"
               />
             )}
             <label className="flex items-center gap-3 cursor-pointer">
@@ -361,12 +361,12 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                 onChange={handleChange}
                 className="w-4 h-4 cursor-pointer accent-indigo-600"
               />
-              <span className="text-sm font-medium text-gray-700">
+              <span className="text-sm font-medium text-gray-700 dark:text-slate-200">
                 😊 Auto-react to chat messages with emojis
               </span>
             </label>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
+              <label className="block text-xs font-semibold text-gray-700 dark:text-slate-300 mb-1">
                 🎭 Bot Room Style / Persona (optional)
               </label>
               <input
@@ -376,31 +376,31 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                 onChange={handleChange}
                 maxLength={200}
                 placeholder="e.g., Reply in Hinglish, keep answers super funny"
-                className="w-full border border-indigo-200 rounded-lg px-3 py-2 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                className="w-full border border-indigo-200 dark:border-indigo-800 rounded-lg px-3 py-2 text-xs bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-400"
               />
             </div>
           </div>
 
           {/* Room Info */}
-          <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
-            <p className="text-xs font-semibold text-gray-600 mb-2">ℹ️ Room Info</p>
-            <div className="space-y-1 text-xs text-gray-700">
+          <div className="bg-gray-50 dark:bg-slate-800 p-4 rounded-lg border border-gray-200 dark:border-slate-700">
+            <p className="text-xs font-semibold text-gray-600 dark:text-slate-400 mb-2">ℹ️ Room Info</p>
+            <div className="space-y-1 text-xs text-gray-700 dark:text-slate-300">
               <p>👥 Members: <span className="font-semibold">{room.users?.length || 0}</span></p>
               <p>🔑 Owner: <span className="font-semibold">{room.owner?.username || 'Unknown'}</span></p>
               <p>📅 Created: <span className="font-semibold">{new Date(room.createdAt).toLocaleDateString()}</span></p>
               {formData.isPersonal ? (
-                <p>🛡️ Status: <span className="font-semibold text-indigo-600">Personal Room (Only Me)</span></p>
+                <p>🛡️ Status: <span className="font-semibold text-indigo-600 dark:text-indigo-400">Personal Room (Only Me)</span></p>
               ) : room.passwordProtected || formData.roomPassword.trim() ? (
-                <p>🔐 Status: <span className="font-semibold text-blue-600">Password Protected (members enter password to join)</span></p>
+                <p>🔐 Status: <span className="font-semibold text-blue-600 dark:text-blue-400">Password Protected (members enter password to join)</span></p>
               ) : formData.isPrivate ? (
-                <p>🔐 Status: <span className="font-semibold text-amber-600">Password Required — set a password above to save</span></p>
+                <p>🔐 Status: <span className="font-semibold text-amber-600 dark:text-amber-400">Password Required — set a password above to save</span></p>
               ) : null}
               {formData.isPrivate && formData.roomPassword && (
-                <div className="mt-3 pt-3 border-t border-gray-300 bg-gradient-to-r from-green-50 to-green-100 p-3 rounded border border-green-300">
-                  <p className="text-xs font-bold text-green-800 mb-2">🔐 Current Password:</p>
+                <div className="mt-3 pt-3 border-t border-gray-300 dark:border-slate-700 bg-gradient-to-r from-green-50 to-green-100 dark:from-green-950/50 dark:to-emerald-950/50 p-3 rounded border border-green-300 dark:border-green-800">
+                  <p className="text-xs font-bold text-green-800 dark:text-green-300 mb-2">🔐 Current Password:</p>
                   <div className="flex items-center gap-2">
-                    <div className="flex-1 bg-white border-2 border-green-400 rounded px-3 py-2">
-                      <p className="font-mono font-bold text-green-600 text-base">{formData.roomPassword}</p>
+                    <div className="flex-1 bg-white dark:bg-slate-900 border-2 border-green-400 dark:border-green-700 rounded px-3 py-2">
+                      <p className="font-mono font-bold text-green-600 dark:text-green-400 text-base">{formData.roomPassword}</p>
                     </div>
                     <button
                       type="button"
@@ -414,7 +414,7 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
                       📋 Copy
                     </button>
                   </div>
-                  <p className="text-xs text-green-700 mt-2">💡 Share this password with others</p>
+                  <p className="text-xs text-green-700 dark:text-green-300 mt-2">💡 Share this password with others</p>
                 </div>
               )}
             </div>
@@ -430,27 +430,27 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
           </button>
 
           {/* Divider */}
-          <div className="border-t border-gray-200 pt-5">
-            <p className="text-xs font-semibold text-red-600 mb-3">⚠️ Danger Zone</p>
+          <div className="border-t border-gray-200 dark:border-slate-700 pt-5">
+            <p className="text-xs font-semibold text-red-600 dark:text-red-400 mb-3">⚠️ Danger Zone</p>
             
             {!showDeleteConfirm ? (
               <button
                 type="button"
                 onClick={() => setShowDeleteConfirm(true)}
-                className="w-full bg-red-50 hover:bg-red-100 text-red-700 font-semibold py-2 rounded-lg border border-red-200 transition"
+                className="w-full bg-red-50 dark:bg-red-950/60 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-700 dark:text-red-300 font-semibold py-2 rounded-lg border border-red-200 dark:border-red-900 transition"
               >
                 🗑️ Delete Room
               </button>
             ) : (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-                <p className="text-sm font-semibold text-red-700 mb-3">
+              <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 rounded-lg p-3">
+                <p className="text-sm font-semibold text-red-700 dark:text-red-300 mb-3">
                   Are you sure? This cannot be undone.
                 </p>
                 <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={() => setShowDeleteConfirm(false)}
-                    className="flex-1 px-4 py-2 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-700 transition font-medium text-sm"
+                    className="flex-1 px-4 py-2 rounded-lg bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 text-gray-700 dark:text-slate-200 transition font-medium text-sm"
                   >
                     Cancel
                   </button>

@@ -10,6 +10,7 @@ import RoomSettings from '../components/Chat/RoomSettings';
 import OnlineUsers from '../components/Sidebar/OnlineUsers';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import RoomPasswordModal from '../components/Common/RoomPasswordModal';
+import ThemeToggleButton from '../components/Common/ThemeToggleButton';
 import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl, sanitizeAvatarUrl } from '../utils/avatar';
@@ -52,7 +53,7 @@ const ChatRoom = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -66,9 +67,11 @@ const ChatRoom = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [hasToggledSidebar, setHasToggledSidebar] = useState(false);
   const [replyingTo, setReplyingTo] = useState(null);
+  const [editingMessage, setEditingMessage] = useState(null);
 
   useEffect(() => {
     setReplyingTo(null);
+    setEditingMessage(null);
   }, [roomId]);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
@@ -525,6 +528,12 @@ const ChatRoom = () => {
       );
 
       setReplyingTo((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
+      setEditingMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
+      setRoom((prev) =>
+        prev?.pinnedMessage?.messageId && String(prev.pinnedMessage.messageId) === targetId
+          ? { ...prev, pinnedMessage: null }
+          : prev
+      );
       setEmojiPickerMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
       setSeenModalData((prev) => {
         if (!prev?.message?._id || String(prev.message._id) !== targetId || isAdminViewer) {
@@ -551,6 +560,63 @@ const ChatRoom = () => {
 
     return unsubscribe;
   }, [roomId, onMessageDeleted, applySoftDeleteToState]);
+
+  const applyEditToState = useCallback(({ messageId, content, isEdited, editedAt, replySnippet }) => {
+    if (!messageId) return;
+    const targetId = String(messageId);
+    const nextSnippet = typeof replySnippet === 'string' ? replySnippet : content;
+
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (String(m._id) === targetId) {
+          return {
+            ...m,
+            content,
+            isEdited: Boolean(isEdited ?? true),
+            editedAt: editedAt || new Date().toISOString()
+          };
+        }
+        if (m.replyTo?.messageId && String(m.replyTo.messageId) === targetId) {
+          return {
+            ...m,
+            replyTo: {
+              ...m.replyTo,
+              content: nextSnippet
+            }
+          };
+        }
+        return m;
+      })
+    );
+
+    setReplyingTo((prev) =>
+      prev?._id && String(prev._id) === targetId ? { ...prev, content } : prev
+    );
+    setEditingMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
+    setRoom((prev) =>
+      prev?.pinnedMessage?.messageId && String(prev.pinnedMessage.messageId) === targetId
+        ? { ...prev, pinnedMessage: { ...prev.pinnedMessage, content: nextSnippet } }
+        : prev
+    );
+  }, []);
+
+  // Listen for real-time message edits
+  useEffect(() => {
+    const unsubscribe = onMessageEdited((data) => {
+      if (!data?.messageId || (data.roomId && data.roomId !== roomId)) return;
+      applyEditToState(data);
+    });
+    return unsubscribe;
+  }, [roomId, onMessageEdited, applyEditToState]);
+
+  // Listen for real-time pinned message updates
+  useEffect(() => {
+    const unsubscribe = onRoomPinnedMessageUpdated((data) => {
+      if (!data || (data.roomId && data.roomId !== roomId)) return;
+      setRoom((prev) => (prev ? { ...prev, pinnedMessage: data.pinnedMessage || null } : prev));
+    });
+    return unsubscribe;
+  }, [roomId, onRoomPinnedMessageUpdated]);
 
   // Listen for real-time read receipts ("Seen by")
   useEffect(() => {
@@ -661,6 +727,59 @@ const ChatRoom = () => {
     },
     [token, applySoftDeleteToState]
   );
+
+  const handleStartReply = useCallback((msg) => {
+    setEditingMessage(null);
+    setReplyingTo(msg);
+  }, []);
+
+  const handleStartEdit = useCallback((msg) => {
+    setReplyingTo(null);
+    setEditingMessage(msg);
+  }, []);
+
+  const handleEditMessage = useCallback(
+    async (messageId, nextContent) => {
+      if (!messageId || String(messageId).startsWith('tmp-')) return;
+      const res = await axios.patch(
+        `${API_URL}/messages/${messageId}`,
+        { content: nextContent },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      applyEditToState({
+        messageId,
+        content: res.data?.content ?? nextContent,
+        isEdited: res.data?.isEdited ?? true,
+        editedAt: res.data?.editedAt,
+        replySnippet: res.data?.replySnippet
+      });
+      if (res.data?.pinnedMessage) {
+        setRoom((prev) => (prev ? { ...prev, pinnedMessage: res.data.pinnedMessage } : prev));
+      }
+    },
+    [token, applyEditToState]
+  );
+
+  const handlePinMessage = useCallback(
+    async (messageId) => {
+      if (!roomId || !messageId || String(messageId).startsWith('tmp-')) return;
+      const res = await axios.post(
+        `${API_URL}/rooms/${roomId}/pin`,
+        { messageId },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setRoom((prev) => (prev ? { ...prev, pinnedMessage: res.data?.pinnedMessage || null } : prev));
+    },
+    [roomId, token]
+  );
+
+  const handleUnpinMessage = useCallback(async () => {
+    if (!roomId) return;
+    await axios.delete(`${API_URL}/rooms/${roomId}/pin`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    setRoom((prev) => (prev ? { ...prev, pinnedMessage: null } : prev));
+  }, [roomId, token]);
 
   const handleDeletePreviewImage = async () => {
     const messageId = previewImage?.messageId;
@@ -930,14 +1049,14 @@ const ChatRoom = () => {
 
   if (loading) {
     return (
-      <div className="min-h-dvh-screen flex items-center justify-center bg-gray-100">
+      <div className="min-h-dvh-screen flex items-center justify-center bg-gray-100 dark:bg-slate-950">
         <div className="text-center">
           <div className="mb-4">
             <div className="inline-block">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
             </div>
           </div>
-          <p className="text-gray-600 font-medium">Loading chat room...</p>
+          <p className="text-gray-600 dark:text-slate-300 font-medium">Loading chat room...</p>
         </div>
       </div>
     );
@@ -945,7 +1064,7 @@ const ChatRoom = () => {
 
   if (!room && passwordGate) {
     return (
-      <div className="min-h-dvh-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-purple-50 p-4">
+      <div className="min-h-dvh-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-purple-50 dark:from-slate-950 dark:to-slate-900 p-4">
         <RoomPasswordModal
           isOpen={true}
           title={`🔐 Join #${passwordGate.roomName}`}
@@ -962,10 +1081,10 @@ const ChatRoom = () => {
 
   if (!room) {
     return (
-      <div className="min-h-dvh-screen flex items-center justify-center bg-gray-100">
+      <div className="min-h-dvh-screen flex items-center justify-center bg-gray-100 dark:bg-slate-950">
         <div className="text-center">
           <div className="text-6xl mb-4">😕</div>
-          <p className="text-gray-600 mb-4 text-lg">Room not found</p>
+          <p className="text-gray-600 dark:text-slate-300 mb-4 text-lg">Room not found</p>
           <button
             onClick={() => navigate('/')}
             className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-6 py-3 rounded-lg transition font-semibold"
@@ -979,7 +1098,7 @@ const ChatRoom = () => {
 
   return (
     <div
-      className="fixed inset-x-0 flex bg-gray-100 overflow-hidden overscroll-none"
+      className="fixed inset-x-0 flex bg-gray-100 dark:bg-slate-950 overflow-hidden overscroll-none"
       style={{
         top: `${viewport.top}px`,
         height: viewport.height ? `${viewport.height}px` : '100dvh'
@@ -987,23 +1106,23 @@ const ChatRoom = () => {
     >
       {/* Sidebar - Overlay within chat viewport on mobile, flex column on desktop */}
       <div
-        className={`w-72 flex flex-col overflow-hidden border-r border-gray-200 ${
+        className={`w-72 flex flex-col overflow-hidden border-r border-gray-200 dark:border-slate-800 ${
           hasToggledSidebar ? 'transition-[transform,opacity,visibility] duration-200 ease-out' : ''
         } ${
           sidebarOpen
             ? 'translate-x-0 visible opacity-100 pointer-events-auto'
             : '-translate-x-full invisible opacity-0 pointer-events-none md:visible md:opacity-100 md:pointer-events-auto md:translate-x-0'
-        } absolute md:relative inset-y-0 left-0 h-full z-30 md:z-auto bg-white shadow-xl`}
+        } absolute md:relative inset-y-0 left-0 h-full z-30 md:z-auto bg-white dark:bg-slate-900 shadow-xl`}
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
         {/* Logo */}
-        <div className="p-2 md:p-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-purple-50 flex-shrink-0">
+        <div className="p-2 md:p-3 border-b border-gray-200 dark:border-slate-800 bg-gradient-to-r from-blue-50 to-purple-50 dark:from-slate-900 dark:to-slate-900 flex-shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <div className="text-lg md:text-xl">💬</div>
               <div>
                 <h2 className="text-base md:text-lg font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate max-w-[170px]">{branding.appTitle}</h2>
-                <p className="text-xs text-gray-500 hidden md:block">{room.isPersonal ? 'Personal Space' : 'Chat'}</p>
+                <p className="text-xs text-gray-500 dark:text-slate-400 hidden md:block">{room.isPersonal ? 'Personal Space' : 'Chat'}</p>
               </div>
             </div>
             {/* Close button on mobile */}
@@ -1012,7 +1131,7 @@ const ChatRoom = () => {
                 setHasToggledSidebar(true);
                 setSidebarOpen(false);
               }}
-              className="md:hidden text-gray-500 hover:text-gray-700 text-xl"
+              className="md:hidden text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200 text-xl"
             >
               ✕
             </button>
@@ -1022,7 +1141,7 @@ const ChatRoom = () => {
         {/* Content Area - OnlineUsers focus */}
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           {/* Online Users - Main focus of sidebar */}
-          <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y min-h-0 bg-gradient-to-b from-blue-50 to-white pb-2">
+          <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y min-h-0 bg-gradient-to-b from-blue-50 to-white dark:from-slate-900 dark:to-slate-950 pb-2">
             <OnlineUsers
               users={enrichedOnlineUsers}
               currentUserId={user?._id}
@@ -1033,7 +1152,7 @@ const ChatRoom = () => {
 
           {/* Browse Rooms Button */}
           <div
-            className="border-t border-gray-200 flex-shrink-0 p-2 md:p-3 bg-white shadow-lg md:shadow-none"
+            className="border-t border-gray-200 dark:border-slate-800 flex-shrink-0 p-2 md:p-3 bg-white dark:bg-slate-900 shadow-lg md:shadow-none"
             style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
           >
             <button
@@ -1062,7 +1181,7 @@ const ChatRoom = () => {
         {/* Chat Container - Full height flex layout */}
         <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden">
           {/* Header - Pinned above scrollable messages */}
-          <div className="bg-white shadow-sm px-3 md:px-6 py-1.5 md:py-3 border-b border-gray-200 flex-shrink-0 z-10 touch-none">
+          <div className="bg-white dark:bg-slate-900 shadow-sm px-3 md:px-6 py-1.5 md:py-3 border-b border-gray-200 dark:border-slate-800 flex-shrink-0 z-10 touch-none">
           <div className="flex items-center justify-between gap-2 md:gap-4">
             {/* Mobile menu button */}
             <button
@@ -1070,7 +1189,7 @@ const ChatRoom = () => {
                 setHasToggledSidebar(true);
                 setSidebarOpen(true);
               }}
-              className="md:hidden text-gray-600 hover:text-gray-800 p-1 -ml-1 flex-shrink-0 text-xl"
+              className="md:hidden text-gray-600 dark:text-slate-300 hover:text-gray-800 dark:hover:text-white p-1 -ml-1 flex-shrink-0 text-xl"
               aria-label="Open online users"
             >
               ☰
@@ -1078,11 +1197,11 @@ const ChatRoom = () => {
 
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 md:gap-3 flex-wrap">
-                <h1 className="text-xl font-bold text-gray-800 truncate">
+                <h1 className="text-xl font-bold text-gray-800 dark:text-slate-100 truncate">
                   #{room.name}
                 </h1>
                 {room.isPersonal ? (
-                  <span className="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full" title="Personal room">
+                  <span className="text-xs font-semibold bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full" title="Personal room">
                     🛡️ Personal
                   </span>
                 ) : room.isPrivate ? (
@@ -1090,22 +1209,23 @@ const ChatRoom = () => {
                 ) : null}
               </div>
               <div className="flex items-center gap-2 mt-0.5 flex-wrap text-sm">
-                <p className="text-gray-500 truncate">
-                  👤 <span className="font-semibold text-gray-700">{room.owner?.username || 'Unknown'}</span>
+                <p className="text-gray-500 dark:text-slate-400 truncate">
+                  👤 <span className="font-semibold text-gray-700 dark:text-slate-200">{room.owner?.username || 'Unknown'}</span>
                 </p>
               </div>
               {room.description && (
-                <p className="hidden lg:block text-gray-500 text-xs md:text-sm mt-1 line-clamp-1">{room.description}</p>
+                <p className="hidden lg:block text-gray-500 dark:text-slate-400 text-xs md:text-sm mt-1 line-clamp-1">{room.description}</p>
               )}
             </div>
 
             <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0">
+              <ThemeToggleButton className="w-9 h-9 md:w-auto md:px-2.5 flex-shrink-0" />
               {canManageRoom && (
                 <>
                   <button
                     onClick={handleTogglePrivacy}
                     disabled={togglingPrivacy}
-                    className="flex items-center justify-center gap-1.5 w-9 h-9 md:w-auto md:min-w-[68px] md:px-3 rounded-lg bg-gradient-to-r from-purple-100 to-pink-100 hover:from-purple-200 hover:to-pink-200 border border-purple-300 hover:border-purple-400 transition disabled:opacity-50 font-medium text-purple-700 text-xs leading-none flex-shrink-0"
+                    className="flex items-center justify-center gap-1.5 w-9 h-9 md:w-auto md:min-w-[68px] md:px-3 rounded-lg bg-gradient-to-r from-purple-100 to-pink-100 dark:from-purple-950/70 dark:to-pink-950/70 hover:from-purple-200 hover:to-pink-200 dark:hover:from-purple-900/70 dark:hover:to-pink-900/70 border border-purple-300 dark:border-purple-800 hover:border-purple-400 transition disabled:opacity-50 font-medium text-purple-700 dark:text-purple-300 text-xs leading-none flex-shrink-0"
                     title="Toggle room privacy"
                     aria-label="Toggle room privacy"
                   >
@@ -1114,7 +1234,7 @@ const ChatRoom = () => {
                   </button>
                   <button
                     onClick={handleOpenSettings}
-                    className="flex items-center justify-center gap-1.5 w-9 h-9 md:w-auto md:min-w-[68px] md:px-3 rounded-lg bg-gradient-to-r from-blue-100 to-cyan-100 hover:from-blue-200 hover:to-cyan-200 border border-blue-300 hover:border-blue-400 transition font-medium text-blue-700 text-xs leading-none flex-shrink-0"
+                    className="flex items-center justify-center gap-1.5 w-9 h-9 md:w-auto md:min-w-[68px] md:px-3 rounded-lg bg-gradient-to-r from-blue-100 to-cyan-100 dark:from-blue-950/70 dark:to-cyan-950/70 hover:from-blue-200 hover:to-cyan-200 dark:hover:from-blue-900/70 dark:hover:to-cyan-900/70 border border-blue-300 dark:border-blue-800 hover:border-blue-400 transition font-medium text-blue-700 dark:text-blue-300 text-xs leading-none flex-shrink-0"
                     title="Room settings"
                     aria-label="Room settings"
                   >
@@ -1131,7 +1251,7 @@ const ChatRoom = () => {
                     setSidebarOpen((prev) => !prev);
                   }
                 }}
-                className="flex items-center justify-center gap-1.5 h-9 px-1 text-gray-700 hover:text-gray-900 md:hover:text-gray-700 transition font-semibold leading-none flex-shrink-0 md:cursor-default"
+                className="flex items-center justify-center gap-1.5 h-9 px-1 text-gray-700 dark:text-slate-200 hover:text-gray-900 dark:hover:text-white md:hover:text-gray-700 dark:md:hover:text-slate-200 transition font-semibold leading-none flex-shrink-0 md:cursor-default"
                 title="Room members"
                 aria-label={`${Math.max(room.users?.length || 0, enrichedOnlineUsers.filter((u) => u.isOnline).length)} room members`}
               >
@@ -1147,7 +1267,7 @@ const ChatRoom = () => {
           {/* Chat Window - Scrollable messages and input */}
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
             {botError && (
-              <div className="bg-red-50 border-b border-red-200 text-red-700 px-4 py-2 text-xs md:text-sm flex items-center justify-between gap-3 flex-shrink-0">
+              <div className="bg-red-50 dark:bg-red-950/60 border-b border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-2 text-xs md:text-sm flex items-center justify-between gap-3 flex-shrink-0">
                 <span>{botError}</span>
                 <button
                   onClick={() => setBotError('')}
@@ -1168,12 +1288,20 @@ const ChatRoom = () => {
               onSendMessage={handleSendMessage}
               onReact={handleReact}
               onDeleteMessage={handleDeleteMessage}
+              onEditMessage={handleEditMessage}
+              onStartEditMessage={handleStartEdit}
+              onCancelEdit={() => setEditingMessage(null)}
+              editingMessage={editingMessage}
+              pinnedMessage={room?.pinnedMessage || null}
+              canManageRoom={canManageRoom}
+              onPinMessage={handlePinMessage}
+              onUnpinMessage={handleUnpinMessage}
               onViewProfile={setPreviewProfile}
               onViewSeenBy={setSeenModalData}
               onViewImage={handleOpenPhotoPreview}
               onOpenEmojiPicker={setEmojiPickerMessage}
               replyingTo={replyingTo}
-              onReplyMessage={setReplyingTo}
+              onReplyMessage={handleStartReply}
               onCancelReply={() => setReplyingTo(null)}
               onStartTyping={handleStartTyping}
               onStopTyping={handleStopTyping}
@@ -1193,30 +1321,30 @@ const ChatRoom = () => {
           onClick={() => setPreviewProfile(null)}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden"
+            className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-700 rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-purple-50">
-              <p className="font-bold text-gray-800 truncate">{previewProfile.username}</p>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-slate-800 bg-gradient-to-r from-blue-50 to-purple-50 dark:from-slate-800 dark:to-slate-900">
+              <p className="font-bold text-gray-800 dark:text-slate-100 truncate">{previewProfile.username}</p>
               <button
                 type="button"
                 onClick={() => setPreviewProfile(null)}
-                className="text-gray-500 hover:text-gray-800 rounded-lg px-2 py-1 transition font-bold"
+                className="text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-white rounded-lg px-2 py-1 transition font-bold"
                 aria-label="Close profile picture"
               >
                 ✕
               </button>
             </div>
-            <div className="p-6 flex flex-col items-center justify-center bg-gray-50">
+            <div className="p-6 flex flex-col items-center justify-center bg-gray-50 dark:bg-slate-950">
               <UserAvatar
                 src={previewProfile.dpUrl}
                 alt={previewProfile.username}
-                imgClassName="max-h-80 w-full object-contain rounded-xl shadow-md bg-white"
+                imgClassName="max-h-80 w-full object-contain rounded-xl shadow-md bg-white dark:bg-slate-900"
                 fallbackClassName="w-36 h-36 shadow-lg"
                 iconClassName="w-20 h-20"
               />
               {!sanitizeAvatarUrl(previewProfile.dpUrl) && (
-                <p className="text-xs text-gray-500 mt-4">No profile photo uploaded yet</p>
+                <p className="text-xs text-gray-500 dark:text-slate-400 mt-4">No profile photo uploaded yet</p>
               )}
             </div>
           </div>
@@ -1230,14 +1358,14 @@ const ChatRoom = () => {
           onClick={closePreviewImage}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-dvh-modal overflow-hidden flex flex-col"
+            className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-700 rounded-2xl shadow-2xl max-w-2xl w-full max-h-dvh-modal overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-purple-50 gap-2">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-slate-800 bg-gradient-to-r from-blue-50 to-purple-50 dark:from-slate-800 dark:to-slate-900 gap-2">
               <div className="min-w-0">
-                <p className="font-bold text-gray-800 truncate">{previewImage.senderName || 'Shared photo'}</p>
+                <p className="font-bold text-gray-800 dark:text-slate-100 truncate">{previewImage.senderName || 'Shared photo'}</p>
                 {previewImage.createdAt && (
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-gray-500 dark:text-slate-400">
                     {new Date(previewImage.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </p>
                 )}
@@ -1246,7 +1374,7 @@ const ChatRoom = () => {
                 <a
                   href={previewImage.url}
                   download={`chatter-photo-${Date.now()}.jpg`}
-                  className="text-xs font-semibold bg-blue-100 hover:bg-blue-200 text-blue-700 px-3 py-1.5 rounded-lg transition"
+                  className="text-xs font-semibold bg-blue-100 dark:bg-blue-950/70 hover:bg-blue-200 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300 px-3 py-1.5 rounded-lg transition"
                 >
                   ⬇ Save
                 </a>
@@ -1261,7 +1389,7 @@ const ChatRoom = () => {
                     className={`text-xs font-semibold px-3 py-1.5 rounded-lg transition disabled:opacity-50 ${
                       confirmDeleteImage
                         ? 'bg-red-600 text-white'
-                        : 'bg-red-50 hover:bg-red-100 text-red-600'
+                        : 'bg-red-50 dark:bg-red-950/60 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400'
                     }`}
                     aria-label="Delete photo"
                   >
@@ -1272,7 +1400,7 @@ const ChatRoom = () => {
                   type="button"
                   onClick={closePreviewImage}
                   disabled={deletingImage}
-                  className="text-gray-500 hover:text-gray-800 rounded-lg px-2 py-1 transition font-bold disabled:opacity-50"
+                  className="text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-white rounded-lg px-2 py-1 transition font-bold disabled:opacity-50"
                   aria-label="Close photo preview"
                 >
                   ✕
@@ -1280,8 +1408,8 @@ const ChatRoom = () => {
               </div>
             </div>
             {(confirmDeleteImage || deleteImageError) && (
-              <div className="px-4 py-2.5 bg-red-50 border-b border-red-100 flex items-center justify-between gap-2 flex-wrap">
-                <p className="text-xs md:text-sm font-medium text-red-700">
+              <div className="px-4 py-2.5 bg-red-50 dark:bg-red-950/50 border-b border-red-100 dark:border-red-900 flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs md:text-sm font-medium text-red-700 dark:text-red-300">
                   {deleteImageError || 'Delete this photo for everyone in chat?'}
                 </p>
                 {confirmDeleteImage && (
@@ -1290,7 +1418,7 @@ const ChatRoom = () => {
                       type="button"
                       onClick={() => setConfirmDeleteImage(false)}
                       disabled={deletingImage}
-                      className="text-xs font-semibold px-2.5 py-1 rounded-md bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 transition disabled:opacity-50"
+                      className="text-xs font-semibold px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-gray-300 dark:border-slate-700 text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-700 transition disabled:opacity-50"
                     >
                       Cancel
                     </button>
@@ -1306,7 +1434,7 @@ const ChatRoom = () => {
                 )}
               </div>
             )}
-            <div className="p-3 md:p-4 flex items-center justify-center bg-gray-900 overflow-auto">
+            <div className="p-3 md:p-4 flex items-center justify-center bg-gray-900 dark:bg-slate-950 overflow-auto">
               <img
                 src={previewImage.url}
                 alt={previewImage.caption || 'Shared photo'}
@@ -1314,7 +1442,7 @@ const ChatRoom = () => {
               />
             </div>
             {previewImage.caption && (
-              <div className="px-4 py-3 bg-white border-t border-gray-100 text-sm text-gray-800 break-words whitespace-pre-wrap">
+              <div className="px-4 py-3 bg-white dark:bg-slate-900 border-t border-gray-100 dark:border-slate-800 text-sm text-gray-800 dark:text-slate-100 break-words whitespace-pre-wrap">
                 {previewImage.caption}
               </div>
             )}
@@ -1340,17 +1468,17 @@ const ChatRoom = () => {
           onClick={() => setSeenModalData(null)}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full max-h-dvh-modal overflow-hidden flex flex-col border border-gray-200"
+            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-sm w-full max-h-dvh-modal overflow-hidden flex flex-col border border-gray-200 dark:border-slate-700"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-purple-50">
-              <p className="font-bold text-gray-800">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-slate-800 bg-gradient-to-r from-blue-50 to-purple-50 dark:from-slate-800 dark:to-slate-900">
+              <p className="font-bold text-gray-800 dark:text-slate-100">
                 👁️ Seen by ({seenModalData.seenUsers?.length || 0})
               </p>
               <button
                 type="button"
                 onClick={() => setSeenModalData(null)}
-                className="text-gray-500 hover:text-gray-800 rounded-lg px-2 py-1 transition font-bold"
+                className="text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-white rounded-lg px-2 py-1 transition font-bold"
                 aria-label="Close seen list"
               >
                 ✕
@@ -1360,7 +1488,7 @@ const ChatRoom = () => {
               seenModalData.message?.content ||
               seenModalData.message?.fileUrl ||
               seenModalData.message?.audioUrl) && (
-              <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-xs text-gray-600 truncate">
+              <div className="px-4 py-2 bg-gray-50 dark:bg-slate-950 border-b border-gray-100 dark:border-slate-800 text-xs text-gray-600 dark:text-slate-300 truncate">
                 {seenModalData.message?.isDeleted && !user?.isAdmin
                   ? '🚫 This message was deleted'
                   : seenModalData.message?.content
@@ -1370,7 +1498,7 @@ const ChatRoom = () => {
                   : '📷 Photo'}
               </div>
             )}
-            <div className="overflow-y-auto overscroll-contain divide-y divide-gray-100">
+            <div className="overflow-y-auto overscroll-contain divide-y divide-gray-100 dark:divide-slate-800">
               {(seenModalData.seenUsers || []).map((rawViewer) => {
                 const viewer = resolveEntityProfile(rawViewer, userDPs, userNames);
                 return (
@@ -1378,18 +1506,18 @@ const ChatRoom = () => {
                     <UserAvatar
                       src={viewer.profilePicture}
                       alt={viewer.username}
-                      imgClassName="w-9 h-9 rounded-full object-cover border border-gray-200 flex-shrink-0"
-                      fallbackClassName="w-9 h-9 border border-gray-200 flex-shrink-0"
+                      imgClassName="w-9 h-9 rounded-full object-cover border border-gray-200 dark:border-slate-700 flex-shrink-0"
+                      fallbackClassName="w-9 h-9 border border-gray-200 dark:border-slate-700 flex-shrink-0"
                     />
                     <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-sm text-gray-800 truncate">{viewer.username}</p>
+                      <p className="font-semibold text-sm text-gray-800 dark:text-slate-100 truncate">{viewer.username}</p>
                       {viewer.seenAt && (
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-gray-500 dark:text-slate-400">
                           Seen at {new Date(viewer.seenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </p>
                       )}
                     </div>
-                    <DoubleCheckIcon className="w-4 h-3 text-blue-600 flex-shrink-0" />
+                    <DoubleCheckIcon className="w-4 h-3 text-blue-600 dark:text-blue-400 flex-shrink-0" />
                   </div>
                 );
               })}

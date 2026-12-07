@@ -8,6 +8,7 @@ const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword'
 const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers, getAdminIdSet } = require('../utils/roomAccess');
 const { getMergedRoomUsers } = require('../utils/roomPresence');
 const { fetchCompactRoomMessages } = require('../utils/messageLoader');
+const { resolveValidatedPinSnapshot } = require('../utils/replyHelper');
 
 const ROOM_USER_FIELDS = 'username avatar profilePicture isOnline isAdmin';
 
@@ -433,6 +434,92 @@ router.post('/:id/leave', authMiddleware, async (req, res) => {
     res.json(await serializeRoomWithLivePresence(req, room));
   } catch (error) {
     res.status(500).json({ error: 'Failed to leave room' });
+  }
+});
+
+// Pin a message in room (owner or admin only)
+router.post('/:id/pin', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid room ID' });
+    }
+    const { messageId } = req.body || {};
+    if (!messageId || !mongoose.Types.ObjectId.isValid(messageId)) {
+      return res.status(400).json({ error: 'Invalid message ID' });
+    }
+
+    const [room, requester] = await Promise.all([
+      Room.findById(req.params.id).select('owner').lean(),
+      User.findById(req.userId).select('username isAdmin').lean()
+    ]);
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    const isOwner = Boolean(room.owner && room.owner.toString() === req.userId.toString());
+    if (!isOwner && !requester?.isAdmin) {
+      return res.status(403).json({ error: 'Only the room owner or admin can pin messages' });
+    }
+
+    const pinnedSnapshot = await resolveValidatedPinSnapshot(
+      req.params.id,
+      messageId,
+      requester?.username || 'User'
+    );
+    if (!pinnedSnapshot) {
+      return res.status(404).json({ error: 'Message cannot be pinned' });
+    }
+
+    const updated = await Room.findByIdAndUpdate(
+      req.params.id,
+      { $set: { pinnedMessage: pinnedSnapshot } },
+      { returnDocument: 'after' }
+    )
+      .select('pinnedMessage')
+      .lean();
+
+    const pinnedMessage = updated?.pinnedMessage || pinnedSnapshot;
+    const io = req.app.get('io');
+    if (io) {
+      io.to(req.params.id.toString()).emit('roomPinnedMessageUpdated', {
+        roomId: req.params.id.toString(),
+        pinnedMessage
+      });
+    }
+
+    res.json({ pinnedMessage });
+  } catch (error) {
+    console.error('❌ Pin message error:', error);
+    res.status(500).json({ error: 'Failed to pin message' });
+  }
+});
+
+// Unpin current pinned message (owner or admin only)
+router.delete('/:id/pin', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid room ID' });
+    }
+
+    const room = await Room.findById(req.params.id).select('owner').lean();
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    if (!(await isRoomOwnerOrAdmin(room, req.userId))) {
+      return res.status(403).json({ error: 'Only the room owner or admin can unpin messages' });
+    }
+
+    await Room.findByIdAndUpdate(req.params.id, { $set: { pinnedMessage: null } });
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(req.params.id.toString()).emit('roomPinnedMessageUpdated', {
+        roomId: req.params.id.toString(),
+        pinnedMessage: null
+      });
+    }
+
+    res.json({ pinnedMessage: null });
+  } catch (error) {
+    console.error('❌ Unpin message error:', error);
+    res.status(500).json({ error: 'Failed to unpin message' });
   }
 });
 

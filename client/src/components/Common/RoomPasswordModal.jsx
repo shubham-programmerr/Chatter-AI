@@ -60,7 +60,7 @@ const RoomPasswordModal = ({
       onClick={() => !submitting && onClose?.()}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl max-w-sm w-full max-h-dvh-modal overflow-y-auto border border-gray-200"
+        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-sm w-full max-h-dvh-modal overflow-y-auto border border-gray-200 dark:border-slate-700"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="bg-gradient-to-r from-blue-500 to-purple-500 text-white px-5 py-4 flex items-center justify-between">
@@ -77,16 +77,16 @@ const RoomPasswordModal = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {subtitle && <p className="text-xs md:text-sm text-gray-600">{subtitle}</p>}
+          {subtitle && <p className="text-xs md:text-sm text-gray-600 dark:text-slate-300">{subtitle}</p>}
 
           {displayError && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-xs md:text-sm">
+            <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-3 py-2 rounded-lg text-xs md:text-sm">
               {displayError}
             </div>
           )}
 
           <div>
-            <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-1.5">
+            <label className="block text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200 mb-1.5">
               Room Password
             </label>
             <div className="flex gap-2">
@@ -100,12 +100,12 @@ const RoomPasswordModal = ({
                 placeholder="Enter password / PIN"
                 autoFocus
                 autoComplete="off"
-                className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-gray-50 text-base md:text-sm"
+                className="flex-1 min-w-0 border border-gray-300 dark:border-slate-700 rounded-lg px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 text-base md:text-sm"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="px-3 py-2 border border-gray-300 rounded-lg bg-gray-50 hover:bg-gray-100 text-sm text-gray-700 flex-shrink-0"
+                className="px-3 py-2 border border-gray-300 dark:border-slate-700 rounded-lg bg-gray-50 dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 text-sm text-gray-700 dark:text-slate-200 flex-shrink-0"
                 title={showPassword ? 'Hide password' : 'Show password'}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
@@ -127,7 +127,7 @@ const RoomPasswordModal = ({
                 type="button"
                 disabled={submitting}
                 onClick={() => onSubmit?.('')}
-                className="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-2 rounded-lg transition text-xs md:text-sm disabled:opacity-50"
+                className="w-full bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 font-medium py-2 rounded-lg transition text-xs md:text-sm disabled:opacity-50"
               >
                 {emptyLabel}
               </button>

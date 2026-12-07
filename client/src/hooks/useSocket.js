@@ -160,6 +160,16 @@ const useSocket = () => {
     return () => socketRef.current?.off('messageDeleted', callback);
   }, []);
 
+  const onMessageEdited = useCallback((callback) => {
+    socketRef.current?.on('messageEdited', callback);
+    return () => socketRef.current?.off('messageEdited', callback);
+  }, []);
+
+  const onRoomPinnedMessageUpdated = useCallback((callback) => {
+    socketRef.current?.on('roomPinnedMessageUpdated', callback);
+    return () => socketRef.current?.off('roomPinnedMessageUpdated', callback);
+  }, []);
+
   return {
     socket,
     isConnected,
@@ -178,7 +188,9 @@ const useSocket = () => {
     onRoomUsersUpdated,
     onMessageReactionUpdated,
     onMessagesSeen,
-    onMessageDeleted
+    onMessageDeleted,
+    onMessageEdited,
+    onRoomPinnedMessageUpdated
   };
 };
 

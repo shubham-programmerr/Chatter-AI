@@ -13,13 +13,13 @@ const DemoPersonAvatar = ({
       viewBox="0 0 24 24"
       fill="currentColor"
       aria-hidden="true"
-      className={`${iconClassName} text-slate-600`}
+      className={`${iconClassName} text-slate-600 dark:text-slate-300`}
     >
       <path d="M12 12c2.761 0 5-2.239 5-5s-2.239-5-5-5-5 2.239-5 5 2.239 5 5 5zm0 2c-3.866 0-7 2.239-7 5v1a1 1 0 001 1h12a1 1 0 001-1v-1c0-2.761-3.134-5-7-5z" />
     </svg>
   );
 
-  const baseClasses = `inline-flex items-center justify-center rounded-full bg-gradient-to-br from-slate-200 to-slate-300 flex-shrink-0 ${className}`;
+  const baseClasses = `inline-flex items-center justify-center rounded-full bg-gradient-to-br from-slate-200 to-slate-300 dark:from-slate-700 dark:to-slate-600 flex-shrink-0 ${className}`;
 
   if (onClick) {
     return (

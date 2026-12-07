@@ -111,6 +111,23 @@
   background: #999;
 }
 
+html.dark {
+  color-scheme: dark;
+  background-color: #020617;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
 /* Global Styles */
 html,
 body {

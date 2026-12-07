@@ -54,8 +54,8 @@ const FileUpload = ({ onFileUpload }) => {
       onDrop={handleDrop}
       className={`border-2 border-dashed rounded-2xl p-8 text-center transition-all duration-300 ${
         isDragging
-          ? 'border-blue-500 bg-blue-50 scale-105 shadow-lg'
-          : 'border-gray-300 bg-gradient-to-b from-gray-50 to-white hover:border-blue-400 hover:shadow-md'
+          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 scale-105 shadow-lg'
+          : 'border-gray-300 dark:border-slate-700 bg-gradient-to-b from-gray-50 to-white dark:from-slate-800 dark:to-slate-900 hover:border-blue-400 hover:shadow-md'
       }`}
     >
       <input
@@ -72,7 +72,7 @@ const FileUpload = ({ onFileUpload }) => {
           <div className={`text-4xl transition-transform duration-300 ${isDragging ? 'scale-125' : 'scale-100'}`}>
             📁
           </div>
-          <p className="text-gray-800 font-semibold text-base">
+          <p className="text-gray-800 dark:text-slate-100 font-semibold text-base">
             {uploading ? (
               <span className="flex items-center justify-center gap-2">
                 <span className="inline-block animate-spin">⏳</span> Uploading...
@@ -83,11 +83,11 @@ const FileUpload = ({ onFileUpload }) => {
               'Drag and drop your files here'
             )}
           </p>
-          <p className="text-gray-500 text-sm">or click to select files</p>
+          <p className="text-gray-500 dark:text-slate-400 text-sm">or click to select files</p>
           <div className="flex justify-center gap-2 flex-wrap pt-2">
-            <span className="text-xs bg-blue-100 text-blue-700 px-3 py-1 rounded-full">📷 Images</span>
-            <span className="text-xs bg-red-100 text-red-700 px-3 py-1 rounded-full">📄 PDF</span>
-            <span className="text-xs bg-purple-100 text-purple-700 px-3 py-1 rounded-full">📝 Docs</span>
+            <span className="text-xs bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 px-3 py-1 rounded-full">📷 Images</span>
+            <span className="text-xs bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300 px-3 py-1 rounded-full">📄 PDF</span>
+            <span className="text-xs bg-purple-100 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 px-3 py-1 rounded-full">📝 Docs</span>
           </div>
         </div>
       </label>

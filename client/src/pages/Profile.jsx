@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
+import ThemeToggleButton from '../components/Common/ThemeToggleButton';
 import { sanitizeAvatarUrl } from '../utils/avatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
@@ -168,65 +169,68 @@ const Profile = () => {
 
   if (loading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-purple-50">
+      <div className="h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-purple-50 dark:from-slate-950 dark:to-slate-900">
         <div className="text-center">
           <div className="mb-4 inline-block">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
           </div>
-          <p className="text-gray-600 font-medium">Loading profile...</p>
+          <p className="text-gray-600 dark:text-slate-300 font-medium">Loading profile...</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
       {/* Header */}
-      <header className="bg-white shadow-lg border-b border-gray-200">
-        <div className="max-w-4xl mx-auto px-6 py-6 flex justify-between items-center">
+      <header className="bg-white dark:bg-slate-900 shadow-lg border-b border-gray-200 dark:border-slate-800">
+        <div className="max-w-4xl mx-auto px-6 py-6 flex justify-between items-center gap-3">
           <div className="flex items-center gap-3">
             <div className="text-3xl">👤</div>
             <div>
               <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
                 My Profile
               </h1>
-              <p className="text-xs text-gray-500 font-medium">Edit your account information</p>
+              <p className="text-xs text-gray-500 dark:text-slate-400 font-medium">Edit your account information</p>
             </div>
           </div>
-          <button
-            onClick={() => navigate('/')}
-            className="bg-gray-500 hover:bg-gray-600 text-white px-5 py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg"
-          >
-            ← Back
-          </button>
+          <div className="flex items-center gap-2.5">
+            <ThemeToggleButton className="px-3 py-2" showLabelOnDesktop />
+            <button
+              onClick={() => navigate('/')}
+              className="bg-gray-500 hover:bg-gray-600 dark:bg-slate-700 dark:hover:bg-slate-600 text-white px-5 py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg"
+            >
+              ← Back
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="max-w-4xl mx-auto px-6 py-12">
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-6">
+          <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-3 rounded-lg mb-6">
             {error}
           </div>
         )}
 
         {success && (
-          <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-6">
+          <div className="bg-green-50 dark:bg-green-950/60 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-300 px-4 py-3 rounded-lg mb-6">
             {success}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="bg-white rounded-2xl shadow-lg p-8">
+        <form onSubmit={handleSubmit} className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-800 rounded-2xl shadow-lg p-8">
           {/* Profile Picture Section */}
-          <div className="mb-8 pb-8 border-b border-gray-200">
-            <h2 className="text-xl font-bold text-gray-800 mb-6">Profile Picture</h2>
+          <div className="mb-8 pb-8 border-b border-gray-200 dark:border-slate-800">
+            <h2 className="text-xl font-bold text-gray-800 dark:text-slate-100 mb-6">Profile Picture</h2>
             <div className="flex items-center gap-6">
               <div className="relative">
                 <UserAvatar
                   src={previewPic}
                   alt="Profile"
-                  imgClassName="w-32 h-32 rounded-full object-cover border-4 border-blue-200 shadow-lg"
-                  fallbackClassName="w-32 h-32 border-4 border-blue-200 shadow-lg"
+                  imgClassName="w-32 h-32 rounded-full object-cover border-4 border-blue-200 dark:border-slate-700 shadow-lg"
+                  fallbackClassName="w-32 h-32 border-4 border-blue-200 dark:border-slate-700 shadow-lg"
                   iconClassName="w-16 h-16"
                 />
               </div>
@@ -242,9 +246,9 @@ const Profile = () => {
                     📸 Choose Image
                   </span>
                 </label>
-                <p className="text-sm text-gray-600">Max file size: 5MB (JPG, PNG, GIF)</p>
+                <p className="text-sm text-gray-600 dark:text-slate-400">Max file size: 5MB (JPG, PNG, GIF)</p>
                 {profilePic && (
-                  <p className="text-sm text-blue-600 font-medium mt-2">✓ Image selected</p>
+                  <p className="text-sm text-blue-600 dark:text-blue-400 font-medium mt-2">✓ Image selected</p>
                 )}
               </div>
             </div>
@@ -252,63 +256,63 @@ const Profile = () => {
 
           {/* Profile Information Section */}
           <div className="mb-8">
-            <h2 className="text-xl font-bold text-gray-800 mb-6">Personal Information</h2>
+            <h2 className="text-xl font-bold text-gray-800 dark:text-slate-100 mb-6">Personal Information</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Username */}
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Username</label>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">Username</label>
                 <input
                   type="text"
                   name="username"
                   value={formData.username}
                   onChange={handleInputChange}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition"
+                  className="w-full px-4 py-3 border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-500/40 transition"
                   placeholder="Enter your username"
                 />
               </div>
 
               {/* Email */}
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Email</label>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">Email</label>
                 <input
                   type="email"
                   name="email"
                   value={formData.email}
                   onChange={handleInputChange}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition"
+                  className="w-full px-4 py-3 border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-500/40 transition"
                   placeholder="Enter your email"
                 />
               </div>
 
               {/* Phone */}
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Phone</label>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">Phone</label>
                 <input
                   type="tel"
                   name="phone"
                   value={formData.phone}
                   onChange={handleInputChange}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition"
+                  className="w-full px-4 py-3 border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-500/40 transition"
                   placeholder="Enter your phone number"
                 />
               </div>
 
               {/* Date of Birth */}
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Date of Birth</label>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">Date of Birth</label>
                 <input
                   type="date"
                   name="dob"
                   value={formData.dob}
                   onChange={handleInputChange}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition"
+                  className="w-full px-4 py-3 border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-500/40 transition"
                 />
               </div>
             </div>
           </div>
 
           {/* Action Buttons */}
-          <div className="flex gap-4 justify-between items-center pt-8 border-t border-gray-200">
+          <div className="flex gap-4 justify-between items-center pt-8 border-t border-gray-200 dark:border-slate-800">
             <button
               type="button"
               onClick={() => {

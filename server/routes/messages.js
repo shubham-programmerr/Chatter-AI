@@ -11,7 +11,7 @@ const { validateChatImageUrl } = require('../utils/imageValidator');
 const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
 const { redactDeletedMessage } = require('../utils/messageRedaction');
 const { fetchCompactRoomMessages } = require('../utils/messageLoader');
-const { resolveValidatedReplySnapshot, redactDeletedReplyQuotes } = require('../utils/replyHelper');
+const { resolveValidatedReplySnapshot, redactDeletedReplyQuotes, buildReplySnippet } = require('../utils/replyHelper');
 
 // Get messages in a room with pagination
 router.get('/room/:roomId', authMiddleware, async (req, res) => {
@@ -163,6 +163,147 @@ router.post('/', authMiddleware, async (req, res) => {
   }
 });
 
+// Edit a sent message (sender only, non-deleted, non-bot)
+router.patch('/:id', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid message ID' });
+    }
+
+    const rawContent = typeof req.body?.content === 'string' ? req.body.content : null;
+    if (rawContent === null || rawContent.length > 5000) {
+      return res.status(400).json({ error: 'Edited message must be valid text under 5000 characters' });
+    }
+    const trimmedContent = rawContent.trim();
+
+    const User = require('../models/User');
+    const [message, requester] = await Promise.all([
+      Message.findById(req.params.id),
+      User.findById(req.userId).select('username isAdmin').lean()
+    ]);
+
+    if (!message) return res.status(404).json({ error: 'Message not found' });
+    if (message.isDeleted) return res.status(400).json({ error: 'Cannot edit a deleted message' });
+    if (message.isBot || message.senderUsername === 'System') {
+      return res.status(403).json({ error: 'Bot and system messages cannot be edited' });
+    }
+
+    const isSender = Boolean(message.sender && message.sender.toString() === req.userId);
+    if (!isSender) {
+      return res.status(403).json({ error: 'You can only edit your own messages' });
+    }
+
+    if (!trimmedContent && !message.fileUrl && !message.audioUrl) {
+      return res.status(400).json({ error: 'Message cannot be empty' });
+    }
+
+    const Room = require('../models/Room');
+    const roomDoc = await Room.findById(message.room)
+      .select('isPrivate isPersonal owner users pinnedMessage')
+      .lean();
+    if (!roomDoc) return res.status(404).json({ error: 'Room not found' });
+
+    const access = await checkRoomAccess(roomDoc, req.userId, requester);
+    if (!access.allowed) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    const filterResult = trimmedContent
+      ? filterContent(trimmedContent)
+      : { isFlagged: false, cleanContent: '', flaggedWords: [] };
+
+    const nextContent = filterResult.isFlagged ? filterResult.cleanContent : trimmedContent;
+    const editedAt = new Date();
+    message.content = nextContent;
+    message.isEdited = true;
+    message.editedAt = editedAt;
+    message.isFlagged = Boolean(filterResult.isFlagged);
+    message.flaggedWords = filterResult.flaggedWords;
+    await message.save();
+
+    const roomIdStr = message.room.toString();
+    const messageIdStr = message._id.toString();
+    const updatedSnippet = buildReplySnippet({
+      content: message.content,
+      fileUrl: message.fileUrl,
+      audioUrl: message.audioUrl
+    });
+
+    if (typeof Message.updateMany === 'function') {
+      await Message.updateMany(
+        { room: message.room, 'replyTo.messageId': message._id },
+        { $set: { 'replyTo.content': updatedSnippet } }
+      );
+    }
+
+    let updatedPinnedMessage = null;
+    if (
+      roomDoc.pinnedMessage?.messageId &&
+      roomDoc.pinnedMessage.messageId.toString() === messageIdStr &&
+      typeof Room.updateOne === 'function'
+    ) {
+      await Room.updateOne(
+        { _id: message.room, 'pinnedMessage.messageId': message._id },
+        { $set: { 'pinnedMessage.content': updatedSnippet } }
+      );
+      updatedPinnedMessage = {
+        ...roomDoc.pinnedMessage,
+        content: updatedSnippet
+      };
+    }
+
+    const io = req.app.get('io');
+    const payload = {
+      roomId: roomIdStr,
+      messageId: messageIdStr,
+      content: message.content,
+      isEdited: true,
+      editedAt: editedAt.toISOString(),
+      replySnippet: updatedSnippet
+    };
+
+    if (io) {
+      io.to(roomIdStr).emit('messageEdited', payload);
+      if (updatedPinnedMessage) {
+        io.to(roomIdStr).emit('roomPinnedMessageUpdated', {
+          roomId: roomIdStr,
+          pinnedMessage: updatedPinnedMessage
+        });
+      }
+    }
+
+    if (filterResult.isFlagged) {
+      const senderName = requester?.username || message.senderUsername || 'User';
+      const { warningMessage } = await handleProfanityViolation({
+        ipAddress: req.clientIP,
+        userId: req.userId,
+        username: senderName,
+        isAdmin: Boolean(requester?.isAdmin)
+      });
+      const botMessage = await Message.create({
+        room: message.room,
+        sender: null,
+        senderUsername: 'System',
+        content: warningMessage,
+        isBot: true,
+        ipAddress: req.clientIP
+      });
+      if (io) {
+        io.to(roomIdStr).emit('messageReceived', botMessage);
+      }
+    }
+
+    res.json({
+      message: 'Message updated',
+      ...payload,
+      ...(updatedPinnedMessage ? { pinnedMessage: updatedPinnedMessage } : {})
+    });
+  } catch (error) {
+    console.error('❌ Edit message error:', error);
+    res.status(500).json({ error: 'Failed to edit message' });
+  }
+});
+
 // Delete a message (soft delete so admins retain visibility while normal users see placeholder)
 router.delete('/:id', authMiddleware, async (req, res) => {
   try {
@@ -195,6 +336,20 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       await message.save();
     }
 
+    const Room = require('../models/Room');
+    let unpinnedRoom = false;
+    if (typeof Room.findOneAndUpdate === 'function') {
+      const unpinQuery = Room.findOneAndUpdate(
+        { _id: roomIdStr, 'pinnedMessage.messageId': message._id },
+        { $set: { pinnedMessage: null } },
+        { returnDocument: 'before' }
+      );
+      const prevPinned = typeof unpinQuery?.select === 'function'
+        ? await unpinQuery.select('_id').lean()
+        : await unpinQuery;
+      unpinnedRoom = Boolean(prevPinned);
+    }
+
     const basePayload = {
       roomId: roomIdStr,
       messageId: deletedId,
@@ -208,6 +363,12 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 
     const io = req.app.get('io');
     if (io) {
+      if (unpinnedRoom) {
+        io.to(roomIdStr).emit('roomPinnedMessageUpdated', {
+          roomId: roomIdStr,
+          pinnedMessage: null
+        });
+      }
       const socketsInRoom = typeof io.in === 'function'
         ? await io.in(roomIdStr).fetchSockets().catch(() => null)
         : null;

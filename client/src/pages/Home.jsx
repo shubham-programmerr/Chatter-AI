@@ -6,6 +6,7 @@ import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl } from '../utils/avatar';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import RoomPasswordModal from '../components/Common/RoomPasswordModal';
+import ThemeToggleButton from '../components/Common/ThemeToggleButton';
 import { getCachedHomeRooms, setCachedHomeRooms, prefetchRoomBootstrap } from '../utils/roomCache';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
@@ -253,21 +254,21 @@ const Home = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-dvh-screen bg-gradient-to-br from-blue-50 to-purple-50">
+      <div className="flex items-center justify-center min-h-dvh-screen bg-gradient-to-br from-blue-50 to-purple-50 dark:from-slate-950 dark:to-slate-900">
         <div className="text-center">
           <div className="mb-4 inline-block">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
           </div>
-          <p className="text-gray-600 font-medium">Loading...</p>
+          <p className="text-gray-600 dark:text-slate-300 font-medium">Loading...</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
+    <div className="min-h-dvh-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
       {/* Header */}
-      <header className="bg-white shadow-lg border-b border-gray-200 sticky top-0 z-20">
+      <header className="bg-white dark:bg-slate-900 shadow-lg border-b border-gray-200 dark:border-slate-800 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-3 md:px-6 py-3 md:py-6">
           <div className="flex justify-between items-center gap-2 md:gap-4">
             <div className="flex items-center gap-1.5 md:gap-3 min-w-0">
@@ -276,7 +277,7 @@ const Home = () => {
                 <h1 className="text-xl md:text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate">
                   {branding.appTitle}
                 </h1>
-                <p className="text-xs text-gray-500 font-medium hidden md:block">{branding.subtitle}</p>
+                <p className="text-xs text-gray-500 dark:text-slate-400 font-medium hidden md:block">{branding.subtitle}</p>
               </div>
             </div>
 
@@ -285,8 +286,8 @@ const Home = () => {
                 <UserAvatar
                   src={user?.profilePicture}
                   alt={user?.username}
-                  imgClassName="w-8 h-8 md:w-10 md:h-10 rounded-full object-cover border-2 border-blue-200 shadow-sm cursor-pointer hover:scale-105 transition"
-                  fallbackClassName="w-8 h-8 md:w-10 md:h-10 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100"
+                  imgClassName="w-8 h-8 md:w-10 md:h-10 rounded-full object-cover border-2 border-blue-200 dark:border-slate-700 shadow-sm cursor-pointer hover:scale-105 transition"
+                  fallbackClassName="w-8 h-8 md:w-10 md:h-10 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100 dark:border-slate-700"
                   buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 flex-shrink-0"
                   onClick={() => navigate('/profile')}
                   title={getCustomAvatarUrl(user) ? 'Your profile' : 'Add your profile picture'}
@@ -298,10 +299,12 @@ const Home = () => {
                   className="text-right hidden sm:block hover:opacity-80 transition cursor-pointer"
                   title="Open profile"
                 >
-                  <p className="text-xs md:text-sm text-gray-600">Welcome back</p>
-                  <p className="text-base md:text-lg font-bold text-gray-800 truncate">{user?.username}</p>
+                  <p className="text-xs md:text-sm text-gray-600 dark:text-slate-400">Welcome back</p>
+                  <p className="text-base md:text-lg font-bold text-gray-800 dark:text-slate-100 truncate">{user?.username}</p>
                 </button>
               </div>
+
+              <ThemeToggleButton className="px-2.5 py-1.5 md:px-3 md:py-2" showLabelOnDesktop />
 
               {user?.isAdmin && (
                 <button
@@ -345,14 +348,14 @@ const Home = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 md:gap-8">
           {/* Create Room Section */}
           <div className="lg:col-span-1">
-            <div className="bg-white rounded-2xl shadow-lg p-6 md:p-8 lg:sticky lg:top-20 border border-gray-200">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg p-6 md:p-8 lg:sticky lg:top-20 border border-gray-200 dark:border-slate-800">
               <div className="flex items-center gap-2 mb-6">
                 <div className="text-xl md:text-2xl">✨</div>
-                <h2 className="text-xl md:text-2xl font-bold text-gray-800">Create Room</h2>
+                <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-slate-100">Create Room</h2>
               </div>
 
               {error && (
-                <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-4 text-xs md:text-sm">
+                <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-3 rounded-lg mb-4 text-xs md:text-sm">
                   {error}
                 </div>
               )}
@@ -373,19 +376,19 @@ const Home = () => {
                       className={`w-full flex items-center justify-between gap-2 p-3 md:p-3.5 rounded-lg border-2 transition text-left ${
                         isPersonal
                           ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white border-indigo-600 shadow-md'
-                          : 'bg-gradient-to-r from-indigo-50 to-purple-50 text-gray-700 border-indigo-200 hover:border-indigo-400'
+                          : 'bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-950/50 dark:to-purple-950/50 text-gray-700 dark:text-slate-200 border-indigo-200 dark:border-indigo-800 hover:border-indigo-400'
                       }`}
                     >
                       <span className="flex items-center gap-2 text-xs md:text-sm font-semibold">
                         <span>🛡️</span>
                         <span>Personal Room (Only Me)</span>
                       </span>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${isPersonal ? 'bg-white text-indigo-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${isPersonal ? 'bg-white text-indigo-700' : 'bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-200'}`}>
                         {isPersonal ? 'ON' : 'OFF'}
                       </span>
                     </button>
                     {isPersonal && (
-                      <p className="text-xs text-indigo-700 font-medium px-1">
+                      <p className="text-xs text-indigo-700 dark:text-indigo-300 font-medium px-1">
                         🔐 Hidden from everyone else — no other user can see or enter this room.
                       </p>
                     )}
@@ -393,7 +396,7 @@ const Home = () => {
                 )}
 
                 <div>
-                  <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2">
+                  <label className="block text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">
                     Room Name
                   </label>
                   <input
@@ -401,26 +404,26 @@ const Home = () => {
                     value={roomName}
                     onChange={(e) => setRoomName(e.target.value)}
                     placeholder="e.g., General Discussion"
-                    className="w-full border border-gray-300 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 text-base md:text-sm"
+                    className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 text-base md:text-sm"
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2">
+                  <label className="block text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">
                     Description
                   </label>
                   <textarea
                     value={roomDescription}
                     onChange={(e) => setRoomDescription(e.target.value)}
                     placeholder="What's this room for?"
-                    className="w-full border border-gray-300 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition resize-none bg-gray-50 text-base md:text-sm"
+                    className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition resize-none bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 text-base md:text-sm"
                     rows="3"
                   />
                 </div>
 
                 {!isPersonal && (
-                  <div className="flex items-center gap-3 bg-gradient-to-r from-purple-50 to-pink-50 p-3 md:p-4 rounded-lg border border-purple-200">
+                  <div className="flex items-center gap-3 bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-950/50 dark:to-pink-950/40 p-3 md:p-4 rounded-lg border border-purple-200 dark:border-purple-800">
                     <input
                       type="checkbox"
                       id="isPrivate"
@@ -428,7 +431,7 @@ const Home = () => {
                       onChange={(e) => setIsPrivate(e.target.checked)}
                       className="w-5 h-5 cursor-pointer accent-purple-600"
                     />
-                    <label htmlFor="isPrivate" className="flex items-center gap-2 cursor-pointer text-xs md:text-sm font-semibold text-gray-700">
+                    <label htmlFor="isPrivate" className="flex items-center gap-2 cursor-pointer text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200">
                       <span>🔒</span>
                       <span>Make this room private</span>
                     </label>
@@ -436,8 +439,8 @@ const Home = () => {
                 )}
 
                 {isPrivate && !isPersonal && (
-                  <div className="bg-gradient-to-r from-blue-50 to-cyan-50 p-3 md:p-4 rounded-lg border border-blue-200">
-                    <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+                  <div className="bg-gradient-to-r from-blue-50 to-cyan-50 dark:from-blue-950/50 dark:to-cyan-950/40 p-3 md:p-4 rounded-lg border border-blue-200 dark:border-blue-800">
+                    <label className="block text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2 flex items-center gap-2">
                       <span>🔐</span>
                       <span>Room Password (Required)</span>
                     </label>
@@ -449,19 +452,19 @@ const Home = () => {
                         placeholder="Enter a PIN / password (e.g., 1234)"
                         required
                         autoComplete="new-password"
-                        className="flex-1 min-w-0 border border-blue-300 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-white text-base md:text-sm"
+                        className="flex-1 min-w-0 border border-blue-300 dark:border-blue-700 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 text-base md:text-sm"
                       />
                       <button
                         type="button"
                         onClick={() => setShowCreatePassword((prev) => !prev)}
-                        className="px-3 py-2 border border-blue-300 rounded-lg bg-white hover:bg-blue-50 text-sm text-gray-700 flex-shrink-0"
+                        className="px-3 py-2 border border-blue-300 dark:border-blue-700 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 text-sm text-gray-700 dark:text-slate-200 flex-shrink-0"
                         title={showCreatePassword ? 'Hide password' : 'Show password'}
                         aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
                       >
                         {showCreatePassword ? '🙈' : '👁️'}
                       </button>
                     </div>
-                    <p className="text-xs text-gray-600 mt-2">
+                    <p className="text-xs text-gray-600 dark:text-slate-400 mt-2">
                       🔑 Required — members with this password can click 🔐 Join and enter it.
                     </p>
                   </div>
@@ -497,7 +500,7 @@ const Home = () => {
           {/* Rooms List */}
           <div className="lg:col-span-2">
             <div className="mb-4">
-              <h2 className="text-2xl md:text-3xl font-bold text-gray-800 flex items-center gap-2">
+              <h2 className="text-2xl md:text-3xl font-bold text-gray-800 dark:text-slate-100 flex items-center gap-2">
                 <span>🌐</span> Available Rooms
               </h2>
             </div>
@@ -507,23 +510,23 @@ const Home = () => {
                 {[0, 1, 2, 3].map((idx) => (
                   <div
                     key={idx}
-                    className="bg-white rounded-2xl shadow-md border border-gray-200 p-4 md:p-6 animate-pulse"
+                    className="bg-white dark:bg-slate-900 rounded-2xl shadow-md border border-gray-200 dark:border-slate-800 p-4 md:p-6 animate-pulse"
                   >
-                    <div className="h-5 bg-gray-200 rounded w-1/3 mb-2.5" />
-                    <div className="h-3.5 bg-gray-100 rounded w-1/4 mb-3" />
-                    <div className="h-3.5 bg-gray-100 rounded w-2/3 mb-4" />
-                    <div className="flex items-center justify-between pt-3 border-t border-gray-100">
-                      <div className="h-4 bg-gray-100 rounded w-24" />
-                      <div className="h-8 bg-blue-100 rounded-lg w-20" />
+                    <div className="h-5 bg-gray-200 dark:bg-slate-800 rounded w-1/3 mb-2.5" />
+                    <div className="h-3.5 bg-gray-100 dark:bg-slate-800/80 rounded w-1/4 mb-3" />
+                    <div className="h-3.5 bg-gray-100 dark:bg-slate-800/80 rounded w-2/3 mb-4" />
+                    <div className="flex items-center justify-between pt-3 border-t border-gray-100 dark:border-slate-800">
+                      <div className="h-4 bg-gray-100 dark:bg-slate-800/80 rounded w-24" />
+                      <div className="h-8 bg-blue-100 dark:bg-blue-950/60 rounded-lg w-20" />
                     </div>
                   </div>
                 ))}
               </div>
             ) : rooms.length === 0 ? (
-              <div className="bg-white rounded-2xl shadow-lg p-8 md:p-12 text-center border border-gray-200">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg p-8 md:p-12 text-center border border-gray-200 dark:border-slate-800">
                 <div className="text-5xl md:text-6xl mb-4">📭</div>
-                <p className="text-gray-600 text-base md:text-lg mb-4">No rooms available yet.</p>
-                <p className="text-gray-500 text-sm md:text-base">Create the first room to get started! →</p>
+                <p className="text-gray-600 dark:text-slate-300 text-base md:text-lg mb-4">No rooms available yet.</p>
+                <p className="text-gray-500 dark:text-slate-400 text-sm md:text-base">Create the first room to get started! →</p>
               </div>
             ) : (
               <>
@@ -542,32 +545,32 @@ const Home = () => {
                     return (
                       <div
                         key={room._id}
-                        className="bg-white rounded-2xl shadow-md hover:shadow-xl transition border border-gray-200 hover:border-blue-300 p-4 md:p-6 group"
+                        className="bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-xl transition border border-gray-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 p-4 md:p-6 group"
                       >
                         <div className="flex items-start justify-between mb-3 gap-2">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="text-lg md:text-xl font-bold text-gray-800 group-hover:text-blue-600 transition truncate">
+                              <h3 className="text-lg md:text-xl font-bold text-gray-800 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition truncate">
                                 #{room.name}
                               </h3>
                               {room.isPersonal ? (
-                                <span className="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full" title="Personal room - strictly private">
+                                <span className="text-xs font-semibold bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full" title="Personal room - strictly private">
                                   🛡️ Personal
                                 </span>
                               ) : room.isPrivate ? (
                                 <span className="text-lg" title={room.passwordProtected ? 'Password-protected private room' : 'Private room'}>🔒</span>
                               ) : null}
                             </div>
-                            <p className="text-gray-500 text-xs md:text-sm mt-1">
+                            <p className="text-gray-500 dark:text-slate-400 text-xs md:text-sm mt-1">
                               👤 <span className="font-semibold">{room.owner?.username || 'Unknown'}</span>
                             </p>
                             {room.description && (
-                              <p className="text-gray-600 mt-2 text-xs md:text-sm leading-relaxed line-clamp-2">{room.description}</p>
+                              <p className="text-gray-600 dark:text-slate-300 mt-2 text-xs md:text-sm leading-relaxed line-clamp-2">{room.description}</p>
                             )}
                           </div>
                         </div>
-                        <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-100 gap-2 flex-wrap">
-                          <div className="flex items-center gap-2 md:gap-3 text-gray-600 flex-wrap">
+                        <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-100 dark:border-slate-800 gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 md:gap-3 text-gray-600 dark:text-slate-400 flex-wrap">
                             <div className="flex items-center gap-2">
                               <span className="text-lg">👥</span>
                               <span className="text-xs md:text-sm font-medium">
@@ -576,12 +579,12 @@ const Home = () => {
                             </div>
                             {room.isPrivate && !isMember && (
                               room.passwordProtected ? (
-                                <div className="flex items-center gap-1 text-blue-700 text-xs font-semibold bg-blue-50 px-2 py-1 rounded">
+                                <div className="flex items-center gap-1 text-blue-700 dark:text-blue-300 text-xs font-semibold bg-blue-50 dark:bg-blue-950/60 px-2 py-1 rounded">
                                   <span>🔐</span>
                                   <span>Password Protected</span>
                                 </div>
                               ) : (
-                                <div className="flex items-center gap-1 text-red-600 text-xs font-semibold bg-red-50 px-2 py-1 rounded">
+                                <div className="flex items-center gap-1 text-red-600 dark:text-red-400 text-xs font-semibold bg-red-50 dark:bg-red-950/60 px-2 py-1 rounded">
                                   <span>🔒</span>
                                   <span>Owner Only</span>
                                 </div>
@@ -639,7 +642,7 @@ const Home = () => {
                     <button
                       onClick={() => fetchRooms(currentPage - 1)}
                       disabled={currentPage === 1 || isLoadingRooms}
-                      className="bg-gray-300 hover:bg-gray-400 disabled:opacity-50 disabled:cursor-not-allowed text-gray-800 px-3 md:px-4 py-2 rounded-lg transition font-medium text-xs md:text-sm"
+                      className="bg-gray-300 dark:bg-slate-800 hover:bg-gray-400 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-gray-800 dark:text-slate-200 px-3 md:px-4 py-2 rounded-lg transition font-medium text-xs md:text-sm"
                     >
                       ← Previous
                     </button>
@@ -653,7 +656,7 @@ const Home = () => {
                           className={`px-2 md:px-3 py-1.5 md:py-2 rounded-lg transition font-medium text-xs md:text-sm ${
                             currentPage === page
                               ? 'bg-blue-600 text-white'
-                              : 'bg-gray-200 text-gray-800 hover:bg-gray-300'
+                              : 'bg-gray-200 dark:bg-slate-800 text-gray-800 dark:text-slate-200 hover:bg-gray-300 dark:hover:bg-slate-700'
                           } disabled:opacity-50`}
                         >
                           {page}
@@ -664,7 +667,7 @@ const Home = () => {
                     <button
                       onClick={() => fetchRooms(currentPage + 1)}
                       disabled={currentPage === totalPages || isLoadingRooms}
-                      className="bg-gray-300 hover:bg-gray-400 disabled:opacity-50 disabled:cursor-not-allowed text-gray-800 px-3 md:px-4 py-2 rounded-lg transition font-medium text-xs md:text-sm"
+                      className="bg-gray-300 dark:bg-slate-800 hover:bg-gray-400 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-gray-800 dark:text-slate-200 px-3 md:px-4 py-2 rounded-lg transition font-medium text-xs md:text-sm"
                     >
                       Next →
                     </button>
@@ -674,8 +677,8 @@ const Home = () => {
                 {/* Room Count Info */}
                 {rooms.length > 0 && (
                   <div className="mt-4 text-center">
-                    <p className="text-xs md:text-sm text-gray-600">
-                      Showing <span className="font-bold text-blue-600">{rooms.length}</span> of <span className="font-bold text-blue-600">{totalRooms}</span> rooms
+                    <p className="text-xs md:text-sm text-gray-600 dark:text-slate-400">
+                      Showing <span className="font-bold text-blue-600 dark:text-blue-400">{rooms.length}</span> of <span className="font-bold text-blue-600 dark:text-blue-400">{totalRooms}</span> rooms
                       {totalPages > 1 ? ` • Page ${currentPage} of ${totalPages}` : ''}
                     </p>
                   </div>

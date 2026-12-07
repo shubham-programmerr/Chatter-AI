@@ -39,8 +39,8 @@ const TypingIndicator = ({ users }) => {
 
   return (
     <div
-      className={`flex items-center gap-2 px-3 py-1 bg-white/95 border-t border-gray-100 flex-shrink-0 ${
-        hasRecording && !hasTyping ? 'text-rose-600' : 'text-blue-600'
+      className={`flex items-center gap-2 px-3 py-1 bg-white/95 dark:bg-slate-900/95 border-t border-gray-100 dark:border-slate-800 flex-shrink-0 ${
+        hasRecording && !hasTyping ? 'text-rose-600 dark:text-rose-400' : 'text-blue-600 dark:text-blue-400'
       }`}
       aria-live="polite"
     >

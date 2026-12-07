@@ -59,6 +59,14 @@ const messageSchema = new mongoose.Schema({
     ref: 'User',
     default: null
   },
+  isEdited: {
+    type: Boolean,
+    default: false
+  },
+  editedAt: {
+    type: Date,
+    default: null
+  },
   replyTo: {
     messageId: {
       type: mongoose.Schema.Types.ObjectId,

@@ -71,9 +71,9 @@ const VoiceMessagePlayer = ({ src, duration = 0, variant = 'received' }) => {
   const buttonClass = isSent
     ? 'bg-white text-blue-600 hover:bg-blue-50'
     : 'bg-blue-600 text-white hover:bg-blue-700';
-  const activeBarClass = isSent ? 'bg-white' : 'bg-blue-600';
-  const inactiveBarClass = isSent ? 'bg-white/40' : 'bg-gray-300';
-  const timeClass = isSent ? 'text-blue-100' : 'text-gray-500';
+  const activeBarClass = isSent ? 'bg-white' : 'bg-blue-600 dark:bg-blue-400';
+  const inactiveBarClass = isSent ? 'bg-white/40' : 'bg-gray-300 dark:bg-slate-600';
+  const timeClass = isSent ? 'text-blue-100' : 'text-gray-500 dark:text-slate-400';
 
   return (
     <div

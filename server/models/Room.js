@@ -102,6 +102,41 @@ const roomSchema = new mongoose.Schema({
     type: botMemorySchema,
     select: false,
     default: () => ({ summary: '', lastSyncedCount: 0, updatedAt: null })
+  },
+  pinnedMessage: {
+    type: {
+      messageId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Message',
+        default: null
+      },
+      senderUsername: {
+        type: String,
+        default: ''
+      },
+      isBot: {
+        type: Boolean,
+        default: false
+      },
+      content: {
+        type: String,
+        default: ''
+      },
+      mediaType: {
+        type: String,
+        enum: ['', 'photo', 'voice'],
+        default: ''
+      },
+      pinnedBy: {
+        type: String,
+        default: ''
+      },
+      pinnedAt: {
+        type: Date,
+        default: null
+      }
+    },
+    default: null
   }
 }, { timestamps: true });
 

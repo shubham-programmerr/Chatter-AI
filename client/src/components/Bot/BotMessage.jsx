@@ -18,16 +18,16 @@ const BotMessage = ({ message }) => {
             <p className="font-bold text-transparent bg-gradient-to-r from-purple-600 to-violet-600 bg-clip-text">Rivo Bot</p>
             <span className="text-xs bg-gradient-to-r from-purple-100 to-violet-100 text-purple-700 px-2.5 py-1 rounded-full font-semibold">⚡ AI</span>
           </div>
-          <div className="bg-gradient-to-br from-purple-50 to-violet-50 border border-purple-200 text-gray-900 px-4 py-3 rounded-2xl rounded-tl-sm shadow-sm hover:shadow-md transition-shadow">
+          <div className="bg-gradient-to-br from-purple-50 to-violet-50 dark:from-violet-950/80 dark:to-purple-950/80 border border-purple-200 dark:border-purple-800 text-gray-900 dark:text-slate-100 px-4 py-3 rounded-2xl rounded-tl-sm shadow-sm hover:shadow-md transition-shadow">
             <p className="break-words whitespace-pre-wrap text-sm leading-relaxed">{message.content}</p>
 
             {/* Bot features indicator */}
-            <div className="mt-3 pt-3 border-t border-purple-200 text-xs text-gray-600 flex gap-3 flex-wrap">
+            <div className="mt-3 pt-3 border-t border-purple-200 dark:border-purple-800 text-xs text-gray-600 dark:text-slate-300 flex gap-3 flex-wrap">
               <span className="flex items-center gap-1">✨ Powered by Groq AI</span>
               <span className="flex items-center gap-1">⚡ Instant response</span>
             </div>
           </div>
-          <p className="text-xs text-gray-400 mt-2">{formatTime(message.createdAt)}</p>
+          <p className="text-xs text-gray-400 dark:text-slate-500 mt-2">{formatTime(message.createdAt)}</p>
         </div>
       </div>
     </div>

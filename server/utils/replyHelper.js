@@ -56,6 +56,16 @@ async function resolveValidatedReplySnapshot(roomId, replyToId) {
   };
 }
 
+async function resolveValidatedPinSnapshot(roomId, messageId, pinnedByUsername = '') {
+  const base = await resolveValidatedReplySnapshot(roomId, messageId);
+  if (!base) return null;
+  return {
+    ...base,
+    pinnedBy: typeof pinnedByUsername === 'string' ? pinnedByUsername.trim() : '',
+    pinnedAt: new Date()
+  };
+}
+
 /**
  * Redact quoted message previews for non-admin viewers whenever the referenced
  * original message has since been soft-deleted.
@@ -116,5 +126,6 @@ module.exports = {
   inferReplyMediaType,
   buildReplySnippet,
   resolveValidatedReplySnapshot,
+  resolveValidatedPinSnapshot,
   redactDeletedReplyQuotes
 };

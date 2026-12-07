@@ -70,8 +70,8 @@ const renderMessageText = (segments, isCurrentUser) =>
     const pillClass = isCurrentUser
       ? 'bg-white/25 text-white font-semibold px-1 py-0.5 rounded'
       : seg.isSelf
-      ? 'bg-amber-200 text-amber-950 font-bold px-1 py-0.5 rounded'
-      : 'bg-blue-100 text-blue-800 font-semibold px-1 py-0.5 rounded';
+      ? 'bg-amber-200 dark:bg-amber-400/30 text-amber-950 dark:text-amber-200 font-bold px-1 py-0.5 rounded'
+      : 'bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 font-semibold px-1 py-0.5 rounded';
     return (
       <span key={idx} className={pillClass}>
         {seg.text}
@@ -84,7 +84,7 @@ const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji, onMoreEmojis 
     onClick={(e) => e.stopPropagation()}
     className={`absolute ${openBelow ? 'top-full mt-1.5' : 'bottom-full mb-1.5'} ${
       alignRight ? 'right-0' : 'left-0'
-    } bg-white border border-gray-200 rounded-full px-1.5 py-1 shadow-xl flex items-center gap-0.5 z-50 w-max max-w-[calc(100vw-2rem)] overflow-x-auto animate-fadeIn`}
+    } bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-full px-1.5 py-1 shadow-xl flex items-center gap-0.5 z-50 w-max max-w-[calc(100vw-2rem)] overflow-x-auto animate-fadeIn`}
     role="toolbar"
     aria-label="React with emoji"
   >
@@ -93,7 +93,7 @@ const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji, onMoreEmojis 
         key={emoji}
         type="button"
         onClick={() => onSelectEmoji(emoji)}
-        className="text-lg sm:text-xl leading-none p-1 rounded-full hover:bg-gray-100 hover:scale-125 active:scale-125 transition flex-shrink-0"
+        className="text-lg sm:text-xl leading-none p-1 rounded-full hover:bg-gray-100 dark:hover:bg-slate-700 hover:scale-125 active:scale-125 transition flex-shrink-0"
         aria-label={`React with ${emoji}`}
       >
         {emoji}
@@ -103,7 +103,7 @@ const ReactionPickerBar = ({ alignRight, openBelow, onSelectEmoji, onMoreEmojis 
       <button
         type="button"
         onClick={onMoreEmojis}
-        className="w-7 h-7 rounded-full bg-gray-100 hover:bg-blue-100 text-gray-700 hover:text-blue-700 font-bold text-base leading-none flex items-center justify-center flex-shrink-0 ml-0.5 transition"
+        className="w-7 h-7 rounded-full bg-gray-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600 text-gray-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-300 font-bold text-base leading-none flex items-center justify-center flex-shrink-0 ml-0.5 transition"
         title="More emojis"
         aria-label="More emojis"
       >
@@ -118,11 +118,17 @@ const MessageActionPopover = ({
   alignRight,
   openBelow,
   canReply,
+  canEdit,
+  canPin,
+  isPinned,
   canCopy,
   canDelete,
   deleting,
+  pinning,
   error,
   onReply,
+  onEdit,
+  onTogglePin,
   onCopy,
   onChooseDelete,
   onCancel,
@@ -134,51 +140,85 @@ const MessageActionPopover = ({
   }`;
 
   if (mode === 'menu') {
-    if (!canReply && !canCopy && !canDelete) return null;
+    const items = [];
+    if (canReply) {
+      items.push({
+        key: 'reply',
+        icon: '↩️',
+        label: 'Reply',
+        onClick: onReply,
+        danger: false,
+        disabled: false
+      });
+    }
+    if (canEdit) {
+      items.push({
+        key: 'edit',
+        icon: '✏️',
+        label: 'Edit message',
+        onClick: onEdit,
+        danger: false,
+        disabled: false
+      });
+    }
+    if (canPin) {
+      items.push({
+        key: 'pin',
+        icon: '📌',
+        label: isPinned ? 'Unpin message' : 'Pin message',
+        onClick: onTogglePin,
+        danger: false,
+        disabled: pinning
+      });
+    }
+    if (canCopy) {
+      items.push({
+        key: 'copy',
+        icon: '📋',
+        label: 'Copy message',
+        onClick: onCopy,
+        danger: false,
+        disabled: false
+      });
+    }
+    if (canDelete) {
+      items.push({
+        key: 'delete',
+        icon: '🗑️',
+        label: 'Delete message',
+        onClick: onChooseDelete,
+        danger: true,
+        disabled: false
+      });
+    }
+    if (items.length === 0) return null;
+
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute ${positionClass} bg-white border border-gray-200 rounded-xl p-1 shadow-xl z-50 w-max min-w-[155px] max-w-[calc(100vw-2rem)] animate-fadeIn`}
+        className={`absolute ${positionClass} bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl p-1 shadow-xl z-50 w-max min-w-[162px] max-w-[calc(100vw-2rem)] animate-fadeIn`}
         role="menu"
         aria-label="Message actions"
       >
-        {canReply && (
+        {items.map((item, idx) => (
           <button
+            key={item.key}
             type="button"
             role="menuitem"
-            onClick={onReply}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-gray-700 hover:bg-blue-50 hover:text-blue-700 active:bg-blue-100 transition whitespace-nowrap"
-          >
-            <span aria-hidden="true">↩️</span>
-            <span>Reply</span>
-          </button>
-        )}
-        {canCopy && (
-          <button
-            type="button"
-            role="menuitem"
-            onClick={onCopy}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-gray-700 hover:bg-blue-50 hover:text-blue-700 active:bg-blue-100 transition whitespace-nowrap ${
-              canReply ? 'border-t border-gray-100 mt-0.5' : ''
+            disabled={item.disabled}
+            onClick={item.onClick}
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition whitespace-nowrap disabled:opacity-50 ${
+              idx > 0 ? 'border-t border-gray-100 dark:border-slate-700/80 mt-0.5' : ''
+            } ${
+              item.danger
+                ? 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 active:bg-red-100 dark:active:bg-red-900/50'
+                : 'text-gray-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-700 hover:text-blue-700 dark:hover:text-blue-300 active:bg-blue-100 dark:active:bg-slate-600'
             }`}
           >
-            <span aria-hidden="true">📋</span>
-            <span>Copy message</span>
+            <span aria-hidden="true">{item.icon}</span>
+            <span>{item.label}</span>
           </button>
-        )}
-        {canDelete && (
-          <button
-            type="button"
-            role="menuitem"
-            onClick={onChooseDelete}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 transition whitespace-nowrap ${
-              canReply || canCopy ? 'border-t border-gray-100 mt-0.5' : ''
-            }`}
-          >
-            <span aria-hidden="true">🗑️</span>
-            <span>Delete message</span>
-          </button>
-        )}
+        ))}
       </div>
     );
   }
@@ -186,18 +226,18 @@ const MessageActionPopover = ({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute ${positionClass} bg-white border border-red-200 rounded-2xl px-3 py-2 shadow-xl flex items-center gap-2 z-50 w-max max-w-[calc(100vw-2rem)] animate-fadeIn`}
+      className={`absolute ${positionClass} bg-white dark:bg-slate-800 border border-red-200 dark:border-red-900 rounded-2xl px-3 py-2 shadow-xl flex items-center gap-2 z-50 w-max max-w-[calc(100vw-2rem)] animate-fadeIn`}
       role="alertdialog"
       aria-label="Confirm message deletion"
     >
-      <span className="text-xs font-semibold text-red-700 whitespace-nowrap">
+      <span className="text-xs font-semibold text-red-700 dark:text-red-400 whitespace-nowrap">
         {error || 'Delete message?'}
       </span>
       <button
         type="button"
         disabled={deleting}
         onClick={onCancel}
-        className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition disabled:opacity-50"
+        className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-slate-700 hover:bg-gray-200 dark:hover:bg-slate-600 text-gray-700 dark:text-slate-200 transition disabled:opacity-50"
       >
         Cancel
       </button>
@@ -217,15 +257,21 @@ const BubblePopovers = ({
   showReactionPicker,
   actionMenuMode,
   canReply,
+  canEdit,
+  canPin,
+  isPinned,
   canCopy,
   canDelete,
+  deleting,
+  pinning,
   alignRight,
   openBelow,
-  deleting,
   deleteError,
   onSelectEmoji,
   onMoreEmojis,
   onReply,
+  onEdit,
+  onTogglePin,
   onCopy,
   onChooseDelete,
   onCancelDelete,
@@ -245,11 +291,17 @@ const BubblePopovers = ({
       alignRight={alignRight}
       openBelow={openBelow}
       canReply={canReply}
+      canEdit={canEdit}
+      canPin={canPin}
+      isPinned={isPinned}
       canCopy={canCopy}
       canDelete={canDelete}
       deleting={deleting}
+      pinning={pinning}
       error={deleteError}
       onReply={onReply}
+      onEdit={onEdit}
+      onTogglePin={onTogglePin}
       onCopy={onCopy}
       onChooseDelete={onChooseDelete}
       onCancel={onCancelDelete}
@@ -267,22 +319,22 @@ const ReplyQuoteCard = ({ replyTo, variant = 'received', onJumpToMessage }) => {
     variant === 'sent'
       ? 'bg-black/15 hover:bg-black/20 border-l-[3px] border-white/85 text-white'
       : variant === 'bot'
-      ? 'bg-purple-100/80 hover:bg-purple-200/70 border-l-[3px] border-purple-500 text-gray-800'
-      : 'bg-gray-100/90 hover:bg-gray-200/75 border-l-[3px] border-blue-500 text-gray-800';
+      ? 'bg-purple-100/80 dark:bg-purple-900/40 hover:bg-purple-200/70 dark:hover:bg-purple-900/60 border-l-[3px] border-purple-500 text-gray-800 dark:text-slate-100'
+      : 'bg-gray-100/90 dark:bg-slate-700/70 hover:bg-gray-200/75 dark:hover:bg-slate-700 border-l-[3px] border-blue-500 text-gray-800 dark:text-slate-100';
 
   const labelColor =
     variant === 'sent'
       ? 'text-blue-100'
       : preview.isBot
-      ? 'text-purple-700'
-      : 'text-blue-700';
+      ? 'text-purple-700 dark:text-purple-300'
+      : 'text-blue-700 dark:text-blue-300';
 
   const snippetColor =
     variant === 'sent'
       ? 'text-white/90'
       : preview.isDeleted
-      ? 'text-gray-500 italic'
-      : 'text-gray-600';
+      ? 'text-gray-500 dark:text-slate-400 italic'
+      : 'text-gray-600 dark:text-slate-300';
 
   return (
     <div
@@ -318,10 +370,10 @@ const DeletedMessagePlaceholder = ({ isCurrentUser, isBot }) => (
   <div
     className={`px-3.5 py-2 rounded-2xl border text-sm italic select-none flex items-center gap-1.5 w-fit max-w-full ${
       isCurrentUser
-        ? 'bg-blue-50/80 text-blue-700/80 border-blue-200 rounded-br-none'
+        ? 'bg-blue-50/80 dark:bg-slate-800/80 text-blue-700/80 dark:text-slate-400 border-blue-200 dark:border-slate-700 rounded-br-none'
         : isBot
-        ? 'bg-gray-100/90 text-gray-500 border-gray-200 rounded-tl-sm'
-        : 'bg-gray-100/90 text-gray-500 border-gray-200 rounded-bl-none'
+        ? 'bg-gray-100/90 dark:bg-slate-800/80 text-gray-500 dark:text-slate-400 border-gray-200 dark:border-slate-700 rounded-tl-sm'
+        : 'bg-gray-100/90 dark:bg-slate-800/80 text-gray-500 dark:text-slate-400 border-gray-200 dark:border-slate-700 rounded-bl-none'
     }`}
   >
     <span aria-hidden="true">🚫</span>
@@ -332,7 +384,7 @@ const DeletedMessagePlaceholder = ({ isCurrentUser, isBot }) => (
 const AdminDeletedBanner = ({ deletedBy, isCurrentUser }) => (
   <div
     className={`inline-flex items-center gap-1 text-[11px] font-semibold mb-1 px-2 py-0.5 rounded-full w-fit ${
-      isCurrentUser ? 'bg-white/20 text-white' : 'bg-red-100 text-red-700'
+      isCurrentUser ? 'bg-white/20 text-white' : 'bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300'
     }`}
   >
     <span aria-hidden="true">🗑️</span>
@@ -351,20 +403,20 @@ const ReactionBadges = ({ reactions, alignRight, onSelectEmoji }) => {
           type="button"
           disabled={!clickable}
           onClick={() => onSelectEmoji?.(reaction.emoji)}
-          className={`flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-gray-100 transition text-sm md:text-xs border border-gray-200 ${
-            clickable ? 'hover:bg-gray-200 hover:border-gray-300' : 'cursor-default opacity-80'
+          className={`flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-gray-100 dark:bg-slate-800 transition text-sm md:text-xs border border-gray-200 dark:border-slate-700 ${
+            clickable ? 'hover:bg-gray-200 dark:hover:bg-slate-700 hover:border-gray-300 dark:hover:border-slate-600' : 'cursor-default opacity-80'
           }`}
           title={getReactionTooltip(reaction)}
         >
           <span>{reaction.emoji}</span>
-          <span className="text-gray-600 font-medium text-xs">{getReactionCount(reaction)}</span>
+          <span className="text-gray-600 dark:text-slate-300 font-medium text-xs">{getReactionCount(reaction)}</span>
         </button>
       ))}
     </div>
   );
 };
 
-export const DoubleCheckIcon = ({ className = 'w-4 h-3 text-blue-600 flex-shrink-0' }) => (
+export const DoubleCheckIcon = ({ className = 'w-4 h-3 text-blue-600 dark:text-blue-400 flex-shrink-0' }) => (
   <svg
     viewBox="0 0 15 11"
     fill="none"
@@ -396,7 +448,7 @@ const SeenReceiptRow = ({
   if (seenUsers.length === 0) {
     if (!isCurrentUser || !isLatestOwnMessage) return null;
     return (
-      <p className="text-[11px] text-gray-400 mt-0.5 leading-tight select-none">
+      <p className="text-[11px] text-gray-400 dark:text-slate-500 mt-0.5 leading-tight select-none">
         {message.isPending ? 'Sending...' : '✓ Sent'}
       </p>
     );
@@ -406,7 +458,7 @@ const SeenReceiptRow = ({
     <button
       type="button"
       onClick={() => onViewSeenBy?.({ message, seenUsers })}
-      className={`mt-0.5 inline-flex items-center gap-1 text-xs text-gray-500 hover:text-blue-600 transition rounded-full py-0 leading-tight hover:bg-blue-50 ${
+      className={`mt-0.5 inline-flex items-center gap-1 text-xs text-gray-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition rounded-full py-0 leading-tight hover:bg-blue-50 dark:hover:bg-slate-800 ${
         isCurrentUser ? 'justify-end' : 'justify-start'
       }`}
       title="Tap to see who read this message"
@@ -417,13 +469,13 @@ const SeenReceiptRow = ({
             key={viewer._id}
             src={viewer.profilePicture}
             alt={viewer.username}
-            imgClassName="w-4 h-4 rounded-full object-cover ring-1 ring-white"
-            fallbackClassName="w-4 h-4 ring-1 ring-white"
+            imgClassName="w-4 h-4 rounded-full object-cover ring-1 ring-white dark:ring-slate-900"
+            fallbackClassName="w-4 h-4 ring-1 ring-white dark:ring-slate-900"
             iconClassName="w-2.5 h-2.5"
           />
         ))}
       </span>
-      <DoubleCheckIcon className="w-3.5 h-2.5 text-blue-600 flex-shrink-0" />
+      <DoubleCheckIcon className="w-3.5 h-2.5 text-blue-600 dark:text-blue-400 flex-shrink-0" />
       <span className="font-medium truncate max-w-[180px] sm:max-w-[240px]">
         {formatSeenLabel(seenUsers)}
       </span>
@@ -469,6 +521,11 @@ const MessageBubble = ({
   isGroupedWithNext = false,
   onReact,
   onDelete,
+  onEdit,
+  pinnedMessageId = null,
+  canManageRoom = false,
+  onPin,
+  onUnpin,
   onReply,
   onJumpToMessage,
   isHighlighted = false,
@@ -481,6 +538,7 @@ const MessageBubble = ({
   const [actionMenuMode, setActionMenuMode] = useState(null);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [pinning, setPinning] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [openPickerBelow, setOpenPickerBelow] = useState(false);
   const bubbleAnchorRef = useRef(null);
@@ -534,11 +592,18 @@ const MessageBubble = ({
   );
   const canReact = !isPending && !isDeleted;
   const canReply = Boolean(!isPending && !isDeleted && onReply && message.senderUsername !== 'System');
+  const canEdit = Boolean(
+    isCurrentUser && !isBot && !isPending && !isDeleted && onEdit && message.senderUsername !== 'System'
+  );
+  const isPinned = Boolean(pinnedMessageId && String(pinnedMessageId) === String(message._id));
+  const canPin = Boolean(
+    canManageRoom && !isPending && !isDeleted && message.senderUsername !== 'System' && onPin && onUnpin
+  );
   const canCopy = Boolean(!showDeletedPlaceholder && hasText);
   const canDelete = Boolean(
     !isPending && !isDeleted && onDelete && (isCurrentUser || isAdminView) && message.senderUsername !== 'System'
   );
-  const hasLongPressMenu = canReply || canCopy || canDelete;
+  const hasLongPressMenu = canReply || canEdit || canPin || canCopy || canDelete;
 
   useEffect(() => {
     if (!showReactionPicker && !actionMenuMode) return undefined;
@@ -660,9 +725,11 @@ const MessageBubble = ({
       badgeEl.style.transition = animate ? 'opacity 180ms ease, transform 180ms ease' : 'none';
       badgeEl.style.opacity = '0';
       badgeEl.style.transform = 'translateY(-50%) scale(0.7)';
-      badgeEl.style.backgroundColor = '#ffffff';
-      badgeEl.style.color = '#4b5563';
-      badgeEl.style.borderColor = '#e5e7eb';
+      const isDark =
+        typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+      badgeEl.style.backgroundColor = isDark ? '#1e293b' : '#ffffff';
+      badgeEl.style.color = isDark ? '#cbd5e1' : '#4b5563';
+      badgeEl.style.borderColor = isDark ? '#334155' : '#e5e7eb';
     }
   };
 
@@ -733,9 +800,21 @@ const MessageBubble = ({
       badgeEl.style.transition = 'none';
       badgeEl.style.opacity = String(progress);
       badgeEl.style.transform = `translateY(-50%) scale(${ready ? 1.08 : 0.7 + 0.3 * progress})`;
-      badgeEl.style.backgroundColor = ready ? '#2563eb' : '#ffffff';
-      badgeEl.style.color = ready ? '#ffffff' : '#4b5563';
-      badgeEl.style.borderColor = ready ? '#2563eb' : '#e5e7eb';
+      badgeEl.style.backgroundColor = ready
+        ? '#2563eb'
+        : typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+        ? '#1e293b'
+        : '#ffffff';
+      badgeEl.style.color = ready
+        ? '#ffffff'
+        : typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+        ? '#cbd5e1'
+        : '#4b5563';
+      badgeEl.style.borderColor = ready
+        ? '#2563eb'
+        : typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+        ? '#334155'
+        : '#e5e7eb';
     }
 
     if (ready !== state.triggered) {
@@ -786,6 +865,33 @@ const MessageBubble = ({
     setDeleteError('');
     setShowReactionPicker(false);
     onReply(message);
+  };
+
+  const handleEditFromMenu = (e) => {
+    e?.stopPropagation?.();
+    if (!canEdit) return;
+    setActionMenuMode(null);
+    setDeleteError('');
+    setShowReactionPicker(false);
+    onEdit(message);
+  };
+
+  const handleTogglePinFromMenu = async (e) => {
+    e?.stopPropagation?.();
+    if (!canPin || pinning) return;
+    setPinning(true);
+    try {
+      if (isPinned) {
+        await onUnpin();
+      } else {
+        await onPin(message._id);
+      }
+      setActionMenuMode(null);
+    } catch {
+      // Keep menu open on transient error
+    } finally {
+      setPinning(false);
+    }
   };
 
   const handleBubbleContextMenu = (e) => {
@@ -886,7 +992,7 @@ const MessageBubble = ({
       ? 'px-3 py-2'
       : 'px-3.5 py-2';
   const rowHighlightClass = isHighlighted
-    ? 'bg-blue-100/70 ring-2 ring-blue-300/80 rounded-2xl px-1.5 -mx-1.5 py-0.5 transition-colors duration-300'
+    ? 'bg-blue-100/70 dark:bg-blue-900/40 ring-2 ring-blue-300/80 dark:ring-blue-500/70 rounded-2xl px-1.5 -mx-1.5 py-0.5 transition-colors duration-300'
     : 'transition-colors duration-300';
   const openPhotoPreview = () =>
     onViewImage?.({
@@ -917,7 +1023,7 @@ const MessageBubble = ({
             <div
               ref={swipeBadgeRef}
               aria-hidden="true"
-              className="pointer-events-none absolute -left-9 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-gray-200 bg-white text-gray-600 shadow-md flex items-center justify-center text-xs opacity-0 scale-75"
+              className="pointer-events-none absolute -left-9 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-gray-600 dark:text-slate-300 shadow-md flex items-center justify-center text-xs opacity-0 scale-75"
             >
               ↩️
             </div>
@@ -931,7 +1037,7 @@ const MessageBubble = ({
           </div>
           <div className="flex flex-col w-full min-w-0">
             {!isGroupedWithPrev && (
-              <p className="text-sm md:text-xs font-bold text-purple-600 mb-0.5">Rivo</p>
+              <p className="text-sm md:text-xs font-bold text-purple-600 dark:text-purple-400 mb-0.5">Rivo</p>
             )}
             {showDeletedPlaceholder ? (
               <DeletedMessagePlaceholder isCurrentUser={false} isBot />
@@ -945,18 +1051,18 @@ const MessageBubble = ({
                     onPointerUp={handlePointerEnd}
                     onPointerCancel={handlePointerEnd}
                     onContextMenu={handleBubbleContextMenu}
-                    className={`bg-gradient-to-br from-purple-50 to-violet-50 text-gray-900 ${bubblePaddingClass} rounded-2xl rounded-tl-sm shadow-sm transition ${
+                    className={`bg-gradient-to-br from-purple-50 to-violet-50 dark:from-violet-950/80 dark:to-purple-950/80 text-gray-900 dark:text-slate-100 ${bubblePaddingClass} rounded-2xl rounded-tl-sm shadow-sm transition ${
                       hasLongPressMenu ? 'chat-bubble-longpress' : ''
                     } ${
                       canReact ? 'cursor-pointer active:scale-[0.98]' : ''
                     } ${
                       showAdminDeletedBanner
-                        ? 'border-2 border-dashed border-red-300 opacity-90'
+                        ? 'border-2 border-dashed border-red-300 dark:border-red-700 opacity-90'
                         : showReactionPicker || actionMenuMode
-                        ? 'border ring-2 ring-purple-300 border-purple-300'
+                        ? 'border ring-2 ring-purple-300 dark:ring-purple-500 border-purple-300 dark:border-purple-500'
                         : mentionsMe
-                        ? 'border border-amber-300 ring-1 ring-amber-200'
-                        : 'border border-purple-100'
+                        ? 'border border-amber-300 dark:border-amber-500 ring-1 ring-amber-200 dark:ring-amber-600'
+                        : 'border border-purple-100 dark:border-purple-800/70'
                     }`}
                     title={canReact ? (hasLongPressMenu ? 'Tap to react · Long press for options' : 'Tap to react with emoji') : undefined}
                   >
@@ -986,15 +1092,21 @@ const MessageBubble = ({
                     showReactionPicker={showReactionPicker}
                     actionMenuMode={actionMenuMode}
                     canReply={canReply}
+                    canEdit={canEdit}
+                    canPin={canPin}
+                    isPinned={isPinned}
                     canCopy={canCopy}
                     canDelete={canDelete}
+                    deleting={deleting}
+                    pinning={pinning}
                     alignRight={false}
                     openBelow={openPickerBelow}
-                    deleting={deleting}
                     deleteError={deleteError}
                     onSelectEmoji={handleReaction}
                     onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
                     onReply={handleReplyFromMenu}
+                    onEdit={handleEditFromMenu}
+                    onTogglePin={handleTogglePinFromMenu}
                     onCopy={handleCopyMessage}
                     onChooseDelete={() => {
                       setDeleteError('');
@@ -1012,11 +1124,14 @@ const MessageBubble = ({
               </>
             )}
             <div className="flex items-center gap-1.5 mt-0.5 leading-none">
-              <span className="text-xs text-gray-400">
+              <span className="text-xs text-gray-400 dark:text-slate-500">
                 {formatTime(message.createdAt)}
               </span>
+              {isPinned && !showDeletedPlaceholder && (
+                <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">📌 Pinned</span>
+              )}
               {copiedNotice && (
-                <span className="text-xs text-green-600 font-medium">✓ Copied</span>
+                <span className="text-xs text-green-600 dark:text-green-400 font-medium">✓ Copied</span>
               )}
             </div>
           </div>
@@ -1049,7 +1164,7 @@ const MessageBubble = ({
           <div
             ref={swipeBadgeRef}
             aria-hidden="true"
-            className="pointer-events-none absolute -left-9 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-gray-200 bg-white text-gray-600 shadow-md flex items-center justify-center text-xs opacity-0 scale-75"
+            className="pointer-events-none absolute -left-9 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-gray-600 dark:text-slate-300 shadow-md flex items-center justify-center text-xs opacity-0 scale-75"
           >
             ↩️
           </div>
@@ -1059,8 +1174,8 @@ const MessageBubble = ({
             <UserAvatar
               src={rawSenderDp}
               alt={senderName}
-              imgClassName="h-7 w-7 rounded-full object-cover shadow-md border-2 border-white"
-              fallbackClassName="h-7 w-7 shadow-md border-2 border-white"
+              imgClassName="h-7 w-7 rounded-full object-cover shadow-md border-2 border-white dark:border-slate-800"
+              fallbackClassName="h-7 w-7 shadow-md border-2 border-white dark:border-slate-800"
               buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 hover:scale-110 active:scale-95 transition cursor-pointer block"
               onClick={(dpUrl) => onViewProfile?.({ username: senderName, dpUrl })}
               clickableFallback={false}
@@ -1071,7 +1186,7 @@ const MessageBubble = ({
         </div>
         <div className={`flex flex-col min-w-0 ${isCurrentUser ? 'items-end' : 'flex-1'}`}>
           {!isCurrentUser && !isGroupedWithPrev && (
-            <p className="text-sm md:text-xs font-bold text-gray-700 mb-0.5">
+            <p className="text-sm md:text-xs font-bold text-gray-700 dark:text-slate-300 mb-0.5">
               {message.sender?.username || 'Unknown'}
             </p>
           )}
@@ -1101,12 +1216,12 @@ const MessageBubble = ({
                             : ''
                         }`
                       : showAdminDeletedBanner
-                      ? 'bg-red-50/40 text-gray-900 rounded-bl-none border-2 border-dashed border-red-300 opacity-90'
+                      ? 'bg-red-50/40 dark:bg-red-950/30 text-gray-900 dark:text-slate-100 rounded-bl-none border-2 border-dashed border-red-300 dark:border-red-700 opacity-90'
                       : showReactionPicker || actionMenuMode
-                      ? 'bg-blue-50/70 text-gray-900 rounded-bl-none border border-blue-300 ring-2 ring-blue-200'
+                      ? 'bg-blue-50/70 dark:bg-slate-700 text-gray-900 dark:text-slate-100 rounded-bl-none border border-blue-300 dark:border-blue-500 ring-2 ring-blue-200 dark:ring-blue-500/40'
                       : mentionsMe
-                      ? 'bg-amber-50/70 text-gray-900 rounded-bl-none border border-amber-300 ring-1 ring-amber-200'
-                      : 'bg-white text-gray-900 rounded-bl-none border border-gray-200'
+                      ? 'bg-amber-50/70 dark:bg-amber-950/50 text-gray-900 dark:text-slate-100 rounded-bl-none border border-amber-300 dark:border-amber-600 ring-1 ring-amber-200 dark:ring-amber-600/50'
+                      : 'bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 rounded-bl-none border border-gray-200 dark:border-slate-700'
                   }`}
                   title={canReact ? (hasLongPressMenu ? 'Tap to react · Long press for options' : 'Tap to react with emoji') : undefined}
                 >
@@ -1145,15 +1260,21 @@ const MessageBubble = ({
                   showReactionPicker={showReactionPicker}
                   actionMenuMode={actionMenuMode}
                   canReply={canReply}
+                  canEdit={canEdit}
+                  canPin={canPin}
+                  isPinned={isPinned}
                   canCopy={canCopy}
                   canDelete={canDelete}
+                  deleting={deleting}
+                  pinning={pinning}
                   alignRight={isCurrentUser}
                   openBelow={openPickerBelow}
-                  deleting={deleting}
                   deleteError={deleteError}
                   onSelectEmoji={handleReaction}
                   onMoreEmojis={onOpenEmojiPicker ? handleOpenMoreEmojis : undefined}
                   onReply={handleReplyFromMenu}
+                  onEdit={handleEditFromMenu}
+                  onTogglePin={handleTogglePinFromMenu}
                   onCopy={handleCopyMessage}
                   onChooseDelete={() => {
                     setDeleteError('');
@@ -1171,11 +1292,17 @@ const MessageBubble = ({
             </>
           )}
           <div className="flex items-center gap-1.5 mt-0.5 leading-none">
-            <span className="text-xs text-gray-400">
+            <span className="text-xs text-gray-400 dark:text-slate-500">
               {formatTime(message.createdAt)}
             </span>
+            {message.isEdited && !showDeletedPlaceholder && (
+              <span className="text-[11px] text-gray-400 dark:text-slate-500">· edited</span>
+            )}
+            {isPinned && !showDeletedPlaceholder && (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">📌 Pinned</span>
+            )}
             {copiedNotice && (
-              <span className="text-xs text-green-600 font-medium">✓ Copied</span>
+              <span className="text-xs text-green-600 dark:text-green-400 font-medium">✓ Copied</span>
             )}
             {!showDeletedPlaceholder && hasMedia && canReact && (
               <button
@@ -1184,7 +1311,7 @@ const MessageBubble = ({
                   e.stopPropagation();
                   handleToggleBubbleReaction();
                 }}
-                className="text-xs text-gray-400 hover:text-blue-600 transition px-1 py-0.5 rounded-full hover:bg-gray-100"
+                className="text-xs text-gray-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 transition px-1 py-0.5 rounded-full hover:bg-gray-100 dark:hover:bg-slate-800"
                 title="React with emoji"
                 aria-label={hasVoice && !hasPhoto ? 'React to voice message' : 'React to media'}
               >
