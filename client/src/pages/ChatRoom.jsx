@@ -53,7 +53,7 @@ const ChatRoom = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -72,6 +72,9 @@ const ChatRoom = () => {
   useEffect(() => {
     setReplyingTo(null);
     setEditingMessage(null);
+    setConfirmUnfriendDm(false);
+    setFriendError('');
+    setBotError('');
   }, [roomId]);
   const [botError, setBotError] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
@@ -86,6 +89,10 @@ const ChatRoom = () => {
   const [privacyModalError, setPrivacyModalError] = useState('');
   const [pendingMention, setPendingMention] = useState(null);
   const [isStealthSession, setIsStealthSession] = useState(false);
+  const [friendStatuses, setFriendStatuses] = useState({});
+  const [busyFriendId, setBusyFriendId] = useState('');
+  const [friendError, setFriendError] = useState('');
+  const [confirmUnfriendDm, setConfirmUnfriendDm] = useState(false);
   const mentionNonceRef = useRef(0);
   const seenEmittedIdsRef = useRef(new Set());
   const typingTimersRef = useRef({});
@@ -618,6 +625,196 @@ const ChatRoom = () => {
     return unsubscribe;
   }, [roomId, onRoomPinnedMessageUpdated]);
 
+  const fetchRoomFriendStatuses = useCallback(async () => {
+    if (!roomId || !token || !room?._id || room?.isDM) return;
+    try {
+      const res = await axios.get(`${API_URL}/friends/room-statuses/${roomId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (activeRoomIdRef.current === roomId) {
+        setFriendStatuses(res.data?.statuses || {});
+      }
+    } catch (err) {
+      console.error('Failed to fetch room friend statuses:', err);
+    }
+  }, [roomId, token, room?._id, room?.isDM]);
+
+  useEffect(() => {
+    if (room?._id && !room.isDM) {
+      fetchRoomFriendStatuses();
+    } else {
+      setFriendStatuses({});
+    }
+  }, [room?._id, room?.isDM, fetchRoomFriendStatuses]);
+
+  useEffect(() => {
+    if (!token || !roomId) return undefined;
+    const offFriend = onFriendshipUpdated(() => {
+      if (room?.isDM) {
+        fetchData();
+      } else {
+        fetchRoomFriendStatuses();
+      }
+    });
+    const offDmStatus = onDmFriendshipStatusChanged((payload) => {
+      if (!payload?.roomId || payload.roomId !== roomId) return;
+      if (typeof payload.areFriends === 'boolean') {
+        setRoom((prev) => {
+          if (!prev?.dmMeta) return prev;
+          const nextFriends = Boolean(payload.areFriends);
+          const nextCanSend = Boolean(nextFriends && !prev.dmMeta.isModeratorView);
+          return {
+            ...prev,
+            dmMeta: {
+              ...prev.dmMeta,
+              areFriends: nextFriends,
+              canSend: nextCanSend,
+              isReadOnly: !nextCanSend
+            }
+          };
+        });
+      }
+    });
+    return () => {
+      offFriend?.();
+      offDmStatus?.();
+    };
+  }, [token, roomId, room?.isDM, onFriendshipUpdated, onDmFriendshipStatusChanged, fetchRoomFriendStatuses, fetchData]);
+
+  const handleSendFriendRequest = useCallback(
+    async (targetUser) => {
+      const targetId = targetUser?._id || targetUser?.userId;
+      if (!targetId || !roomId || !token) return;
+      setBusyFriendId(String(targetId));
+      setFriendError('');
+      try {
+        const res = await axios.post(
+          `${API_URL}/friends/request`,
+          { recipientId: targetId, roomId },
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const status = res.data?.status || 'outgoing';
+        setFriendStatuses((prev) => ({
+          ...prev,
+          [String(targetId)]: { status, requestId: res.data?.requestId || null }
+        }));
+      } catch (err) {
+        setFriendError(err.response?.data?.error || 'Failed to send friend request');
+      } finally {
+        setBusyFriendId('');
+      }
+    },
+    [roomId, token]
+  );
+
+  const handleAcceptFriendRequest = useCallback(
+    async (requestId, targetUser) => {
+      const targetId = targetUser?._id || targetUser?.userId;
+      if (!requestId || !token) return;
+      setBusyFriendId(String(targetId || requestId));
+      setFriendError('');
+      try {
+        await axios.post(
+          `${API_URL}/friends/requests/${requestId}/accept`,
+          {},
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (targetId) {
+          setFriendStatuses((prev) => ({
+            ...prev,
+            [String(targetId)]: { status: 'friends', requestId }
+          }));
+        } else {
+          fetchRoomFriendStatuses();
+        }
+      } catch (err) {
+        setFriendError(err.response?.data?.error || 'Failed to accept friend request');
+      } finally {
+        setBusyFriendId('');
+      }
+    },
+    [token, fetchRoomFriendStatuses]
+  );
+
+  const handleDeclineFriendRequest = useCallback(
+    async (requestId, targetUserId) => {
+      if (!requestId || !token) return;
+      setBusyFriendId(String(targetUserId || requestId));
+      setFriendError('');
+      try {
+        await axios.post(
+          `${API_URL}/friends/requests/${requestId}/decline`,
+          {},
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (targetUserId) {
+          setFriendStatuses((prev) => {
+            const next = { ...prev };
+            delete next[String(targetUserId)];
+            return next;
+          });
+        } else {
+          fetchRoomFriendStatuses();
+        }
+      } catch (err) {
+        setFriendError(err.response?.data?.error || 'Failed to update friend request');
+      } finally {
+        setBusyFriendId('');
+      }
+    },
+    [token, fetchRoomFriendStatuses]
+  );
+
+  const handleOpenDmWithUser = useCallback(
+    async (targetUser) => {
+      const targetId = targetUser?._id || targetUser?.userId;
+      if (!targetId || !token) return;
+      setBusyFriendId(String(targetId));
+      setFriendError('');
+      try {
+        const res = await axios.post(
+          `${API_URL}/friends/dm/${targetId}`,
+          {},
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (res.data?.roomId) {
+          setPreviewProfile(null);
+          navigate(`/chat/${res.data.roomId}`);
+        }
+      } catch (err) {
+        setFriendError(err.response?.data?.error || 'Only friends can start 1v1 DMs');
+      } finally {
+        setBusyFriendId('');
+      }
+    },
+    [token, navigate]
+  );
+
+  const handleUnfriendFromDm = useCallback(async () => {
+    const peerId = room?.dmMeta?.peerUser?._id;
+    if (!peerId || !token) return;
+    setBusyFriendId(String(peerId));
+    setFriendError('');
+    try {
+      await axios.delete(`${API_URL}/friends/${peerId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setConfirmUnfriendDm(false);
+      setRoom((prev) =>
+        prev?.dmMeta
+          ? {
+              ...prev,
+              dmMeta: { ...prev.dmMeta, areFriends: false, canSend: false, isReadOnly: true }
+            }
+          : prev
+      );
+    } catch (err) {
+      setFriendError(err.response?.data?.error || 'Failed to unfriend user');
+    } finally {
+      setBusyFriendId('');
+    }
+  }, [room?.dmMeta?.peerUser?._id, token]);
+
   // Listen for real-time read receipts ("Seen by")
   useEffect(() => {
     const unsubscribe = onMessagesSeen(({ roomId: evtRoomId, messageIds, seenByUser }) => {
@@ -740,6 +937,7 @@ const ChatRoom = () => {
 
   const handleAskRivoAboutPhoto = useCallback(
     (targetMessage) => {
+      if (room?.isDM) return;
       const targetId = targetMessage?._id || targetMessage?.messageId;
       if (!targetId || String(targetId).startsWith('tmp-')) return;
       const fullMsg = messages.find((m) => String(m._id) === String(targetId)) || targetMessage;
@@ -756,7 +954,7 @@ const ChatRoom = () => {
         avoidDuplicateBotTag: true
       });
     },
-    [messages]
+    [messages, room?.isDM]
   );
 
   const handleEditMessage = useCallback(
@@ -818,7 +1016,13 @@ const ChatRoom = () => {
     }
   };
 
+  const isDmRoom = Boolean(room?.isDM);
+  const dmMeta = room?.dmMeta || null;
+  const dmPeerUser = dmMeta?.peerUser || null;
+  const isDmReadOnly = Boolean(isDmRoom && dmMeta && !dmMeta.canSend);
+
   const handleSendMessage = (content = '', mediaOrFileUrl = '') => {
+    if (isDmReadOnly) return;
     const trimmed = typeof content === 'string' ? content.trim() : '';
     const media =
       mediaOrFileUrl && typeof mediaOrFileUrl === 'object'
@@ -834,7 +1038,7 @@ const ChatRoom = () => {
 
     if ((!trimmed && !cleanFileUrl && !cleanAudioUrl) || !roomId || !user?._id) return;
 
-    const isBotMessage = Boolean(trimmed) && isBotTriggerMessage(trimmed);
+    const isBotMessage = !isDmRoom && Boolean(trimmed) && isBotTriggerMessage(trimmed);
     const clientMsgId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const activeReplyTarget =
       replyingTo && !replyingTo.isDeleted && !String(replyingTo._id || '').startsWith('tmp-')
@@ -905,8 +1109,11 @@ const ChatRoom = () => {
   };
 
   const canManageRoom = Boolean(
-    room && (room.owner?._id === user?._id || room.owner?.toString?.() === user?._id || user?.isAdmin)
+    !isDmRoom && room && (room.owner?._id === user?._id || room.owner?.toString?.() === user?._id || user?.isAdmin)
   );
+  const canPinMessages = isDmRoom
+    ? Boolean(dmMeta?.areFriends && !dmMeta?.isModeratorView)
+    : canManageRoom;
 
   const applyPrivacyUpdate = async (nextPrivate, password = '') => {
     setTogglingPrivacy(true);
@@ -1145,7 +1352,9 @@ const ChatRoom = () => {
               <div className="text-lg md:text-xl">💬</div>
               <div>
                 <h2 className="text-base md:text-lg font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate max-w-[170px]">{branding.appTitle}</h2>
-                <p className="text-xs text-gray-500 dark:text-slate-400 hidden md:block">{room.isPersonal ? 'Personal Space' : 'Chat'}</p>
+                <p className="text-xs text-gray-500 dark:text-slate-400 hidden md:block">
+                  {isDmRoom ? '1v1 Direct Message' : room.isPersonal ? 'Personal Space' : 'Chat'}
+                </p>
               </div>
             </div>
             {/* Close button on mobile */}
@@ -1170,14 +1379,26 @@ const ChatRoom = () => {
               currentUserId={user?._id}
               onViewProfile={setPreviewProfile}
               onMentionUser={handleMentionFromSidebar}
+              isDM={isDmRoom}
+              friendStatuses={friendStatuses}
+              busyFriendId={busyFriendId}
+              onSendFriendRequest={handleSendFriendRequest}
+              onAcceptFriendRequest={handleAcceptFriendRequest}
+              onOpenDm={handleOpenDmWithUser}
             />
           </div>
 
-          {/* Browse Rooms Button */}
+          {/* Navigation Buttons */}
           <div
-            className="border-t border-gray-200 dark:border-slate-800 flex-shrink-0 p-2 md:p-3 bg-white dark:bg-slate-900 shadow-lg md:shadow-none"
+            className="border-t border-gray-200 dark:border-slate-800 flex-shrink-0 p-2 md:p-3 bg-white dark:bg-slate-900 shadow-lg md:shadow-none space-y-2"
             style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
           >
+            <button
+              onClick={() => navigate('/?tab=friends')}
+              className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 md:px-4 py-2 rounded-lg transition font-semibold shadow-sm hover:shadow text-xs md:text-sm"
+            >
+              💬 Friends & DMs
+            </button>
             <button
               onClick={() => navigate('/')}
               className="w-full bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 text-white px-3 md:px-4 py-2 md:py-2.5 rounded-lg transition font-semibold shadow-md hover:shadow-lg text-xs md:text-sm"
@@ -1219,30 +1440,109 @@ const ChatRoom = () => {
             </button>
 
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-1.5 md:gap-3 flex-wrap">
-                <h1 className="text-xl font-bold text-gray-800 dark:text-slate-100 truncate">
-                  #{room.name}
-                </h1>
-                {room.isPersonal ? (
-                  <span className="text-xs font-semibold bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full" title="Personal room">
-                    🛡️ Personal
-                  </span>
-                ) : room.isPrivate ? (
-                  <span className="text-base md:text-lg" title="Private room">🔒</span>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2 mt-0.5 flex-wrap text-sm">
-                <p className="text-gray-500 dark:text-slate-400 truncate">
-                  👤 <span className="font-semibold text-gray-700 dark:text-slate-200">{room.owner?.username || 'Unknown'}</span>
-                </p>
-              </div>
-              {room.description && (
-                <p className="hidden lg:block text-gray-500 dark:text-slate-400 text-xs md:text-sm mt-1 line-clamp-1">{room.description}</p>
+              {isDmRoom ? (
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/?tab=friends')}
+                    className="px-2 py-1 rounded-lg bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 text-xs font-bold flex-shrink-0 transition"
+                    title="Back to Friends & DMs"
+                    aria-label="Back to Friends & DMs"
+                  >
+                    ← DMs
+                  </button>
+                  <UserAvatar
+                    src={dmPeerUser?.profilePicture}
+                    alt={dmPeerUser?.username || 'Friend'}
+                    imgClassName="w-8 h-8 md:w-9 md:h-9 rounded-full object-cover border border-gray-200 dark:border-slate-700 flex-shrink-0"
+                    fallbackClassName="w-8 h-8 md:w-9 md:h-9 border border-gray-200 dark:border-slate-700 flex-shrink-0"
+                    clickableFallback={false}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h1 className="text-base md:text-lg font-bold text-gray-800 dark:text-slate-100 truncate">
+                        {dmMeta?.isModeratorView && Array.isArray(dmMeta.participants) && dmMeta.participants.length === 2
+                          ? `@${dmMeta.participants[0].username} ↔ @${dmMeta.participants[1].username}`
+                          : `@${dmPeerUser?.username || 'Direct Message'}`}
+                      </h1>
+                      <span className="text-[11px] font-semibold bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded-full">
+                        1v1 DM
+                      </span>
+                      {isDmReadOnly && (
+                        <span className="text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full">
+                          🔒 Read-only
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-slate-400 truncate">
+                      {dmMeta?.isModeratorView
+                        ? '🛡️ Admin moderation view (Rivo AI disabled)'
+                        : isDmReadOnly
+                        ? 'Not friends — past messages remain visible'
+                        : enrichedOnlineUsers.some((u) => dmPeerUser?._id && String(u._id) === String(dmPeerUser._id) && u.isOnline) || dmPeerUser?.isOnline
+                        ? '● Online • Rivo AI off'
+                        : '⚫ Offline • Rivo AI off'}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 md:gap-3 flex-wrap">
+                    <h1 className="text-xl font-bold text-gray-800 dark:text-slate-100 truncate">
+                      #{room.name}
+                    </h1>
+                    {room.isPersonal ? (
+                      <span className="text-xs font-semibold bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full" title="Personal room">
+                        🛡️ Personal
+                      </span>
+                    ) : room.isPrivate ? (
+                      <span className="text-base md:text-lg" title="Private room">🔒</span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-2 mt-0.5 flex-wrap text-sm">
+                    <p className="text-gray-500 dark:text-slate-400 truncate">
+                      👤 <span className="font-semibold text-gray-700 dark:text-slate-200">{room.owner?.username || 'Unknown'}</span>
+                    </p>
+                  </div>
+                  {room.description && (
+                    <p className="hidden lg:block text-gray-500 dark:text-slate-400 text-xs md:text-sm mt-1 line-clamp-1">{room.description}</p>
+                  )}
+                </>
               )}
             </div>
 
             <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0">
               <ThemeToggleButton className="w-9 h-9 md:w-auto md:px-2.5 flex-shrink-0" />
+              {isDmRoom && dmMeta?.areFriends && !dmMeta?.isModeratorView && (
+                confirmUnfriendDm ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyFriendId)}
+                      onClick={handleUnfriendFromDm}
+                      className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition disabled:opacity-50"
+                    >
+                      Confirm Unfriend
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUnfriendDm(false)}
+                      className="px-2 py-1.5 rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300 text-xs font-semibold transition"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmUnfriendDm(true)}
+                    className="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/60 text-gray-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 border border-gray-200 dark:border-slate-700 text-xs font-semibold transition flex-shrink-0"
+                    title={`Unfriend @${dmPeerUser?.username || 'user'}`}
+                  >
+                    Unfriend
+                  </button>
+                )
+              )}
               {canManageRoom && (
                 <>
                   <button
@@ -1266,6 +1566,7 @@ const ChatRoom = () => {
                   </button>
                 </>
               )}
+              {!isDmRoom && (
               <button
                 type="button"
                 onClick={() => {
@@ -1283,19 +1584,23 @@ const ChatRoom = () => {
                   {Math.max(room.users?.length || 0, enrichedOnlineUsers.filter((u) => u.isOnline).length)}
                 </span>
               </button>
+              )}
             </div>
           </div>
         </div>
 
           {/* Chat Window - Scrollable messages and input */}
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-            {botError && (
+            {(botError || friendError) && (
               <div className="bg-red-50 dark:bg-red-950/60 border-b border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-2 text-xs md:text-sm flex items-center justify-between gap-3 flex-shrink-0">
-                <span>{botError}</span>
+                <span>{friendError || botError}</span>
                 <button
-                  onClick={() => setBotError('')}
+                  onClick={() => {
+                    setBotError('');
+                    setFriendError('');
+                  }}
                   className="text-red-500 hover:text-red-700 font-bold"
-                  aria-label="Dismiss bot error"
+                  aria-label="Dismiss alert"
                 >
                   ✕
                 </button>
@@ -1306,6 +1611,16 @@ const ChatRoom = () => {
               typing={typing}
               currentUser={user}
               onlineUsers={enrichedOnlineUsers}
+              isDM={isDmRoom}
+              isReadOnly={isDmReadOnly}
+              readOnlyBanner={
+                dmMeta?.isModeratorView
+                  ? 'Admin moderation view (read-only). Rivo AI is disabled in 1v1 DMs.'
+                  : dmPeerUser?.username
+                  ? `You and @${dmPeerUser.username} are no longer friends — this DM is read-only. Re-add them from a shared room to message again.`
+                  : 'You are no longer friends — this 1v1 DM is read-only.'
+              }
+              dmPeerUsername={dmPeerUser?.username || ''}
               pendingMention={pendingMention}
               onPendingMentionConsumed={handleConsumePendingMention}
               onSendMessage={handleSendMessage}
@@ -1316,10 +1631,10 @@ const ChatRoom = () => {
               onCancelEdit={() => setEditingMessage(null)}
               editingMessage={editingMessage}
               pinnedMessage={room?.pinnedMessage || null}
-              canManageRoom={canManageRoom}
+              canManageRoom={canPinMessages}
               onPinMessage={handlePinMessage}
               onUnpinMessage={handleUnpinMessage}
-              onAskBotPhoto={handleAskRivoAboutPhoto}
+              onAskBotPhoto={isDmRoom ? undefined : handleAskRivoAboutPhoto}
               onViewProfile={setPreviewProfile}
               onViewSeenBy={setSeenModalData}
               onViewImage={handleOpenPhotoPreview}
@@ -1370,6 +1685,75 @@ const ChatRoom = () => {
               {!sanitizeAvatarUrl(previewProfile.dpUrl) && (
                 <p className="text-xs text-gray-500 dark:text-slate-400 mt-4">No profile photo uploaded yet</p>
               )}
+              {!isDmRoom &&
+                previewProfile.userId &&
+                user?._id &&
+                String(previewProfile.userId) !== String(user._id) &&
+                previewProfile.username !== 'System' && (() => {
+                  const targetId = String(previewProfile.userId);
+                  const rel = friendStatuses[targetId];
+                  const relStatus = rel?.status || 'none';
+                  const isBusy = Boolean(busyFriendId && (busyFriendId === targetId || busyFriendId === rel?.requestId));
+                  return (
+                    <div className="mt-5 w-full flex flex-col items-center gap-2">
+                      {friendError && (
+                        <p className="text-xs text-red-600 dark:text-red-400 text-center">{friendError}</p>
+                      )}
+                      {relStatus === 'friends' ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleOpenDmWithUser({ _id: targetId, username: previewProfile.username })}
+                          className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white text-sm font-semibold shadow-sm transition disabled:opacity-50"
+                        >
+                          💬 Send 1v1 DM
+                        </button>
+                      ) : relStatus === 'incoming' ? (
+                        <div className="w-full flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleAcceptFriendRequest(rel?.requestId, { _id: targetId, username: previewProfile.username })}
+                            className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs md:text-sm font-semibold transition disabled:opacity-50"
+                          >
+                            ✓ Accept Friend
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeclineFriendRequest(rel?.requestId, targetId)}
+                            className="py-2 px-3 rounded-xl bg-gray-200 dark:bg-slate-800 hover:bg-gray-300 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 text-xs md:text-sm font-semibold transition disabled:opacity-50"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      ) : relStatus === 'outgoing' ? (
+                        <div className="w-full flex items-center gap-2">
+                          <span className="flex-1 text-center py-2 px-3 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 text-xs font-semibold">
+                            ⏳ Friend Request Sent
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeclineFriendRequest(rel?.requestId, targetId)}
+                            className="py-2 px-3 rounded-xl bg-gray-200 dark:bg-slate-800 hover:bg-gray-300 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 text-xs font-semibold transition disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleSendFriendRequest({ _id: targetId, username: previewProfile.username })}
+                          className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-sm font-semibold shadow-sm transition disabled:opacity-50"
+                        >
+                          {isBusy ? 'Sending...' : '➕ Add Friend (to unlock 1v1 DMs)'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
             </div>
           </div>
         </div>
@@ -1395,7 +1779,7 @@ const ChatRoom = () => {
                 )}
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
-                {previewImage.messageId && !String(previewImage.messageId).startsWith('tmp-') && (
+                {!isDmRoom && previewImage.messageId && !String(previewImage.messageId).startsWith('tmp-') && (
                   <button
                     type="button"
                     onClick={() =>

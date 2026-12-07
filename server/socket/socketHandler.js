@@ -8,6 +8,7 @@ const socketHandler = (io) => {
   const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
   const { checkRoomAccess } = require('../utils/roomAccess');
+  const { evaluateDmRoomPermission, getDmPeerId } = require('../utils/friendship');
   const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
   const { isBotTriggerMessage } = require('../utils/botTrigger');
   const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
@@ -184,6 +185,9 @@ const socketHandler = (io) => {
 
   io.on('connection', (socket) => {
     console.log(`✅ User connected: ${socket.id} (userId: ${socket.data.authenticatedUserId})`);
+    if (socket.data.authenticatedUserId) {
+      socket.join(`user:${socket.data.authenticatedUserId}`);
+    }
 
     // Enforce IP ban immediately after listeners attach and warm user cache
     const connectedIP = socket.data.clientIP;
@@ -226,7 +230,7 @@ const socketHandler = (io) => {
         }
 
         const [roomCheck, user, alreadyInRoom] = await Promise.all([
-          Room.findById(roomId).select('name isPrivate isPersonal owner users botConfig').lean(),
+          Room.findById(roomId).select('name isPrivate isPersonal isDM dmParticipants owner users botConfig').lean(),
           getSocketUserSummary(socket, userId),
           hasActiveUserSocket(io, userId, roomId, socket.id)
         ]);
@@ -317,7 +321,7 @@ const socketHandler = (io) => {
         sendAck({ ok: true, users: visibleUsers });
 
         const hasWelcomeRules = Array.isArray(roomCheck.botConfig?.welcomeRules) && roomCheck.botConfig.welcomeRules.length > 0;
-        if (!alreadyInRoom && user && (roomCheck.botConfig?.autoWelcome || hasWelcomeRules)) {
+        if (!roomCheck.isDM && !alreadyInRoom && user && (roomCheck.botConfig?.autoWelcome || hasWelcomeRules)) {
           sendAutoWelcome({ io, room: roomCheck, user }).catch((err) => {
             console.error('❌ Auto-welcome async error:', err.message);
           });
@@ -414,7 +418,7 @@ const socketHandler = (io) => {
 
         // Fetch room access (+autoReact flag), cached sender summary, cached IP ban check, and validated reply target in parallel
         const [roomAccessCheck, sender, activeBan, replySnapshot] = await Promise.all([
-          Room.findById(roomId).select('isPrivate isPersonal owner users botConfig.autoReact').lean(),
+          Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users botConfig.autoReact').lean(),
           getSocketUserSummary(socket, userId),
           isIPBannedFast(clientIP),
           replyToId ? resolveValidatedReplySnapshot(roomId, replyToId) : Promise.resolve(null)
@@ -424,10 +428,19 @@ const socketHandler = (io) => {
           return socket.emit('error', 'Room not found');
         }
 
-        // SECURITY: Enforce room access using preloaded sender (0 extra DB queries)
-        const sendAccess = await checkRoomAccess(roomAccessCheck, userId, sender);
-        if (!sendAccess.allowed) {
-          return socket.emit('error', 'Access denied. You cannot post to this room.');
+        // SECURITY: Enforce room and DM friendship write access using preloaded sender
+        const sendAccess = await evaluateDmRoomPermission({
+          room: roomAccessCheck,
+          userId,
+          preloadedUser: sender
+        });
+        if (!sendAccess.allowed || !sendAccess.canWrite) {
+          return socket.emit(
+            'error',
+            sendAccess.isDM && sendAccess.isParticipant
+              ? 'This DM is read-only because you are no longer friends.'
+              : 'Access denied. You cannot post to this room.'
+          );
         }
 
         // Self-heal active room presence in background if socket/DB dropped out of sync
@@ -487,6 +500,20 @@ const socketHandler = (io) => {
 
         // Broadcast censored/clean message to room immediately
         io.to(roomId).emit('messageReceived', messagePayload);
+        if (roomAccessCheck.isDM && !sender?.isAdmin && !socket.data?.stealthAdmin) {
+          const peerId = getDmPeerId(roomAccessCheck, userId);
+          if (peerId) {
+            io.to(`user:${peerId}`).to(`user:${userId}`).emit('dmActivityUpdated', {
+              roomId: roomId.toString(),
+              senderId: userId.toString(),
+              senderUsername,
+              content: message.content || '',
+              fileUrl: imageCheck.url || '',
+              audioUrl: audioCheck.url || '',
+              createdAt: message.createdAt
+            });
+          }
+        }
         if (!sender?.isAdmin && !socket.data?.stealthAdmin) {
           socket.to(roomId.toString()).emit('userStoppedTyping', {
             roomId: roomId.toString(),
@@ -527,8 +554,9 @@ const socketHandler = (io) => {
           }
         }
 
-        // Trigger bot auto-reaction only when autoReact is enabled for the room
+        // Trigger bot auto-reaction only when autoReact is enabled for non-DM rooms
         if (
+          !roomAccessCheck.isDM &&
           !filterResult.isFlagged &&
           !isBot &&
           trimmedContent.length > 0 &&
@@ -589,6 +617,25 @@ const socketHandler = (io) => {
           return socket.emit('error', 'Cannot react to a deleted message');
         }
 
+        const [roomCheck, actor] = await Promise.all([
+          Room.findById(message.room).select('isPrivate isPersonal isDM dmParticipants owner users').lean(),
+          getSocketUserSummary(socket, userId)
+        ]);
+        if (!roomCheck) return;
+        const reactPerm = await evaluateDmRoomPermission({
+          room: roomCheck,
+          userId,
+          preloadedUser: actor
+        });
+        if (!reactPerm.allowed || !reactPerm.canWrite) {
+          return socket.emit(
+            'error',
+            reactPerm.isDM && reactPerm.isParticipant
+              ? 'This DM is read-only because you are no longer friends.'
+              : 'Access denied'
+          );
+        }
+
         let reactionIndex = message.reactions.findIndex(r => r.emoji === normalizedEmoji);
 
         if (reactionIndex === -1) {
@@ -647,7 +694,7 @@ const socketHandler = (io) => {
         if (validIds.length === 0) return;
 
         // Verify room access when marking messages seen
-        const roomCheck = await Room.findById(roomId).select('isPrivate isPersonal owner users').lean();
+        const roomCheck = await Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users').lean();
         if (!roomCheck) return;
         const access = await checkRoomAccess(roomCheck, userId, reader);
         if (!access.allowed) return;

@@ -330,6 +330,10 @@ const handleBotMessage = async (req, res, io) => {
       return res.status(403).json({ error: 'Access denied' });
     }
 
+    if (room.isDM) {
+      return res.status(403).json({ error: 'Rivo AI is disabled in 1v1 Direct Messages.' });
+    }
+
     // Extract bot prompt cleanly from @bot / @rivo / @riv / natural "rivo" / "riv" messages
     let botPrompt = extractBotPrompt(messageContent || (imageCheck.url ? '@rivo' : ''));
     const commandPrompt = extractCommandPrompt(botPrompt) || botPrompt;

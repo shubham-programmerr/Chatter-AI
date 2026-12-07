@@ -6,6 +6,7 @@ const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
 const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers, getAdminIdSet } = require('../utils/roomAccess');
+const { evaluateDmRoomPermission, buildDmMetaForViewer } = require('../utils/friendship');
 const { getMergedRoomUsers } = require('../utils/roomPresence');
 const { fetchCompactRoomMessages } = require('../utils/messageLoader');
 const { resolveValidatedPinSnapshot } = require('../utils/replyHelper');
@@ -13,9 +14,11 @@ const { resolveValidatedPinSnapshot } = require('../utils/replyHelper');
 const ROOM_USER_FIELDS = 'username avatar profilePicture isOnline isAdmin';
 
 const buildRoomAccessDeniedPayload = (room) => {
-  const requiresPassword = Boolean(!room.isPersonal && room.passwordProtected);
+  const requiresPassword = Boolean(!room.isPersonal && !room.isDM && room.passwordProtected);
   return {
-    error: room.isPersonal
+    error: room.isDM
+      ? 'Access denied. Only friends in this 1v1 conversation can open this DM.'
+      : room.isPersonal
       ? 'Access denied. This is a personal room.'
       : requiresPassword
       ? 'This room is password protected. Please enter the password to join.'
@@ -23,7 +26,8 @@ const buildRoomAccessDeniedPayload = (room) => {
     requiresPassword,
     isPrivate: Boolean(room.isPrivate),
     isPersonal: Boolean(room.isPersonal),
-    roomName: room.isPersonal ? undefined : room.name
+    isDM: Boolean(room.isDM),
+    roomName: room.isPersonal || room.isDM ? undefined : room.name
   };
 };
 
@@ -65,8 +69,8 @@ router.get('/', authMiddleware, async (req, res) => {
     }
 
     const filter = isAdminRequester
-      ? {}
-      : { $or: [{ isPersonal: { $ne: true } }, { owner: req.userId }] };
+      ? { isDM: { $ne: true } }
+      : { isDM: { $ne: true }, $or: [{ isPersonal: { $ne: true } }, { owner: req.userId }] };
 
     // Fetch count and lightweight paginated rooms in parallel (no heavy users population on list)
     const [total, rooms] = await Promise.all([
@@ -133,24 +137,33 @@ router.get('/:id/bootstrap', authMiddleware, async (req, res) => {
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    const access = await checkRoomAccess(room, req.userId, requester);
-    if (!access.allowed) {
+    const permission = await evaluateDmRoomPermission({ room, userId: req.userId, preloadedUser: requester });
+    if (!permission.allowed) {
       console.warn(`🚨 SECURITY: Unauthorized room bootstrap attempt by ${req.userId} to room ${room._id}`);
       return res.status(403).json(buildRoomAccessDeniedPayload(room));
     }
 
-    const [roomData, msgPayload] = await Promise.all([
+    const io = req.app.get('io');
+    const [roomData, dmMeta, msgPayload] = await Promise.all([
       serializeRoomWithLivePresence(req, room),
+      room.isDM
+        ? buildDmMetaForViewer({ io, room, viewerId: req.userId, permission })
+        : Promise.resolve(null),
       fetchCompactRoomMessages({
         roomId: req.params.id,
         limit: req.query.limit,
         before: req.query.before,
-        isAdmin: access.isAdmin
+        isAdmin: permission.isAdmin
       })
     ]);
 
+    if (dmMeta) {
+      roomData.dmMeta = dmMeta;
+    }
+
     res.json({
       room: roomData,
+      ...(dmMeta ? { dmMeta } : {}),
       messages: msgPayload.messages,
       profiles: msgPayload.profiles,
       hasMore: msgPayload.hasMore
@@ -175,14 +188,23 @@ router.get('/:id', authMiddleware, async (req, res) => {
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    // SECURITY: IDOR Check - enforce personal and private room access rules
-    const access = await checkRoomAccess(room, req.userId, requester);
-    if (!access.allowed) {
+    // SECURITY: IDOR Check - enforce DM, personal, and private room access rules
+    const permission = await evaluateDmRoomPermission({ room, userId: req.userId, preloadedUser: requester });
+    if (!permission.allowed) {
       console.warn(`🚨 SECURITY: Unauthorized room access attempt by ${req.userId} to room ${room._id}`);
       return res.status(403).json(buildRoomAccessDeniedPayload(room));
     }
 
-    res.json(await serializeRoomWithLivePresence(req, room));
+    const roomData = await serializeRoomWithLivePresence(req, room);
+    if (room.isDM) {
+      roomData.dmMeta = await buildDmMetaForViewer({
+        io: req.app.get('io'),
+        room,
+        viewerId: req.userId,
+        permission
+      });
+    }
+    res.json(roomData);
   } catch (error) {
     console.error('❌ Fetch room error:', error);
     res.status(500).json({ error: 'Failed to fetch room' });
@@ -261,6 +283,25 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
     const isAdmin = Boolean(user?.isAdmin);
     const userExists = Array.isArray(room.users) && room.users.some((u) => u.toString() === req.userId);
 
+    // Direct Message rooms: only active DM participants and admins can enter
+    if (room.isDM) {
+      const dmPerm = await evaluateDmRoomPermission({ room, userId: req.userId, preloadedUser: user });
+      if (!dmPerm.allowed) {
+        return res.status(403).json({ error: 'Access denied. Only friends in this 1v1 conversation can open this DM.' });
+      }
+      await room.populate('users', ROOM_USER_FIELDS);
+      await room.populate('owner', 'username');
+      const dmRoomData = await serializeRoomWithLivePresence(req, room);
+      dmRoomData.dmMeta = await buildDmMetaForViewer({
+        io: req.app.get('io'),
+        room,
+        viewerId: req.userId,
+        permission: dmPerm
+      });
+      delete dmRoomData.password;
+      return res.json(dmRoomData);
+    }
+
     // Strict personal rooms: only owner and admins can enter
     if (room.isPersonal) {
       if (!isOwner && !isAdmin) {
@@ -315,8 +356,9 @@ router.put('/:id', authMiddleware, async (req, res) => {
   try {
     const room = await Room.findById(req.params.id);
     if (!room) return res.status(404).json({ error: 'Room not found' });
-
-    // Only room owner or admin can update room
+    if (room.isDM) {
+      return res.status(403).json({ error: '1v1 Direct Message settings cannot be modified.' });
+    }
     if (!(await isRoomOwnerOrAdmin(room, req.userId))) {
       return res.status(403).json({ error: 'Only room owner or admin can update room settings' });
     }
@@ -397,8 +439,12 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     const room = await Room.findById(req.params.id);
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    // Only room owner or admin can delete room
-    if (!(await isRoomOwnerOrAdmin(room, req.userId))) {
+    if (room.isDM) {
+      const requester = await User.findById(req.userId).select('isAdmin').lean();
+      if (!requester?.isAdmin) {
+        return res.status(403).json({ error: 'Only admins can delete DM conversations.' });
+      }
+    } else if (!(await isRoomOwnerOrAdmin(room, req.userId))) {
       return res.status(403).json({ error: 'Only room owner or admin can delete room' });
     }
 
@@ -420,6 +466,12 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 // Leave a room
 router.post('/:id/leave', authMiddleware, async (req, res) => {
   try {
+    const existing = await Room.findById(req.params.id).select('isDM').lean();
+    if (!existing) return res.status(404).json({ error: 'Room not found' });
+    if (existing.isDM) {
+      return res.status(403).json({ error: '1v1 DM conversations cannot be left; unfriend to make the chat read-only.' });
+    }
+
     const room = await Room.findByIdAndUpdate(
       req.params.id,
       { $pull: { users: req.userId } },
@@ -437,7 +489,7 @@ router.post('/:id/leave', authMiddleware, async (req, res) => {
   }
 });
 
-// Pin a message in room (owner or admin only)
+// Pin a message in room (owner or admin in rooms; active friends or admin in DMs)
 router.post('/:id/pin', authMiddleware, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -449,14 +501,25 @@ router.post('/:id/pin', authMiddleware, async (req, res) => {
     }
 
     const [room, requester] = await Promise.all([
-      Room.findById(req.params.id).select('owner').lean(),
+      Room.findById(req.params.id).select('owner isDM dmParticipants').lean(),
       User.findById(req.userId).select('username isAdmin').lean()
     ]);
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    const isOwner = Boolean(room.owner && room.owner.toString() === req.userId.toString());
-    if (!isOwner && !requester?.isAdmin) {
-      return res.status(403).json({ error: 'Only the room owner or admin can pin messages' });
+    if (room.isDM) {
+      const dmPerm = await evaluateDmRoomPermission({ room, userId: req.userId, preloadedUser: requester });
+      if (!dmPerm.allowed || (!dmPerm.canWrite && !requester?.isAdmin)) {
+        return res.status(403).json({
+          error: dmPerm.isParticipant
+            ? 'This DM is read-only because you are no longer friends.'
+            : 'Only participants in this DM can pin messages'
+        });
+      }
+    } else {
+      const isOwner = Boolean(room.owner && room.owner.toString() === req.userId.toString());
+      if (!isOwner && !requester?.isAdmin) {
+        return res.status(403).json({ error: 'Only the room owner or admin can pin messages' });
+      }
     }
 
     const pinnedSnapshot = await resolveValidatedPinSnapshot(
@@ -492,17 +555,29 @@ router.post('/:id/pin', authMiddleware, async (req, res) => {
   }
 });
 
-// Unpin current pinned message (owner or admin only)
+// Unpin current pinned message (owner or admin in rooms; active friends or admin in DMs)
 router.delete('/:id/pin', authMiddleware, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ error: 'Invalid room ID' });
     }
 
-    const room = await Room.findById(req.params.id).select('owner').lean();
+    const [room, requester] = await Promise.all([
+      Room.findById(req.params.id).select('owner isDM dmParticipants').lean(),
+      User.findById(req.userId).select('isAdmin').lean()
+    ]);
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    if (!(await isRoomOwnerOrAdmin(room, req.userId))) {
+    if (room.isDM) {
+      const dmPerm = await evaluateDmRoomPermission({ room, userId: req.userId, preloadedUser: requester });
+      if (!dmPerm.allowed || (!dmPerm.canWrite && !requester?.isAdmin)) {
+        return res.status(403).json({
+          error: dmPerm.isParticipant
+            ? 'This DM is read-only because you are no longer friends.'
+            : 'Only participants in this DM can unpin messages'
+        });
+      }
+    } else if (!(room.owner && room.owner.toString() === req.userId.toString()) && !requester?.isAdmin) {
       return res.status(403).json({ error: 'Only the room owner or admin can unpin messages' });
     }
 

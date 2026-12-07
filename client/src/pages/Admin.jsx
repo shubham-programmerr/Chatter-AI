@@ -412,41 +412,58 @@ const Admin = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-800">
-                  {rooms.map((r) => (
+                  {rooms.map((r) => {
+                    const dmNames = Array.isArray(r.dmParticipants) && r.dmParticipants.length === 2
+                      ? `${r.dmParticipants[0]?.username || 'User'} ↔ ${r.dmParticipants[1]?.username || 'User'}`
+                      : r.name;
+                    return (
                     <tr key={r._id} className="hover:bg-gray-50 dark:hover:bg-slate-800/60 transition">
-                      <td className="px-6 py-4 font-medium text-gray-800 dark:text-slate-100">#{r.name}</td>
-                      <td className="px-6 py-4 text-gray-600 dark:text-slate-300 text-sm">{r.owner?.username || 'Unknown'}</td>
+                      <td className="px-6 py-4 font-medium text-gray-800 dark:text-slate-100">
+                        {r.isDM ? `💬 DM: ${dmNames}` : `#${r.name}`}
+                      </td>
+                      <td className="px-6 py-4 text-gray-600 dark:text-slate-300 text-sm">
+                        {r.isDM ? '1v1 Friends' : (r.owner?.username || 'Unknown')}
+                      </td>
                       <td className="px-6 py-4">
                         <span className="px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
-                          {r.users.length} users
+                          {r.isDM ? `${r.dmParticipants?.length || 2} participants` : `${r.users.length} users`}
                         </span>
                       </td>
                       <td className="px-6 py-4">
                         <span
                           className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                            r.isPersonal
+                            r.isDM
+                              ? 'bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300'
+                              : r.isPersonal
                               ? 'bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300'
                               : r.isPrivate
                                 ? 'bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300'
                                 : 'bg-green-100 dark:bg-green-950/70 text-green-700 dark:text-green-300'
                           }`}
                         >
-                          {r.isPersonal ? '🛡️ Personal' : r.isPrivate ? '🔒 Private' : '🌐 Public'}
+                          {r.isDM ? '💬 1v1 DM' : r.isPersonal ? '🛡️ Personal' : r.isPrivate ? '🔒 Private' : '🌐 Public'}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-gray-600 dark:text-slate-400 text-sm">
                         {new Date(r.createdAt).toLocaleDateString()}
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="px-6 py-4 space-x-2">
                         <button
-                          onClick={() => handleDeleteRoom(r._id, r.name)}
+                          onClick={() => navigate(`/chat/${r._id}`)}
+                          className="px-3 py-1 bg-blue-100 dark:bg-blue-950/70 hover:bg-blue-200 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300 rounded text-xs font-semibold transition"
+                        >
+                          View
+                        </button>
+                        <button
+                          onClick={() => handleDeleteRoom(r._id, r.isDM ? `DM ${dmNames}` : r.name)}
                           className="px-3 py-1 bg-red-100 dark:bg-red-950/70 hover:bg-red-200 dark:hover:bg-red-900/70 text-red-700 dark:text-red-300 rounded text-xs font-semibold transition"
                         >
                           Delete
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

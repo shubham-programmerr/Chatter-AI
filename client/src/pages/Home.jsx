@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import useSocket from '../hooks/useSocket';
 import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl } from '../utils/avatar';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import RoomPasswordModal from '../components/Common/RoomPasswordModal';
 import ThemeToggleButton from '../components/Common/ThemeToggleButton';
+import FriendsDmPanel from '../components/Home/FriendsDmPanel';
 import { getCachedHomeRooms, setCachedHomeRooms, prefetchRoomBootstrap } from '../utils/roomCache';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
@@ -32,6 +34,11 @@ const RoomActionIcon = ({ locked, passwordProtected }) => {
 const Home = () => {
   const { user, logout, token, loading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { onFriendshipUpdated, onDmActivityUpdated } = useSocket();
+  const [activeHomeTab, setActiveHomeTab] = useState(() =>
+    location.search.includes('tab=friends') || location.state?.openTab === 'friends' ? 'friends' : 'rooms'
+  );
   const [rooms, setRooms] = useState([]);
   const [roomName, setRoomName] = useState('');
   const [roomDescription, setRoomDescription] = useState('');
@@ -40,6 +47,16 @@ const Home = () => {
   const [roomPassword, setRoomPassword] = useState('');
   const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [passwordModal, setPasswordModal] = useState(null);
+  const [friendsData, setFriendsData] = useState({
+    friends: [],
+    incomingRequests: [],
+    outgoingRequests: [],
+    dmThreads: []
+  });
+  const [loadingFriends, setLoadingFriends] = useState(false);
+  const [busyFriendActionId, setBusyFriendActionId] = useState('');
+  const [unreadDmRoomIds, setUnreadDmRoomIds] = useState(() => new Set());
+  const [friendBannerError, setFriendBannerError] = useState('');
   const branding = getCustomBranding(user?.email);
 
   useEffect(() => {
@@ -54,11 +71,158 @@ const Home = () => {
   const [totalRooms, setTotalRooms] = useState(0);
   const [isLoadingRooms, setIsLoadingRooms] = useState(true);
 
+  const fetchFriendsOverview = useCallback(async ({ silent = false } = {}) => {
+    if (!token) return;
+    if (!silent) {
+      setLoadingFriends(true);
+    }
+    try {
+      const res = await axios.get(`${API_URL}/friends/overview`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setFriendsData({
+        friends: res.data?.friends || [],
+        incomingRequests: res.data?.incomingRequests || [],
+        outgoingRequests: res.data?.outgoingRequests || [],
+        dmThreads: res.data?.dmThreads || []
+      });
+      setFriendBannerError('');
+    } catch (err) {
+      console.error('Failed to fetch friends overview:', err);
+      if (!silent) {
+        setFriendBannerError(err.response?.data?.error || 'Failed to load friends and DMs');
+      }
+    } finally {
+      setLoadingFriends(false);
+    }
+  }, [token]);
+
   useEffect(() => {
     if (!loading && !token) {
       navigate('/login');
     }
   }, [token, loading, navigate]);
+
+  useEffect(() => {
+    if (location.search.includes('tab=friends') || location.state?.openTab === 'friends') {
+      setActiveHomeTab('friends');
+    }
+  }, [location.search, location.state]);
+
+  useEffect(() => {
+    if (token) {
+      fetchFriendsOverview();
+    }
+  }, [token, fetchFriendsOverview]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    const offFriend = onFriendshipUpdated(() => {
+      fetchFriendsOverview({ silent: true });
+    });
+    const offDm = onDmActivityUpdated((payload) => {
+      if (payload?.roomId && payload?.senderId && String(payload.senderId) !== String(user?._id)) {
+        setUnreadDmRoomIds((prev) => {
+          const next = new Set(prev);
+          next.add(String(payload.roomId));
+          return next;
+        });
+      }
+      fetchFriendsOverview({ silent: true });
+    });
+    return () => {
+      offFriend?.();
+      offDm?.();
+    };
+  }, [token, user?._id, onFriendshipUpdated, onDmActivityUpdated, fetchFriendsOverview]);
+
+  const handleAcceptFriendRequest = async (requestId) => {
+    if (!requestId) return;
+    setBusyFriendActionId(requestId);
+    setFriendBannerError('');
+    try {
+      await axios.post(
+        `${API_URL}/friends/requests/${requestId}/accept`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      await fetchFriendsOverview({ silent: true });
+    } catch (err) {
+      setFriendBannerError(err.response?.data?.error || 'Failed to accept friend request');
+    } finally {
+      setBusyFriendActionId('');
+    }
+  };
+
+  const handleDeclineFriendRequest = async (requestId) => {
+    if (!requestId) return;
+    setBusyFriendActionId(requestId);
+    setFriendBannerError('');
+    try {
+      await axios.post(
+        `${API_URL}/friends/requests/${requestId}/decline`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      await fetchFriendsOverview({ silent: true });
+    } catch (err) {
+      setFriendBannerError(err.response?.data?.error || 'Failed to update friend request');
+    } finally {
+      setBusyFriendActionId('');
+    }
+  };
+
+  const handleOpenDmRoom = useCallback(
+    (roomId) => {
+      if (!roomId) return;
+      setUnreadDmRoomIds((prev) => {
+        if (!prev.has(String(roomId))) return prev;
+        const next = new Set(prev);
+        next.delete(String(roomId));
+        return next;
+      });
+      navigate(`/chat/${roomId}`);
+    },
+    [navigate]
+  );
+
+  const handleOpenDmWithFriend = async (friendUserId, knownDmRoomId = null) => {
+    if (knownDmRoomId) {
+      handleOpenDmRoom(knownDmRoomId);
+      return;
+    }
+    setBusyFriendActionId(friendUserId);
+    setFriendBannerError('');
+    try {
+      const res = await axios.post(
+        `${API_URL}/friends/dm/${friendUserId}`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.data?.roomId) {
+        handleOpenDmRoom(res.data.roomId);
+      }
+    } catch (err) {
+      setFriendBannerError(err.response?.data?.error || 'Only friends can open 1v1 DMs');
+    } finally {
+      setBusyFriendActionId('');
+    }
+  };
+
+  const handleUnfriend = async (friendUserId) => {
+    setBusyFriendActionId(friendUserId);
+    setFriendBannerError('');
+    try {
+      await axios.delete(`${API_URL}/friends/${friendUserId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      await fetchFriendsOverview({ silent: true });
+    } catch (err) {
+      setFriendBannerError(err.response?.data?.error || 'Failed to unfriend user');
+    } finally {
+      setBusyFriendActionId('');
+    }
+  };
 
   useEffect(() => {
     if (token) {
@@ -497,8 +661,86 @@ const Home = () => {
             </div>
           </div>
 
-          {/* Rooms List */}
+          {/* Rooms / Friends & DMs Section */}
           <div className="lg:col-span-2">
+            <div className="mb-4 flex items-center justify-between gap-3 flex-wrap">
+              <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 p-1 shadow-sm border border-gray-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setActiveHomeTab('rooms')}
+                  className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 ${
+                    activeHomeTab === 'rooms'
+                      ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
+                      : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>🌐</span>
+                  <span>Rooms</span>
+                  {totalRooms > 0 && (
+                    <span className={`text-[11px] px-1.5 py-0.5 rounded-full ${activeHomeTab === 'rooms' ? 'bg-white/20 text-white' : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300'}`}>
+                      {totalRooms}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveHomeTab('friends')}
+                  className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 ${
+                    activeHomeTab === 'friends'
+                      ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
+                      : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>💬</span>
+                  <span>Friends & DMs</span>
+                  {friendsData.friends.length > 0 && (
+                    <span className={`text-[11px] px-1.5 py-0.5 rounded-full ${activeHomeTab === 'friends' ? 'bg-white/20 text-white' : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300'}`}>
+                      {friendsData.friends.length}
+                    </span>
+                  )}
+                  {(friendsData.incomingRequests.length > 0 || unreadDmRoomIds.size > 0) && (
+                    <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-rose-500 text-white font-bold">
+                      {friendsData.incomingRequests.length + unreadDmRoomIds.size}
+                    </span>
+                  )}
+                </button>
+              </div>
+              {activeHomeTab === 'rooms' && friendsData.incomingRequests.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveHomeTab('friends')}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-200 dark:hover:bg-emerald-900/70 transition"
+                >
+                  📩 {friendsData.incomingRequests.length} friend request{friendsData.incomingRequests.length > 1 ? 's' : ''}
+                </button>
+              )}
+            </div>
+
+            {activeHomeTab === 'friends' ? (
+              <div className="space-y-4">
+                {friendBannerError && (
+                  <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-3 rounded-xl text-xs md:text-sm flex items-center justify-between gap-2">
+                    <span>{friendBannerError}</span>
+                    <button type="button" onClick={() => setFriendBannerError('')} className="font-bold">✕</button>
+                  </div>
+                )}
+                <FriendsDmPanel
+                  friends={friendsData.friends}
+                  incomingRequests={friendsData.incomingRequests}
+                  outgoingRequests={friendsData.outgoingRequests}
+                  dmThreads={friendsData.dmThreads}
+                  loading={loadingFriends}
+                  busyActionId={busyFriendActionId}
+                  unreadDmRoomIds={unreadDmRoomIds}
+                  onAcceptRequest={handleAcceptFriendRequest}
+                  onDeclineRequest={handleDeclineFriendRequest}
+                  onOpenDmWithFriend={handleOpenDmWithFriend}
+                  onOpenDmRoom={handleOpenDmRoom}
+                  onUnfriend={handleUnfriend}
+                />
+              </div>
+            ) : (
+              <>
             <div className="mb-4">
               <h2 className="text-2xl md:text-3xl font-bold text-gray-800 dark:text-slate-100 flex items-center gap-2">
                 <span>🌐</span> Available Rooms
@@ -683,6 +925,8 @@ const Home = () => {
                     </p>
                   </div>
                 )}
+              </>
+            )}
               </>
             )}
           </div>

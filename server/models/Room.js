@@ -41,6 +41,18 @@ const roomSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  isDM: {
+    type: Boolean,
+    default: false
+  },
+  dmParticipants: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
+  dmKey: {
+    type: String,
+    default: undefined
+  },
   owner: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'
@@ -145,5 +157,7 @@ roomSchema.index({ owner: 1 });
 roomSchema.index({ users: 1 });
 roomSchema.index({ createdAt: -1 });
 roomSchema.index({ isPersonal: 1, owner: 1 });
+roomSchema.index({ dmKey: 1 }, { unique: true, sparse: true });
+roomSchema.index({ isDM: 1, dmParticipants: 1 });
 
 module.exports = mongoose.model('Room', roomSchema);

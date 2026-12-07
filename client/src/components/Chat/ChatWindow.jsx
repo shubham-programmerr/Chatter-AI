@@ -222,6 +222,10 @@ const ChatWindow = ({
   typing,
   currentUser,
   onlineUsers = [],
+  isDM = false,
+  isReadOnly = false,
+  readOnlyBanner = '',
+  dmPeerUsername = '',
   pendingMention = null,
   onPendingMentionConsumed,
   onSendMessage,
@@ -565,10 +569,10 @@ const ChatWindow = ({
   }, [showMentionMenu, isTypingMention, activeMention, onlineTargets]);
 
   const showBotOption = useMemo(() => {
-    if (!showMentionMenu) return false;
+    if (isDM || !showMentionMenu) return false;
     const query = isTypingMention ? activeMention.query.trim().toLowerCase() : '';
     return !query || 'rivo'.includes(query) || 'riv'.includes(query) || 'bot'.includes(query) || 'ai'.includes(query) || 'chatterai'.includes(query);
-  }, [showMentionMenu, isTypingMention, activeMention]);
+  }, [isDM, showMentionMenu, isTypingMention, activeMention]);
 
   const suggestionItems = useMemo(() => {
     const items = filteredMembers.map((u) => ({
@@ -1187,7 +1191,9 @@ const ChatWindow = ({
                     canManageRoom={canManageRoom}
                     onPin={onPinMessage}
                     onUnpin={onUnpinMessage}
-                    onAskBotPhoto={onAskBotPhoto}
+                    isDM={isDM}
+                    isReadOnly={isReadOnly}
+                    onAskBotPhoto={isDM ? undefined : onAskBotPhoto}
                     onViewProfile={onViewProfile}
                     onViewSeenBy={onViewSeenBy}
                     onViewImage={onViewImage}
@@ -1242,6 +1248,20 @@ const ChatWindow = ({
       <TypingIndicator users={typing} />
 
       {/* Input Area - Pinned cleanly above keyboard / bottom nav bar */}
+      {isReadOnly ? (
+        <div
+          className="border-t border-amber-200 dark:border-amber-900/60 bg-amber-50/90 dark:bg-slate-900 px-4 py-3.5 flex-shrink-0 z-10"
+          style={{ paddingBottom: 'max(0.85rem, env(safe-area-inset-bottom))' }}
+        >
+          <div className="max-w-3xl mx-auto flex items-center justify-center gap-2 text-center text-xs md:text-sm font-medium text-amber-800 dark:text-amber-300">
+            <span>🔒</span>
+            <span>
+              {readOnlyBanner ||
+                'You are no longer friends — this 1v1 DM is read-only. Send a friend request from a shared room to message again.'}
+            </span>
+          </div>
+        </div>
+      ) : (
       <div
         className="relative border-t border-gray-200 dark:border-slate-800 px-2.5 py-2 md:p-4 bg-white dark:bg-slate-900 shadow-lg flex-shrink-0 z-10"
         style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
@@ -1374,27 +1394,31 @@ const ChatWindow = ({
                   />
                   <div className="flex-1 min-w-0">
                     <p className="text-xs md:text-sm font-semibold text-gray-800 dark:text-slate-100 truncate">{pendingImage.name}</p>
-                    <p className="text-[11px] text-gray-500 dark:text-slate-400">Photo ready — add a caption or tap 🤖 Ask Rivo</p>
+                    <p className="text-[11px] text-gray-500 dark:text-slate-400">
+                      {isDM ? 'Photo ready — add a caption or tap Send' : 'Photo ready — add a caption or tap 🤖 Ask Rivo'}
+                    </p>
                   </div>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      if (!isBotTriggerMessage(input)) {
-                        insertMentionUsername('rivo', false);
-                      } else {
-                        requestAnimationFrame(() => inputRef.current?.focus());
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex-shrink-0 border ${
-                      isBotTriggerMessage(input)
-                        ? 'bg-purple-600 text-white border-purple-600'
-                        : 'bg-purple-100 dark:bg-purple-950/70 hover:bg-purple-200 dark:hover:bg-purple-900/70 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800'
-                    }`}
-                    title="Ask Rivo AI about this photo"
-                  >
-                    🤖 Ask Rivo
-                  </button>
+                  {!isDM && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        if (!isBotTriggerMessage(input)) {
+                          insertMentionUsername('rivo', false);
+                        } else {
+                          requestAnimationFrame(() => inputRef.current?.focus());
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex-shrink-0 border ${
+                        isBotTriggerMessage(input)
+                          ? 'bg-purple-600 text-white border-purple-600'
+                          : 'bg-purple-100 dark:bg-purple-950/70 hover:bg-purple-200 dark:hover:bg-purple-900/70 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800'
+                      }`}
+                      title="Ask Rivo AI about this photo"
+                    >
+                      🤖 Ask Rivo
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1570,6 +1594,8 @@ const ChatWindow = ({
                       ? 'Add a note (optional)...'
                       : pendingImage
                       ? 'Add a caption (optional)...'
+                      : isDM
+                      ? (dmPeerUsername ? `Message @${dmPeerUsername}...` : 'Send a 1v1 DM...')
                       : 'Message, @mention, or say riv / rivo...'}
                   </span>
                 )}
@@ -1653,10 +1679,16 @@ const ChatWindow = ({
           )}
 
           <p className="text-sm md:text-xs text-gray-500 dark:text-slate-400 flex items-center gap-1 px-1 hidden md:flex">
-            <span>💡</span> <span className="hidden lg:inline">Tip: Say &quot;rivo&quot; / &quot;riv&quot; to talk to AI, type @ to mention, tap + for photo, or 🎤 for voice</span>
+            <span>💡</span>{' '}
+            <span className="hidden lg:inline">
+              {isDM
+                ? 'Tip: Type @ to mention, tap + for photo, or 🎤 for voice (1v1 DM — Rivo AI off)'
+                : 'Tip: Say "rivo" / "riv" to talk to AI, type @ to mention, tap + for photo, or 🎤 for voice'}
+            </span>
           </p>
         </div>
       </div>
+      )}
     </div>
   );
 };

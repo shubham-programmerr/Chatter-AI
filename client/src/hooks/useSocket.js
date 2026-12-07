@@ -170,6 +170,21 @@ const useSocket = () => {
     return () => socketRef.current?.off('roomPinnedMessageUpdated', callback);
   }, []);
 
+  const onFriendshipUpdated = useCallback((callback) => {
+    socketRef.current?.on('friendshipUpdated', callback);
+    return () => socketRef.current?.off('friendshipUpdated', callback);
+  }, []);
+
+  const onDmFriendshipStatusChanged = useCallback((callback) => {
+    socketRef.current?.on('dmFriendshipStatusChanged', callback);
+    return () => socketRef.current?.off('dmFriendshipStatusChanged', callback);
+  }, []);
+
+  const onDmActivityUpdated = useCallback((callback) => {
+    socketRef.current?.on('dmActivityUpdated', callback);
+    return () => socketRef.current?.off('dmActivityUpdated', callback);
+  }, []);
+
   return {
     socket,
     isConnected,
@@ -190,7 +205,10 @@ const useSocket = () => {
     onMessagesSeen,
     onMessageDeleted,
     onMessageEdited,
-    onRoomPinnedMessageUpdated
+    onRoomPinnedMessageUpdated,
+    onFriendshipUpdated,
+    onDmFriendshipStatusChanged,
+    onDmActivityUpdated
   };
 };
 

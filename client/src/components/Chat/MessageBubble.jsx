@@ -540,6 +540,8 @@ const MessageBubble = ({
   onEdit,
   pinnedMessageId = null,
   canManageRoom = false,
+  isDM = false,
+  isReadOnly = false,
   onPin,
   onUnpin,
   onAskBotPhoto,
@@ -607,17 +609,17 @@ const MessageBubble = ({
     message.replyTo &&
       (message.replyTo.senderUsername || message.replyTo.content || message.replyTo.isDeleted)
   );
-  const canReact = !isPending && !isDeleted;
-  const canReply = Boolean(!isPending && !isDeleted && onReply && message.senderUsername !== 'System');
+  const canReact = !isPending && !isDeleted && !isReadOnly;
+  const canReply = Boolean(!isPending && !isDeleted && !isReadOnly && onReply && message.senderUsername !== 'System');
   const canAskBotPhoto = Boolean(
-    hasPhoto && !isPending && !isDeleted && onAskBotPhoto && message.senderUsername !== 'System'
+    !isDM && !isReadOnly && hasPhoto && !isPending && !isDeleted && onAskBotPhoto && message.senderUsername !== 'System'
   );
   const canEdit = Boolean(
-    isCurrentUser && !isBot && !isPending && !isDeleted && onEdit && message.senderUsername !== 'System'
+    isCurrentUser && !isBot && !isPending && !isDeleted && !isReadOnly && onEdit && message.senderUsername !== 'System'
   );
   const isPinned = Boolean(pinnedMessageId && String(pinnedMessageId) === String(message._id));
   const canPin = Boolean(
-    canManageRoom && !isPending && !isDeleted && message.senderUsername !== 'System' && onPin && onUnpin
+    canManageRoom && !isPending && !isDeleted && !isReadOnly && message.senderUsername !== 'System' && onPin && onUnpin
   );
   const canCopy = Boolean(!showDeletedPlaceholder && hasText);
   const canDelete = Boolean(
@@ -1208,10 +1210,10 @@ const MessageBubble = ({
               imgClassName="h-7 w-7 rounded-full object-cover shadow-md border-2 border-white dark:border-slate-800"
               fallbackClassName="h-7 w-7 shadow-md border-2 border-white dark:border-slate-800"
               buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 hover:scale-110 active:scale-95 transition cursor-pointer block"
-              onClick={(dpUrl) => onViewProfile?.({ username: senderName, dpUrl })}
-              clickableFallback={false}
-              title={`View ${senderName}'s DP`}
-              ariaLabel={`View ${senderName}'s profile picture`}
+              onClick={(dpUrl) => onViewProfile?.({ userId: message.sender?._id, username: senderName, dpUrl })}
+              clickableFallback={Boolean(message.sender?._id && !isBot)}
+              title={`View ${senderName}'s profile`}
+              ariaLabel={`View ${senderName}'s profile`}
             />
           )}
         </div>

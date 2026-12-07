@@ -5,6 +5,7 @@ const authMiddleware = require('../middleware/authMiddleware');
 const User = require('../models/User');
 const Room = require('../models/Room');
 const Message = require('../models/Message');
+const FriendRequest = require('../models/FriendRequest');
 const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
 const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 const { hasWarningWindowExpired } = require('../utils/contentFilter');
@@ -29,6 +30,7 @@ router.get('/rooms', adminMiddleware, async (req, res) => {
     const rooms = await Room.find()
       .populate('owner', 'username email')
       .populate('users', 'username')
+      .populate('dmParticipants', 'username email')
       .sort({ createdAt: -1 });
     console.log('✅ Total rooms:', rooms.length);
     res.json(rooms);
@@ -57,8 +59,9 @@ router.delete('/users/:id', adminMiddleware, async (req, res) => {
     // Delete all messages from this user
     await Message.deleteMany({ sender: userId });
 
-    // Remove user from all rooms
+    // Remove user from all rooms and friend relationships
     await Room.updateMany({ users: userId }, { $pull: { users: userId } });
+    await FriendRequest.deleteMany({ $or: [{ requester: userId }, { recipient: userId }] });
 
     console.log('✅ User deleted:', user.username);
     res.json({ message: 'User deleted successfully', user });

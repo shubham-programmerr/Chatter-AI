@@ -45,11 +45,11 @@ const canCreatePersonalRoom = async (userId) => {
 };
 
 /**
- * Evaluate whether userId can access room, enforcing strict owner/admin-only rules for personal rooms.
+ * Evaluate whether userId can access room, enforcing strict participant/admin rules for DM, personal, and private rooms.
  */
 const checkRoomAccess = async (room, userId, preloadedUser = null) => {
   if (!room || !userId) {
-    return { allowed: false, isOwner: false, isMember: false, isAdmin: false };
+    return { allowed: false, isOwner: false, isMember: false, isAdmin: false, isDM: Boolean(room?.isDM), isDmParticipant: false };
   }
 
   const uid = userId.toString();
@@ -59,15 +59,29 @@ const checkRoomAccess = async (room, userId, preloadedUser = null) => {
   const user = preloadedUser !== null ? preloadedUser : await User.findById(uid).select('isAdmin').lean();
   const isAdmin = Boolean(user?.isAdmin);
 
+  if (room.isDM) {
+    const isDmParticipant =
+      Array.isArray(room.dmParticipants) &&
+      room.dmParticipants.some((u) => (u._id || u).toString() === uid);
+    return {
+      allowed: isDmParticipant || isAdmin,
+      isOwner,
+      isMember: isDmParticipant,
+      isAdmin,
+      isDM: true,
+      isDmParticipant
+    };
+  }
+
   if (room.isPersonal) {
-    return { allowed: isOwner || isAdmin, isOwner, isMember, isAdmin };
+    return { allowed: isOwner || isAdmin, isOwner, isMember, isAdmin, isDM: false, isDmParticipant: false };
   }
 
   if (room.isPrivate) {
-    return { allowed: isOwner || isMember || isAdmin, isOwner, isMember, isAdmin };
+    return { allowed: isOwner || isMember || isAdmin, isOwner, isMember, isAdmin, isDM: false, isDmParticipant: false };
   }
 
-  return { allowed: true, isOwner, isMember, isAdmin };
+  return { allowed: true, isOwner, isMember, isAdmin, isDM: false, isDmParticipant: false };
 };
 
 /**

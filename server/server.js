@@ -116,6 +116,9 @@ app.use('/api/auth', authLimiter, require('./routes/auth'));
 // Room Routes
 app.use('/api/rooms', require('./routes/rooms'));
 
+// Friends & 1v1 DM Routes
+app.use('/api/friends', require('./routes/friends'));
+
 // Message Routes
 app.use('/api/messages', require('./routes/messages'));
 

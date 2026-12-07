@@ -5,6 +5,7 @@ const Message = require('../models/Message');
 const authMiddleware = require('../middleware/authMiddleware');
 const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
 const { checkRoomAccess } = require('../utils/roomAccess');
+const { evaluateDmRoomPermission } = require('../utils/friendship');
 const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
 const { validateChatImageUrl } = require('../utils/imageValidator');
@@ -23,7 +24,7 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
 
     // SECURITY: IDOR Check - verify user has access to this room
     const Room = require('../models/Room');
-    const room = await Room.findById(req.params.roomId).select('isPrivate isPersonal owner users').lean();
+    const room = await Room.findById(req.params.roomId).select('isPrivate isPersonal isDM dmParticipants owner users').lean();
     
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
@@ -90,16 +91,21 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Message cannot be empty and must be under 5000 characters' });
     }
 
-    // SECURITY: Prevent unauthorized posting to personal or private rooms
+    // SECURITY: Prevent unauthorized posting to DM, personal, or private rooms
     const Room = require('../models/Room');
-    const roomCheck = await Room.findById(room).select('isPrivate isPersonal owner users').lean();
+    const roomCheck = await Room.findById(room).select('isPrivate isPersonal isDM dmParticipants owner users').lean();
     
     if (!roomCheck) return res.status(404).json({ error: 'Room not found' });
     
-    const access = await checkRoomAccess(roomCheck, req.userId);
-    if (!access.allowed) {
+    const permission = await evaluateDmRoomPermission({ room: roomCheck, userId: req.userId });
+    if (!permission.allowed || !permission.canWrite) {
       console.warn(`🚨 SECURITY: Unauthorized message send attempt by ${req.userId} to room ${roomCheck._id}`);
-      return res.status(403).json({ error: 'Access denied. You cannot post to this room.' });
+      return res.status(403).json({
+        error:
+          permission.isDM && permission.isParticipant
+            ? 'This DM is read-only because you are no longer friends.'
+            : 'Access denied. You cannot post to this room.'
+      });
     }
 
     // Filter content for profanity
@@ -199,13 +205,18 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 
     const Room = require('../models/Room');
     const roomDoc = await Room.findById(message.room)
-      .select('isPrivate isPersonal owner users pinnedMessage')
+      .select('isPrivate isPersonal isDM dmParticipants owner users pinnedMessage')
       .lean();
     if (!roomDoc) return res.status(404).json({ error: 'Room not found' });
 
-    const access = await checkRoomAccess(roomDoc, req.userId, requester);
-    if (!access.allowed) {
-      return res.status(403).json({ error: 'Access denied' });
+    const permission = await evaluateDmRoomPermission({ room: roomDoc, userId: req.userId, preloadedUser: requester });
+    if (!permission.allowed || !permission.canWrite) {
+      return res.status(403).json({
+        error:
+          permission.isDM && permission.isParticipant
+            ? 'This DM is read-only because you are no longer friends.'
+            : 'Access denied'
+      });
     }
 
     const filterResult = trimmedContent

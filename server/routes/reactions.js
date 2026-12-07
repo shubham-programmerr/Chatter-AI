@@ -1,7 +1,28 @@
 const express = require('express');
 const router = express.Router();
 const Message = require('../models/Message');
+const Room = require('../models/Room');
 const authMiddleware = require('../middleware/authMiddleware');
+const { evaluateDmRoomPermission } = require('../utils/friendship');
+
+const verifyReactionWritePermission = async (roomId, userId, res) => {
+  const roomDoc = await Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users').lean();
+  if (!roomDoc) {
+    res.status(404).json({ error: 'Room not found' });
+    return false;
+  }
+  const permission = await evaluateDmRoomPermission({ room: roomDoc, userId });
+  if (!permission.allowed || !permission.canWrite) {
+    res.status(403).json({
+      error:
+        permission.isDM && permission.isParticipant
+          ? 'This DM is read-only because you are no longer friends.'
+          : 'Access denied'
+    });
+    return false;
+  }
+  return true;
+};
 
 // Add reaction to message
 router.post('/:messageId/react', authMiddleware, async (req, res) => {
@@ -21,6 +42,10 @@ router.post('/:messageId/react', authMiddleware, async (req, res) => {
     }
     if (message.isDeleted) {
       return res.status(400).json({ error: 'Cannot react to a deleted message' });
+    }
+
+    if (!(await verifyReactionWritePermission(message.room, userId, res))) {
+      return;
     }
 
     // Find if this emoji reaction already exists
@@ -94,6 +119,10 @@ router.delete('/:messageId/react/:emoji', authMiddleware, async (req, res) => {
     }
     if (message.isDeleted) {
       return res.status(400).json({ error: 'Cannot react to a deleted message' });
+    }
+
+    if (!(await verifyReactionWritePermission(message.room, userId, res))) {
+      return;
     }
 
     // Find reaction
