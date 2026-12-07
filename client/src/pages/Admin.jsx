@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import ThemeToggleButton from '../components/Common/ThemeToggleButton';
+import { sanitizeAvatarUrl } from '../utils/avatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -18,6 +19,7 @@ const Admin = () => {
   const [moderationStats, setModerationStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [previewUserDp, setPreviewUserDp] = useState(null);
 
   // Redirect if not admin
   useEffect(() => {
@@ -25,6 +27,17 @@ const Admin = () => {
       navigate('/');
     }
   }, [user, navigate]);
+
+  useEffect(() => {
+    if (!previewUserDp) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setPreviewUserDp(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewUserDp]);
 
   // Fetch users and rooms once authenticated as admin
   useEffect(() => {
@@ -328,11 +341,36 @@ const Admin = () => {
                           <UserAvatar
                             src={u.profilePicture}
                             alt={u.username}
-                            imgClassName="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-slate-700 shadow-sm"
-                            fallbackClassName="w-10 h-10 border border-gray-200 dark:border-slate-700 shadow-sm"
+                            imgClassName="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-slate-700 shadow-sm hover:scale-105 transition"
+                            fallbackClassName="w-10 h-10 border border-gray-200 dark:border-slate-700 shadow-sm hover:scale-105 transition"
                             iconClassName="w-6 h-6"
+                            onClick={(dpUrl) =>
+                              setPreviewUserDp({
+                                username: u.username,
+                                email: u.email,
+                                isAdmin: Boolean(u.isAdmin),
+                                dpUrl
+                              })
+                            }
+                            clickableFallback={true}
+                            title={`Inspect ${u.username}'s DP`}
+                            ariaLabel={`Inspect ${u.username}'s DP`}
                           />
-                          <span className="font-medium text-gray-800 dark:text-slate-100">{u.username}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewUserDp({
+                                username: u.username,
+                                email: u.email,
+                                isAdmin: Boolean(u.isAdmin),
+                                dpUrl: u.profilePicture || ''
+                              })
+                            }
+                            className="font-medium text-gray-800 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition text-left"
+                            title={`Inspect ${u.username}'s DP`}
+                          >
+                            {u.username}
+                          </button>
                         </div>
                       </td>
                       <td className="px-6 py-4 text-gray-600 dark:text-slate-300 text-sm">{u.email}</td>
@@ -698,6 +736,50 @@ const Admin = () => {
           </div>
         )}
       </main>
+
+      {/* Admin Full-Size User DP Modal */}
+      {previewUserDp && (
+        <div
+          className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
+          onClick={() => setPreviewUserDp(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-700 rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-slate-800 bg-gradient-to-r from-blue-50 to-purple-50 dark:from-slate-800 dark:to-slate-900">
+              <div className="min-w-0">
+                <p className="font-bold text-gray-800 dark:text-slate-100 truncate">
+                  {previewUserDp.username} {previewUserDp.isAdmin ? '👑' : ''}
+                </p>
+                {previewUserDp.email && (
+                  <p className="text-xs text-gray-500 dark:text-slate-400 truncate">{previewUserDp.email}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewUserDp(null)}
+                className="text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-white rounded-lg px-2 py-1 transition font-bold"
+                aria-label="Close user DP preview"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-6 flex flex-col items-center justify-center bg-gray-50 dark:bg-slate-950">
+              <UserAvatar
+                src={previewUserDp.dpUrl}
+                alt={previewUserDp.username}
+                imgClassName="max-h-80 w-full object-contain rounded-xl shadow-md bg-white dark:bg-slate-900"
+                fallbackClassName="w-36 h-36 shadow-lg"
+                iconClassName="w-20 h-20"
+              />
+              {!sanitizeAvatarUrl(previewUserDp.dpUrl) && (
+                <p className="text-xs text-gray-500 dark:text-slate-400 mt-4">No profile photo uploaded yet</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

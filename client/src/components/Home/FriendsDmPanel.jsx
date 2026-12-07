@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { UserAvatar } from '../Common/DemoPersonAvatar';
 
 const formatShortPreview = (lastMessage) => {
-  if (!lastMessage) return 'No messages yet — say hi!';
+  if (!lastMessage) return 'No messages yet';
   if (lastMessage.isDeleted) return '🚫 Message was deleted';
   if (lastMessage.fileUrl && !lastMessage.content) return '📷 Shared a photo';
   if (lastMessage.audioUrl && !lastMessage.content) return '🎤 Voice message';
@@ -22,7 +22,7 @@ const formatRelativeClock = (value) => {
 };
 
 /**
- * Dedicated Home panel for 1v1 DMs / Friends list with compact Friend List & Requests symbols.
+ * Dedicated Home panel separating 1v1 DMs, Friend List, and Friend Requests via compact symbol toggles.
  */
 const FriendsDmPanel = ({
   friends = [],
@@ -32,7 +32,7 @@ const FriendsDmPanel = ({
   loading = false,
   busyActionId = '',
   unreadDmRoomIds = new Set(),
-  preferredView = 'friends',
+  preferredView = null,
   onPreferredViewHandled,
   onAcceptRequest,
   onDeclineRequest,
@@ -40,13 +40,13 @@ const FriendsDmPanel = ({
   onOpenDmRoom,
   onUnfriend
 }) => {
-  const [subView, setSubView] = useState('friends');
+  const [subView, setSubView] = useState('dms');
   const [confirmUnfriendId, setConfirmUnfriendId] = useState(null);
-  const unfriendedThreads = dmThreads.filter((t) => t && t.isReadOnly);
+  const dmConversations = dmThreads.filter((t) => t && t.lastMessage);
   const totalRequestsCount = incomingRequests.length + outgoingRequests.length;
 
   useEffect(() => {
-    if (preferredView === 'requests' || preferredView === 'friends') {
+    if (preferredView === 'dms' || preferredView === 'friends' || preferredView === 'requests') {
       setSubView(preferredView);
       onPreferredViewHandled?.();
     }
@@ -74,25 +74,54 @@ const FriendsDmPanel = ({
     );
   }
 
+  const headerTitle =
+    subView === 'requests'
+      ? 'Friend Requests'
+      : subView === 'friends'
+      ? 'Friend List'
+      : '1v1 Direct Messages';
+
+  const headerIcon =
+    subView === 'requests' ? '📩' : subView === 'friends' ? '👥' : '💬';
+
   return (
     <div className="space-y-4">
-      {/* Compact Header with Small Friend List & Friend Requests Symbols */}
+      {/* Compact Header with 3 Separate Small Symbols: DMs | Friends | Requests */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-gray-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-lg flex-shrink-0">{subView === 'requests' ? '📩' : '💬'}</span>
+          <span className="text-lg flex-shrink-0">{headerIcon}</span>
           <h3 className="text-base md:text-lg font-bold text-gray-800 dark:text-slate-100 truncate">
-            {subView === 'requests' ? 'Friend Requests' : 'Friends & 1v1 DMs'}
+            {headerTitle}
           </h3>
         </div>
 
         <div className="flex items-center gap-1.5 flex-shrink-0">
+          {/* Small Symbol: 1v1 DMs */}
+          <button
+            type="button"
+            onClick={() => setSubView('dms')}
+            className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-xs font-bold border transition ${
+              subView === 'dms'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                : unreadDmRoomIds.size > 0
+                ? 'bg-blue-50 dark:bg-blue-950/70 hover:bg-blue-100 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700'
+                : 'bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700'
+            }`}
+            title={`1v1 DMs (${dmConversations.length})`}
+            aria-label={`Direct Messages (${dmConversations.length})`}
+            aria-pressed={subView === 'dms'}
+          >
+            <span className="text-sm leading-none" aria-hidden="true">💬</span>
+            <span className="tabular-nums leading-none">{dmConversations.length}</span>
+          </button>
+
           {/* Small Symbol: Friend List */}
           <button
             type="button"
             onClick={() => setSubView('friends')}
             className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-xs font-bold border transition ${
               subView === 'friends'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                 : 'bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700'
             }`}
             title={`Friend List (${friends.length})`}
@@ -106,7 +135,7 @@ const FriendsDmPanel = ({
           {/* Small Symbol: Friend Requests (Incoming + Sent) */}
           <button
             type="button"
-            onClick={() => setSubView((prev) => (prev === 'requests' ? 'friends' : 'requests'))}
+            onClick={() => setSubView('requests')}
             className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-xs font-bold border transition ${
               subView === 'requests'
                 ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
@@ -126,7 +155,213 @@ const FriendsDmPanel = ({
         </div>
       </div>
 
-      {subView === 'requests' ? (
+      {/* Sub-view 1: Dedicated 1v1 Direct Messages */}
+      {subView === 'dms' && (
+        dmConversations.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-md p-8 text-center border border-gray-200 dark:border-slate-800">
+            <div className="text-4xl md:text-5xl mb-3">💬</div>
+            <p className="text-gray-700 dark:text-slate-200 font-semibold text-base mb-1">No 1v1 DMs yet</p>
+            <p className="text-gray-500 dark:text-slate-400 text-xs md:text-sm max-w-md mx-auto">
+              Only friends can message 1v1. Open your Friend List (👥) and tap Message to start a conversation.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {dmConversations.map((thread) => {
+              const hasUnread = unreadDmRoomIds.has(String(thread.roomId));
+              const peer = thread.peerUser || {};
+              return (
+                <div
+                  key={thread.roomId}
+                  className="bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-lg transition border border-gray-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 p-4 flex items-center justify-between gap-3 flex-wrap"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="relative flex-shrink-0">
+                      <UserAvatar
+                        src={peer.profilePicture}
+                        alt={peer.username}
+                        imgClassName={`w-11 h-11 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-sm ${
+                          thread.isReadOnly ? 'grayscale opacity-80' : ''
+                        }`}
+                        fallbackClassName="w-11 h-11 border-2 border-white dark:border-slate-700 shadow-sm"
+                      />
+                      {!thread.isReadOnly && (
+                        <span
+                          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-slate-900 ${
+                            peer.isOnline ? 'bg-green-500' : 'bg-gray-400 dark:bg-slate-600'
+                          }`}
+                          title={peer.isOnline ? 'Online' : 'Offline'}
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-bold text-gray-800 dark:text-slate-100 text-sm md:text-base truncate">
+                          @{peer.username || 'User'}
+                        </p>
+                        {thread.isReadOnly ? (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300">
+                            🔒 Read-only
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full ${
+                              peer.isOnline
+                                ? 'bg-green-100 dark:bg-green-950/70 text-green-700 dark:text-green-300'
+                                : 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {peer.isOnline ? 'Online' : 'Offline'}
+                          </span>
+                        )}
+                        {hasUnread && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-600 text-white animate-pulse">
+                            New
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs md:text-sm text-gray-500 dark:text-slate-400 truncate mt-0.5">
+                        {formatShortPreview(thread.lastMessage)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 flex-shrink-0">
+                    {thread.lastMessage?.createdAt && (
+                      <span className="text-[11px] text-gray-400 dark:text-slate-500 hidden sm:inline">
+                        {formatRelativeClock(thread.lastMessage.createdAt)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenDmRoom?.(thread.roomId)}
+                      className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-semibold transition flex-shrink-0 ${
+                        thread.isReadOnly
+                          ? 'bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200'
+                          : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white shadow-sm hover:shadow'
+                      }`}
+                    >
+                      {thread.isReadOnly ? 'View' : '💬 Open'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {/* Sub-view 2: Dedicated Friend List */}
+      {subView === 'friends' && (
+        friends.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-md p-8 text-center border border-gray-200 dark:border-slate-800">
+            <div className="text-4xl md:text-5xl mb-3">🫂</div>
+            <p className="text-gray-700 dark:text-slate-200 font-semibold text-base mb-1">No friends added yet</p>
+            <p className="text-gray-500 dark:text-slate-400 text-xs md:text-sm max-w-md mx-auto">
+              Join a shared chat room and tap someone&apos;s avatar or + in Online Users to send a Friend Request.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {friends.map((friend) => {
+              const friendId = friend._id;
+              const isConfirming = confirmUnfriendId === friendId;
+              const isBusy = busyActionId === friendId || busyActionId === friend.dmRoomId;
+
+              return (
+                <div
+                  key={friendId}
+                  className="bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-lg transition border border-gray-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 p-4 flex items-center justify-between gap-3 flex-wrap"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="relative flex-shrink-0">
+                      <UserAvatar
+                        src={friend.profilePicture}
+                        alt={friend.username}
+                        imgClassName="w-11 h-11 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-sm"
+                        fallbackClassName="w-11 h-11 border-2 border-white dark:border-slate-700 shadow-sm"
+                      />
+                      <span
+                        className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-slate-900 ${
+                          friend.isOnline ? 'bg-green-500' : 'bg-gray-400 dark:bg-slate-600'
+                        }`}
+                        title={friend.isOnline ? 'Online' : 'Offline'}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-bold text-gray-800 dark:text-slate-100 text-sm md:text-base truncate">
+                          @{friend.username}
+                        </p>
+                        <span
+                          className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full ${
+                            friend.isOnline
+                              ? 'bg-green-100 dark:bg-green-950/70 text-green-700 dark:text-green-300'
+                              : 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {friend.isOnline ? 'Online' : 'Offline'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-500 dark:text-slate-400 truncate mt-0.5">
+                        {friend.sharedRoom?.name ? `Friends from #${friend.sharedRoom.name}` : 'Connected friend'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {isConfirming ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            await onUnfriend?.(friendId);
+                            setConfirmUnfriendId(null);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition disabled:opacity-50"
+                        >
+                          Confirm Unfriend
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmUnfriendId(null)}
+                          className="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300 text-xs font-semibold transition"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onOpenDmWithFriend?.(friendId, friend.dmRoomId)}
+                          className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white text-xs md:text-sm font-semibold shadow-sm hover:shadow transition disabled:opacity-50"
+                        >
+                          💬 Message
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmUnfriendId(friendId)}
+                          className="px-2.5 py-2 rounded-xl bg-gray-100 dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/60 text-gray-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 text-xs font-semibold transition"
+                          title={`Unfriend @${friend.username}`}
+                          aria-label={`Unfriend @${friend.username}`}
+                        >
+                          Unfriend
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {/* Sub-view 3: Dedicated Friend Requests */}
+      {subView === 'requests' && (
         <div className="space-y-4">
           {incomingRequests.length === 0 && outgoingRequests.length === 0 ? (
             <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-md p-8 text-center border border-gray-200 dark:border-slate-800">
@@ -236,173 +471,6 @@ const FriendsDmPanel = ({
                 </section>
               )}
             </>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {/* Friends & Active 1v1 DMs */}
-          {friends.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-md p-8 text-center border border-gray-200 dark:border-slate-800">
-              <div className="text-4xl md:text-5xl mb-3">🫂</div>
-              <p className="text-gray-700 dark:text-slate-200 font-semibold text-base mb-1">No friends added yet</p>
-              <p className="text-gray-500 dark:text-slate-400 text-xs md:text-sm max-w-md mx-auto">
-                Join a shared chat room and tap someone&apos;s avatar or + in Online Users to send a Friend Request and unlock 1v1 DMs.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {friends.map((friend) => {
-                const friendId = friend._id;
-                const isConfirming = confirmUnfriendId === friendId;
-                const isBusy = busyActionId === friendId || busyActionId === friend.dmRoomId;
-                const hasUnread = friend.dmRoomId && unreadDmRoomIds.has(String(friend.dmRoomId));
-
-                return (
-                  <div
-                    key={friendId}
-                    className="bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-lg transition border border-gray-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 p-4 flex items-center justify-between gap-3 flex-wrap"
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="relative flex-shrink-0">
-                        <UserAvatar
-                          src={friend.profilePicture}
-                          alt={friend.username}
-                          imgClassName="w-11 h-11 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-sm"
-                          fallbackClassName="w-11 h-11 border-2 border-white dark:border-slate-700 shadow-sm"
-                        />
-                        <span
-                          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-slate-900 ${
-                            friend.isOnline ? 'bg-green-500' : 'bg-gray-400 dark:bg-slate-600'
-                          }`}
-                          title={friend.isOnline ? 'Online' : 'Offline'}
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-bold text-gray-800 dark:text-slate-100 text-sm md:text-base truncate">
-                            @{friend.username}
-                          </p>
-                          <span
-                            className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full ${
-                              friend.isOnline
-                                ? 'bg-green-100 dark:bg-green-950/70 text-green-700 dark:text-green-300'
-                                : 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400'
-                            }`}
-                          >
-                            {friend.isOnline ? 'Online' : 'Offline'}
-                          </span>
-                          {hasUnread && (
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-600 text-white animate-pulse">
-                              New
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs md:text-sm text-gray-500 dark:text-slate-400 truncate mt-0.5">
-                          {formatShortPreview(friend.lastMessage)}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      {friend.lastMessage?.createdAt && (
-                        <span className="text-[11px] text-gray-400 dark:text-slate-500 hidden sm:inline">
-                          {formatRelativeClock(friend.lastMessage.createdAt)}
-                        </span>
-                      )}
-
-                      {isConfirming ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={async () => {
-                              await onUnfriend?.(friendId);
-                              setConfirmUnfriendId(null);
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition disabled:opacity-50"
-                          >
-                            Confirm Unfriend
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmUnfriendId(null)}
-                            className="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300 text-xs font-semibold transition"
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => onOpenDmWithFriend?.(friendId, friend.dmRoomId)}
-                            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white text-xs md:text-sm font-semibold shadow-sm hover:shadow transition disabled:opacity-50"
-                          >
-                            💬 {friend.dmRoomId ? 'Open DM' : 'Message'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmUnfriendId(friendId)}
-                            className="px-2.5 py-2 rounded-xl bg-gray-100 dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/60 text-gray-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 text-xs font-semibold transition"
-                            title={`Unfriend @${friend.username}`}
-                            aria-label={`Unfriend @${friend.username}`}
-                          >
-                            Unfriend
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Read-only Past DM History (when unfriended) */}
-          {unfriendedThreads.length > 0 && (
-            <section className="space-y-3">
-              <h4 className="text-sm font-bold text-gray-700 dark:text-slate-200 flex items-center gap-2">
-                <span>🔒</span> Past 1v1 DMs — Read-Only ({unfriendedThreads.length})
-              </h4>
-              <div className="space-y-2.5">
-                {unfriendedThreads.map((thread) => (
-                  <div
-                    key={thread.roomId}
-                    className="bg-white/85 dark:bg-slate-900/80 rounded-2xl border border-gray-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3 flex-wrap"
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <UserAvatar
-                        src={thread.peerUser?.profilePicture}
-                        alt={thread.peerUser?.username}
-                        imgClassName="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-slate-700 flex-shrink-0 grayscale"
-                        fallbackClassName="w-10 h-10 border border-gray-200 dark:border-slate-700 flex-shrink-0 opacity-80"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-bold text-sm text-gray-800 dark:text-slate-200 truncate">
-                            @{thread.peerUser?.username || 'User'}
-                          </p>
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300">
-                            🔒 Read-only (Not friends)
-                          </span>
-                        </div>
-                        <p className="text-xs text-gray-500 dark:text-slate-400 truncate mt-0.5">
-                          {formatShortPreview(thread.lastMessage)}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenDmRoom?.(thread.roomId)}
-                      className="px-3.5 py-1.5 rounded-xl bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 text-xs md:text-sm font-semibold transition flex-shrink-0"
-                    >
-                      View History
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
           )}
         </div>
       )}
