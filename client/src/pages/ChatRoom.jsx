@@ -491,15 +491,19 @@ const ChatRoom = () => {
   }, [onMessageReactionUpdated]);
 
   const applySoftDeleteToState = useCallback(
-    ({ messageId, deletedAt, deletedBy }) => {
+    ({ messageId, deletedAt, deletedBy, vanished = false }) => {
       if (!messageId) return;
       const targetId = String(messageId);
       const isAdminViewer = Boolean(user?.isAdmin);
       const resolvedDeletedAt = deletedAt || new Date().toISOString();
 
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (String(m._id) === targetId) {
+      setMessages((prev) => {
+        const filtered = vanished
+          ? prev.filter((m) => String(m._id) !== targetId)
+          : prev;
+
+        return filtered.map((m) => {
+          if (!vanished && String(m._id) === targetId) {
             if (isAdminViewer) {
               return {
                 ...m,
@@ -519,7 +523,7 @@ const ChatRoom = () => {
               reactions: []
             };
           }
-          if (!isAdminViewer && m.replyTo?.messageId && String(m.replyTo.messageId) === targetId) {
+          if ((!isAdminViewer || vanished) && m.replyTo?.messageId && String(m.replyTo.messageId) === targetId) {
             return {
               ...m,
               replyTo: {
@@ -531,8 +535,8 @@ const ChatRoom = () => {
             };
           }
           return m;
-        })
-      );
+        });
+      });
 
       setReplyingTo((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
       setEditingMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
@@ -543,26 +547,28 @@ const ChatRoom = () => {
       );
       setEmojiPickerMessage((prev) => (prev?._id && String(prev._id) === targetId ? null : prev));
       setSeenModalData((prev) => {
-        if (!prev?.message?._id || String(prev.message._id) !== targetId || isAdminViewer) {
+        if (!prev?.message?._id || String(prev.message._id) !== targetId) {
           return prev;
         }
+        if (vanished) return null;
+        if (isAdminViewer) return prev;
         return {
           ...prev,
           message: { ...prev.message, isDeleted: true, content: '', fileUrl: '', audioUrl: '' }
         };
       });
-      if (!isAdminViewer) {
+      if (!isAdminViewer || vanished) {
         setPreviewImage((prev) => (prev?.messageId && String(prev.messageId) === targetId ? null : prev));
       }
     },
     [user?.isAdmin]
   );
 
-  // Listen for real-time deleted messages / photos
+  // Listen for real-time deleted / vanished messages
   useEffect(() => {
-    const unsubscribe = onMessageDeleted(({ roomId: evtRoomId, messageId, deletedAt, deletedBy }) => {
+    const unsubscribe = onMessageDeleted(({ roomId: evtRoomId, messageId, deletedAt, deletedBy, vanished }) => {
       if (evtRoomId !== roomId || !messageId) return;
-      applySoftDeleteToState({ messageId, deletedAt, deletedBy });
+      applySoftDeleteToState({ messageId, deletedAt, deletedBy, vanished: Boolean(vanished) });
     });
 
     return unsubscribe;
@@ -919,7 +925,8 @@ const ChatRoom = () => {
       applySoftDeleteToState({
         messageId,
         deletedAt: res.data?.deletedAt,
-        deletedBy: res.data?.deletedBy
+        deletedBy: res.data?.deletedBy,
+        vanished: Boolean(res.data?.vanished)
       });
     },
     [token, applySoftDeleteToState]

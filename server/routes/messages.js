@@ -315,7 +315,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-// Delete a message (soft delete so admins retain visibility while normal users see placeholder)
+// Delete a message (admin deletions and admin-authored messages vanish permanently; regular users soft-delete)
 router.delete('/:id', authMiddleware, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -336,11 +336,38 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       return res.status(403).json({ error: 'Not authorized' });
     }
 
+    let senderIsAdmin = Boolean(isSender && isAdmin);
+    if (!senderIsAdmin && message.sender) {
+      const senderDoc = await User.findById(message.sender).select('isAdmin').lean();
+      senderIsAdmin = Boolean(senderDoc?.isAdmin);
+    }
+    const shouldVanish = Boolean(isAdmin || senderIsAdmin);
+
     const deletedId = message._id.toString();
     const roomIdStr = message.room.toString();
     const deletedAt = message.isDeleted && message.deletedAt ? message.deletedAt : new Date();
 
-    if (!message.isDeleted) {
+    if (shouldVanish) {
+      if (typeof Message.deleteOne === 'function') {
+        await Message.deleteOne({ _id: message._id });
+      } else if (typeof Message.findByIdAndDelete === 'function') {
+        await Message.findByIdAndDelete(message._id);
+      }
+
+      if (typeof Message.updateMany === 'function') {
+        await Message.updateMany(
+          { room: message.room, 'replyTo.messageId': message._id },
+          {
+            $set: {
+              'replyTo.content': 'This message was deleted',
+              'replyTo.mediaType': '',
+              'replyTo.isDeleted': true,
+              ...(senderIsAdmin ? { 'replyTo.senderUsername': '' } : {})
+            }
+          }
+        );
+      }
+    } else if (!message.isDeleted) {
       message.isDeleted = true;
       message.deletedAt = deletedAt;
       message.deletedBy = req.userId;
@@ -361,6 +388,28 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       unpinnedRoom = Boolean(prevPinned);
     }
 
+    const io = req.app.get('io');
+    if (shouldVanish) {
+      const vanishPayload = {
+        roomId: roomIdStr,
+        messageId: deletedId,
+        vanished: true
+      };
+      if (io) {
+        if (unpinnedRoom) {
+          io.to(roomIdStr).emit('roomPinnedMessageUpdated', {
+            roomId: roomIdStr,
+            pinnedMessage: null
+          });
+        }
+        io.to(roomIdStr).emit('messageDeleted', vanishPayload);
+      }
+      return res.json({
+        message: 'Message deleted permanently',
+        ...vanishPayload
+      });
+    }
+
     const basePayload = {
       roomId: roomIdStr,
       messageId: deletedId,
@@ -372,7 +421,6 @@ router.delete('/:id', authMiddleware, async (req, res) => {
       username: requester?.username || 'User'
     };
 
-    const io = req.app.get('io');
     if (io) {
       if (unpinnedRoom) {
         io.to(roomIdStr).emit('roomPinnedMessageUpdated', {
