@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const ROOM_LIST_PREFIX = 'chatterai_rooms_cache_v1_';
+const ROOM_LIST_PREFIX = 'chatterai_rooms_cache_v2_';
 const CHAT_STATE_PREFIX = 'chatterai_chat_cache_v1_';
 const MAX_CHAT_CACHE_JSON_CHARS = 1500000;
 const PREFETCH_FRESH_MS = 15000;
@@ -115,7 +115,7 @@ export const clearAllRoomSessionCache = () => {
     const keysToRemove = [];
     for (let i = 0; i < sessionStorage.length; i += 1) {
       const k = sessionStorage.key(i);
-      if (k && (k.startsWith(ROOM_LIST_PREFIX) || k.startsWith(CHAT_STATE_PREFIX))) {
+      if (k && (k.startsWith('chatterai_rooms_cache_') || k.startsWith(CHAT_STATE_PREFIX))) {
         keysToRemove.push(k);
       }
     }

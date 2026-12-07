@@ -7,7 +7,13 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
 const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers, getAdminIdSet } = require('../utils/roomAccess');
 const { evaluateDmRoomPermission, buildDmMetaForViewer } = require('../utils/friendship');
-const { getMergedRoomUsers } = require('../utils/roomPresence');
+const {
+  getMergedRoomUsers,
+  getLiveRoomsUsersMap,
+  filterAndPruneStaleRoomUsers,
+  markPendingRoomJoin,
+  hasPendingRoomJoin
+} = require('../utils/roomPresence');
 const { fetchCompactRoomMessages } = require('../utils/messageLoader');
 const { resolveValidatedPinSnapshot } = require('../utils/replyHelper');
 
@@ -42,7 +48,9 @@ const serializeRoomWithLivePresence = async (req, roomDoc) => {
   const roomData = sanitizeRoomUsers(roomDoc);
   const io = req.app.get('io');
   if (io && roomData?._id) {
-    roomData.users = await getMergedRoomUsers(io, roomData._id, roomDoc?.users);
+    const rid = roomData._id.toString();
+    const { cleanedDbUsers } = await filterAndPruneStaleRoomUsers(Room, io, rid, roomDoc?.users);
+    roomData.users = await getMergedRoomUsers(io, rid, cleanedDbUsers);
   }
   return roomData;
 };
@@ -84,18 +92,46 @@ router.get('/', authMiddleware, async (req, res) => {
         .lean()
     ]);
 
+    const io = req.app.get('io');
+    const liveRoomsMap = io ? await getLiveRoomsUsersMap(io) : null;
+    const stalePrunes = [];
+
     const uidStr = req.userId.toString();
     const visibleRooms = rooms.map((room) => {
+      const rid = room._id?.toString?.() || '';
       const rawUsers = Array.isArray(room.users) ? room.users : [];
       const rawInvited = Array.isArray(room.invitedUsers) ? room.invitedUsers : [];
       let memberCount = 0;
       let isMember = rawInvited.some((u) => (u?._id || u)?.toString?.() === uidStr);
-      for (const u of rawUsers) {
-        const id = (u?._id || u)?.toString?.() || '';
-        if (!id || adminIds.has(id)) continue;
-        memberCount += 1;
-        if (id === uidStr) isMember = true;
+
+      if (liveRoomsMap) {
+        const liveSet = liveRoomsMap.get(rid) || new Set();
+        memberCount = liveSet.size;
+        if (liveSet.has(uidStr) || hasPendingRoomJoin(rid, uidStr)) {
+          isMember = true;
+        }
+        const staleIds = [];
+        for (const u of rawUsers) {
+          const id = (u?._id || u)?.toString?.() || '';
+          if (!id) continue;
+          if (!liveSet.has(id) && !hasPendingRoomJoin(rid, id)) {
+            staleIds.push(id);
+          }
+        }
+        if (staleIds.length > 0 && typeof Room.updateOne === 'function') {
+          stalePrunes.push(
+            Room.updateOne({ _id: room._id }, { $pull: { users: { $in: staleIds } } }).catch(() => {})
+          );
+        }
+      } else {
+        for (const u of rawUsers) {
+          const id = (u?._id || u)?.toString?.() || '';
+          if (!id || adminIds.has(id)) continue;
+          memberCount += 1;
+          if (id === uidStr) isMember = true;
+        }
       }
+
       const { users: _omitUsers, invitedUsers: _omitInvited, ...rest } = room;
       return {
         ...rest,
@@ -104,6 +140,10 @@ router.get('/', authMiddleware, async (req, res) => {
         users: isMember ? [{ _id: uidStr }] : []
       };
     });
+
+    if (stalePrunes.length > 0) {
+      Promise.allSettled(stalePrunes);
+    }
 
     res.json({
       rooms: visibleRooms,
@@ -236,9 +276,6 @@ router.post('/', authMiddleware, async (req, res) => {
       passwordProtected = Boolean(hashedPassword);
     }
 
-    const creator = await User.findById(req.userId).select('isAdmin').lean();
-    const isCreatorAdmin = Boolean(creator?.isAdmin);
-
     const room = await Room.create({
       name,
       description,
@@ -247,7 +284,7 @@ router.post('/', authMiddleware, async (req, res) => {
       password: hashedPassword,
       passwordProtected,
       owner: req.userId,
-      users: isCreatorAdmin ? [] : [req.userId]  // Admins stay invisible in all rooms
+      users: []  // Live membership tracks only sockets actively inside the room
     });
 
     // Populate after creating (don't return password)
@@ -333,12 +370,15 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
           { returnDocument: 'after' }
         ).select('-password -botMemory');
       }
-    } else if (!userExists) {
-      updatedRoom = await Room.findByIdAndUpdate(
-        req.params.id,
-        { $addToSet: { users: req.userId } },
-        { returnDocument: 'after' }
-      ).select('-password -botMemory');
+    } else {
+      markPendingRoomJoin(req.params.id, req.userId);
+      if (!userExists) {
+        updatedRoom = await Room.findByIdAndUpdate(
+          req.params.id,
+          { $addToSet: { users: req.userId } },
+          { returnDocument: 'after' }
+        ).select('-password -botMemory');
+      }
     }
 
     await updatedRoom.populate('users', ROOM_USER_FIELDS);

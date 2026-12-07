@@ -35,7 +35,12 @@ const Home = () => {
   const { user, logout, token, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const { onFriendshipUpdated, onDmActivityUpdated, onRoomInviteReceived } = useSocket();
+  const {
+    onFriendshipUpdated,
+    onDmActivityUpdated,
+    onRoomInviteReceived,
+    onRoomMemberCountUpdated
+  } = useSocket();
   const [activeHomeTab, setActiveHomeTab] = useState(() =>
     location.search.includes('tab=friends') || location.state?.openTab === 'friends' ? 'friends' : 'rooms'
   );
@@ -143,12 +148,35 @@ const Home = () => {
         fetchFriendsOverview({ silent: true });
       }
     });
+    const offMemberCount = onRoomMemberCountUpdated((payload) => {
+      const targetId = payload?.roomId ? String(payload.roomId) : '';
+      const nextCount = typeof payload?.memberCount === 'number' ? payload.memberCount : null;
+      if (!targetId || nextCount === null) return;
+      setRooms((prev) => {
+        let changed = false;
+        const next = prev.map((r) => {
+          if (String(r._id) !== targetId || r.memberCount === nextCount) return r;
+          changed = true;
+          return { ...r, memberCount: nextCount };
+        });
+        return changed ? next : prev;
+      });
+    });
     return () => {
       offFriend?.();
       offDm?.();
       offInvite?.();
+      offMemberCount?.();
     };
-  }, [token, user?._id, onFriendshipUpdated, onDmActivityUpdated, onRoomInviteReceived, fetchFriendsOverview]);
+  }, [
+    token,
+    user?._id,
+    onFriendshipUpdated,
+    onDmActivityUpdated,
+    onRoomInviteReceived,
+    onRoomMemberCountUpdated,
+    fetchFriendsOverview
+  ]);
 
   const handleAcceptFriendRequest = async (requestId) => {
     if (!requestId) return;
@@ -828,7 +856,7 @@ const Home = () => {
                       : Array.isArray(room.users) && room.users.some((u) => (u._id || u) === user?._id);
                     const memberCount = typeof room.memberCount === 'number'
                       ? room.memberCount
-                      : (room.users?.length || 0);
+                      : (room.users?.filter((u) => u?.isOnline !== false)?.length || 0);
                     const canEnterDirectly = isOwner || isMember || user?.isAdmin;
                     const isLockedPrivate = room.isPrivate && !room.passwordProtected && !canEnterDirectly;
 

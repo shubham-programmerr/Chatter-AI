@@ -1,6 +1,48 @@
 const { filterVisibleUsers } = require('./roomAccess');
 const { sanitizeProfilePicture } = require('./avatarFilter');
 
+const PENDING_ROOM_JOIN_TTL_MS = 15000;
+const pendingRoomJoins = new Map();
+
+const buildPendingJoinKey = (roomId, userId) => `${roomId?.toString?.() || ''}:${userId?.toString?.() || ''}`;
+
+const sweepExpiredPendingJoins = (now = Date.now()) => {
+  for (const [key, expiresAt] of pendingRoomJoins.entries()) {
+    if (expiresAt <= now) {
+      pendingRoomJoins.delete(key);
+    }
+  }
+};
+
+/**
+ * Briefly reserve room membership across HTTP /join -> bootstrap -> Socket.IO joinRoom handoff
+ * so password-unlocked users aren't treated as stale before their socket connects.
+ */
+const markPendingRoomJoin = (roomId, userId, ttlMs = PENDING_ROOM_JOIN_TTL_MS) => {
+  if (!roomId || !userId) return;
+  if (pendingRoomJoins.size > 200) {
+    sweepExpiredPendingJoins();
+  }
+  pendingRoomJoins.set(buildPendingJoinKey(roomId, userId), Date.now() + ttlMs);
+};
+
+const clearPendingRoomJoin = (roomId, userId) => {
+  if (!roomId || !userId) return;
+  pendingRoomJoins.delete(buildPendingJoinKey(roomId, userId));
+};
+
+const hasPendingRoomJoin = (roomId, userId, now = Date.now()) => {
+  if (!roomId || !userId) return false;
+  const key = buildPendingJoinKey(roomId, userId);
+  const expiresAt = pendingRoomJoins.get(key);
+  if (!expiresAt) return false;
+  if (expiresAt <= now) {
+    pendingRoomJoins.delete(key);
+    return false;
+  }
+  return true;
+};
+
 const getSocketUserId = (socket) => {
   const id = socket?.data?.userId || socket?.data?.userCache?._id || socket?.data?.authenticatedUserId;
   return id ? id.toString() : '';
@@ -34,6 +76,100 @@ const getLiveRoomUsersMap = async (io, roomId) => {
   }
 
   return liveUsers;
+};
+
+/**
+ * Scan connected sockets once and return Map<roomId, Set<userId>> of non-stealth users
+ * actively inside each room.
+ */
+const getLiveRoomsUsersMap = async (io) => {
+  const liveRooms = new Map();
+  if (!io || typeof io.fetchSockets !== 'function') return liveRooms;
+
+  sweepExpiredPendingJoins();
+  const sockets = await io.fetchSockets();
+  for (const s of sockets) {
+    if (isStealthSocket(s)) continue;
+    const summary = s.data?.userCache;
+    if (summary?.isAdmin) continue;
+    const uid = getSocketUserId(s);
+    if (!uid) continue;
+
+    const joinedRooms = new Set();
+    if (s.data?.roomId) joinedRooms.add(s.data.roomId.toString());
+    if (s.rooms) {
+      for (const rm of s.rooms) {
+        if (!rm || rm === s.id || String(rm).startsWith('user:')) continue;
+        joinedRooms.add(rm.toString());
+      }
+    }
+
+    for (const rid of joinedRooms) {
+      if (!liveRooms.has(rid)) liveRooms.set(rid, new Set());
+      liveRooms.get(rid).add(uid);
+    }
+  }
+
+  return liveRooms;
+};
+
+/**
+ * Filter out stale DB users who neither hold a live socket in roomId nor a recent HTTP /join grace slot,
+ * and lazily pull those stale IDs from MongoDB so ghost member counts self-heal automatically.
+ */
+const filterAndPruneStaleRoomUsers = async (
+  RoomModel,
+  io,
+  roomId,
+  dbUsers = [],
+  { preserveUserIds = [] } = {}
+) => {
+  const rawUsers = Array.isArray(dbUsers) ? dbUsers : [];
+  if (!io || !roomId) {
+    return { cleanedDbUsers: rawUsers, staleIds: [] };
+  }
+
+  const rid = roomId.toString();
+  const liveMap = await getLiveRoomUsersMap(io, rid);
+  const preserveSet = new Set(
+    (Array.isArray(preserveUserIds) ? preserveUserIds : [])
+      .filter(Boolean)
+      .map((id) => id.toString())
+  );
+
+  const cleanedDbUsers = [];
+  const staleIds = [];
+  const seenStale = new Set();
+
+  for (const entry of rawUsers) {
+    const uid = (entry?._id || entry)?.toString?.() || '';
+    if (!uid) continue;
+
+    const isAdminEntry = Boolean(entry && typeof entry === 'object' && entry.isAdmin);
+    if (isAdminEntry) {
+      if (!seenStale.has(uid)) {
+        seenStale.add(uid);
+        staleIds.push(uid);
+      }
+      continue;
+    }
+
+    if (liveMap.has(uid) || preserveSet.has(uid) || hasPendingRoomJoin(rid, uid)) {
+      cleanedDbUsers.push(entry);
+    } else if (!seenStale.has(uid)) {
+      seenStale.add(uid);
+      staleIds.push(uid);
+    }
+  }
+
+  if (staleIds.length > 0 && typeof RoomModel?.updateOne === 'function') {
+    RoomModel.updateOne(
+      { _id: roomId },
+      { $pull: { users: { $in: staleIds } } }
+    ).catch(() => {});
+  }
+
+  return { cleanedDbUsers, staleIds };
 };
 
 /**
@@ -83,10 +219,15 @@ const getMergedRoomUsers = async (io, roomId, dbUsers) => {
   return mergeRoomUsersWithLivePresence(dbUsers, liveMap);
 };
 
-const emitRoomPresence = async (io, roomId, dbUsers = []) => {
+const emitRoomPresence = async (io, roomId, dbUsers = [], options = {}) => {
   const visibleUsers = await getMergedRoomUsers(io, roomId, dbUsers);
   if (io && roomId) {
-    io.to(roomId.toString()).emit('roomUsersUpdated', visibleUsers);
+    const rid = roomId.toString();
+    io.to(rid).emit('roomUsersUpdated', visibleUsers);
+    if (options.emitRoomCount !== false && !options.isPersonal && !options.isDM) {
+      const memberCount = visibleUsers.filter((u) => u && u.isOnline).length;
+      io.emit('roomMemberCountUpdated', { roomId: rid, memberCount });
+    }
   }
   return visibleUsers;
 };
@@ -107,7 +248,12 @@ const hasActiveUserSocket = async (io, userId, roomId = null, excludeSocketId = 
 };
 
 module.exports = {
+  markPendingRoomJoin,
+  clearPendingRoomJoin,
+  hasPendingRoomJoin,
   getLiveRoomUsersMap,
+  getLiveRoomsUsersMap,
+  filterAndPruneStaleRoomUsers,
   mergeRoomUsersWithLivePresence,
   getMergedRoomUsers,
   emitRoomPresence,

@@ -12,7 +12,12 @@ const socketHandler = (io) => {
   const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
   const { isBotTriggerMessage } = require('../utils/botTrigger');
   const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
-  const { emitRoomPresence, hasActiveUserSocket } = require('../utils/roomPresence');
+  const {
+    emitRoomPresence,
+    hasActiveUserSocket,
+    clearPendingRoomJoin,
+    filterAndPruneStaleRoomUsers
+  } = require('../utils/roomPresence');
   const { validateChatImageUrl } = require('../utils/imageValidator');
   const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
   const { resolveValidatedReplySnapshot } = require('../utils/replyHelper');
@@ -77,7 +82,7 @@ const socketHandler = (io) => {
       { $pull: { users: uid } },
       { returnDocument: 'after' }
     )
-      .select('users')
+      .select('users isPersonal isDM')
       .populate('users', ROOM_USER_FIELDS)
       .lean();
 
@@ -91,11 +96,17 @@ const socketHandler = (io) => {
           { $addToSet: { users: uid } },
           { returnDocument: 'after' }
         )
-          .select('users')
+          .select('users isPersonal isDM')
           .populate('users', ROOM_USER_FIELDS)
           .lean()
       ]);
-      await emitRoomPresence(io, rid, restoredRoom?.users || []);
+      const { cleanedDbUsers } = await filterAndPruneStaleRoomUsers(Room, io, rid, restoredRoom?.users || [], {
+        preserveUserIds: [uid]
+      });
+      await emitRoomPresence(io, rid, cleanedDbUsers, {
+        isPersonal: restoredRoom?.isPersonal,
+        isDM: restoredRoom?.isDM
+      });
       return;
     }
 
@@ -106,7 +117,11 @@ const socketHandler = (io) => {
 
     io.to(rid).emit('userStoppedTyping', { roomId: rid, userId: uid });
     io.to(rid).emit('userLeft', { userId: uid, message: messageText });
-    await emitRoomPresence(io, rid, room?.users || []);
+    const { cleanedDbUsers } = await filterAndPruneStaleRoomUsers(Room, io, rid, room?.users || []);
+    await emitRoomPresence(io, rid, cleanedDbUsers, {
+      isPersonal: room?.isPersonal,
+      isDM: room?.isDM
+    });
   };
 
   const ensureRoomSocketPresence = async ({ socket, roomId, userId, roomDoc, userSummary }) => {
@@ -135,7 +150,7 @@ const socketHandler = (io) => {
         { $addToSet: { users: uid } },
         { returnDocument: 'after' }
       )
-        .select('users')
+        .select('users isPersonal isDM')
         .populate('users', ROOM_USER_FIELDS)
         .lean()
     ]);
@@ -143,7 +158,13 @@ const socketHandler = (io) => {
     if (socket.data.userCache) {
       socket.data.userCache.isOnline = true;
     }
-    await emitRoomPresence(io, rid, updatedRoom?.users || []);
+    const { cleanedDbUsers } = await filterAndPruneStaleRoomUsers(Room, io, rid, updatedRoom?.users || [], {
+      preserveUserIds: [uid]
+    });
+    await emitRoomPresence(io, rid, cleanedDbUsers, {
+      isPersonal: roomDoc?.isPersonal ?? updatedRoom?.isPersonal,
+      isDM: roomDoc?.isDM ?? updatedRoom?.isDM
+    });
   };
 
   // SECURITY: Authenticate socket connections with JWT and check IP ban
@@ -287,6 +308,8 @@ const socketHandler = (io) => {
           return sendAck({ ok: true, stealth: true });
         }
 
+        clearPendingRoomJoin(roomId, userId);
+
         // Update user to online and add to room's users array in parallel
         const [, room] = await Promise.all([
           User.updateOne({ _id: userId, isOnline: { $ne: true } }, { isOnline: true }),
@@ -317,7 +340,13 @@ const socketHandler = (io) => {
           });
         }
 
-        const visibleUsers = await emitRoomPresence(io, roomId, room?.users || []);
+        const { cleanedDbUsers } = await filterAndPruneStaleRoomUsers(Room, io, roomId, room?.users || [], {
+          preserveUserIds: [userId]
+        });
+        const visibleUsers = await emitRoomPresence(io, roomId, cleanedDbUsers, {
+          isPersonal: roomCheck.isPersonal,
+          isDM: roomCheck.isDM
+        });
         sendAck({ ok: true, users: visibleUsers });
 
         const hasWelcomeRules = Array.isArray(roomCheck.botConfig?.welcomeRules) && roomCheck.botConfig.welcomeRules.length > 0;
@@ -750,16 +779,21 @@ const socketHandler = (io) => {
       console.log(`❌ User disconnected: ${socket.id}`);
       
       try {
-        const userId = socket.data?.userId;
+        const userId = socket.data?.userId || socket.data?.authenticatedUserId;
         const roomId = socket.data?.roomId;
 
-        if (socket.data?.stealthAdmin) {
+        if (socket.data?.stealthAdmin || socket.data?.isAdmin || socket.data?.userCache?.isAdmin) {
           return;
         }
 
         if (userId && roomId) {
           await leaveSocketFromRoom({ socket, roomId, userId, messageText: 'User disconnected' });
           console.log(`✅ User ${userId} disconnected from room ${roomId}`);
+        } else if (userId) {
+          const stillOnlineElsewhere = await hasActiveUserSocket(io, userId, null, socket.id);
+          if (!stillOnlineElsewhere) {
+            await User.updateOne({ _id: userId, isOnline: true }, { isOnline: false });
+          }
         }
       } catch (error) {
         console.error('❌ Disconnect error:', error);

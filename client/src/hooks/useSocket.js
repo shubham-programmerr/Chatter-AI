@@ -195,6 +195,11 @@ const useSocket = () => {
     return () => socketRef.current?.off('roomInviteUpdated', callback);
   }, []);
 
+  const onRoomMemberCountUpdated = useCallback((callback) => {
+    socketRef.current?.on('roomMemberCountUpdated', callback);
+    return () => socketRef.current?.off('roomMemberCountUpdated', callback);
+  }, []);
+
   return {
     socket,
     isConnected,
@@ -211,6 +216,7 @@ const useSocket = () => {
     onUserJoined,
     onUserLeft,
     onRoomUsersUpdated,
+    onRoomMemberCountUpdated,
     onMessageReactionUpdated,
     onMessagesSeen,
     onMessageDeleted,

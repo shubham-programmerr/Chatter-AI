@@ -1642,25 +1642,28 @@ const ChatRoom = () => {
                   </button>
                 </>
               )}
-              {!isDmRoom && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                    setHasToggledSidebar(true);
-                    setSidebarOpen((prev) => !prev);
-                  }
-                }}
-                className="flex items-center justify-center gap-1.5 h-9 px-1 text-gray-700 dark:text-slate-200 hover:text-gray-900 dark:hover:text-white md:hover:text-gray-700 dark:md:hover:text-slate-200 transition font-semibold leading-none flex-shrink-0 md:cursor-default"
-                title="Room members"
-                aria-label={`${Math.max(room.users?.length || 0, enrichedOnlineUsers.filter((u) => u.isOnline).length)} room members`}
-              >
-                <span className="text-xl leading-none">👥</span>
-                <span className="text-base md:text-lg font-bold tabular-nums leading-none">
-                  {Math.max(room.users?.length || 0, enrichedOnlineUsers.filter((u) => u.isOnline).length)}
-                </span>
-              </button>
-              )}
+              {!isDmRoom && (() => {
+                const liveMemberCount = enrichedOnlineUsers.filter((u) => u && u.isOnline).length;
+                return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                      setHasToggledSidebar(true);
+                      setSidebarOpen((prev) => !prev);
+                    }
+                  }}
+                  className="flex items-center justify-center gap-1.5 h-9 px-1 text-gray-700 dark:text-slate-200 hover:text-gray-900 dark:hover:text-white md:hover:text-gray-700 dark:md:hover:text-slate-200 transition font-semibold leading-none flex-shrink-0 md:cursor-default"
+                  title="Room members"
+                  aria-label={`${liveMemberCount} room members`}
+                >
+                  <span className="text-xl leading-none">👥</span>
+                  <span className="text-base md:text-lg font-bold tabular-nums leading-none">
+                    {liveMemberCount}
+                  </span>
+                </button>
+                );
+              })()}
             </div>
           </div>
         </div>

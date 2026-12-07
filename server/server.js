@@ -151,8 +151,21 @@ const connectDB = async () => {
     });
     console.log(`✅ MongoDB Connected: ${conn.connection.host}`);
 
-    // Fix: Drop the old unique googleId index if it exists
     const userModel = require('./models/User');
+    const Room = require('./models/Room');
+
+    // Clear stale live presence left behind by previous server shutdowns/crashes (0 sockets exist at boot)
+    try {
+      await Promise.all([
+        Room.updateMany({ 'users.0': { $exists: true } }, { $set: { users: [] } }),
+        userModel.updateMany({ isOnline: true }, { $set: { isOnline: false } })
+      ]);
+      console.log('🧹 Cleared stale room/user live presence on startup');
+    } catch (cleanupErr) {
+      console.log('ℹ️ Presence cleanup note:', cleanupErr.message);
+    }
+
+    // Fix: Drop the old unique googleId index if it exists
     const collection = userModel.collection;
     
     try {
