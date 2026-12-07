@@ -12,6 +12,7 @@ import {
   splitMessageWithMentions
 } from '../../utils/mentions';
 import { processChatImageFile } from '../../utils/imageUpload';
+import { computeConsecutiveGrouping } from '../../utils/messageGrouping';
 import { formatReplyPreviewData } from '../../utils/replyPreview';
 import {
   MAX_VOICE_DATA_URL_CHARS,
@@ -71,35 +72,6 @@ const setEditableCaretOffset = (el, targetOffset) => {
   range.collapse(false);
   sel.removeAllRanges();
   sel.addRange(range);
-};
-
-const getMessageSenderKey = (msg) => {
-  if (!msg) return '';
-  if (msg.isBot) return `bot:${msg.senderUsername || 'Rivo'}`;
-  if (msg.senderUsername === 'System') return 'system';
-  if (msg.sender?._id) return `user:${String(msg.sender._id)}`;
-  const name = msg.sender?.username || msg.senderUsername || '';
-  return name ? `name:${name}` : '';
-};
-
-const isSameCalendarDay = (a, b) => {
-  if (!a || !b) return true;
-  const da = new Date(a);
-  const db = new Date(b);
-  if (Number.isNaN(da.getTime()) || Number.isNaN(db.getTime())) return true;
-  return (
-    da.getFullYear() === db.getFullYear() &&
-    da.getMonth() === db.getMonth() &&
-    da.getDate() === db.getDate()
-  );
-};
-
-const isSameConsecutiveGroup = (prevMsg, currMsg) => {
-  if (!prevMsg || !currMsg) return false;
-  const prevKey = getMessageSenderKey(prevMsg);
-  const currKey = getMessageSenderKey(currMsg);
-  if (!prevKey || prevKey !== currKey) return false;
-  return isSameCalendarDay(prevMsg.createdAt, currMsg.createdAt);
 };
 
 const ReplyComposerBanner = ({ replyingTo, onCancel }) => {
@@ -540,6 +512,11 @@ const ChatWindow = ({
     });
     return Array.from(names);
   }, [onlineUsers, messages]);
+
+  const messageGroupingFlags = useMemo(
+    () => computeConsecutiveGrouping(messages),
+    [messages]
+  );
 
   const latestOwnMessageId = useMemo(() => {
     const myId = currentUser?._id ? String(currentUser._id) : '';
@@ -1170,8 +1147,10 @@ const ChatWindow = ({
                 </div>
               )}
               {messages.map((msg, idx) => {
-                const prevMsg = idx > 0 ? messages[idx - 1] : null;
-                const nextMsg = idx < messages.length - 1 ? messages[idx + 1] : null;
+                const groupFlags = messageGroupingFlags[idx] || {
+                  groupedWithPrev: false,
+                  groupedWithNext: false
+                };
                 return (
                   <MessageBubble
                     key={msg.clientMsgId || msg._id}
@@ -1182,8 +1161,8 @@ const ChatWindow = ({
                     currentUsername={currentUser?.username}
                     knownMentionNames={knownMentionNames}
                     isLatestOwnMessage={(msg.clientMsgId || msg._id) === latestOwnMessageId}
-                    isGroupedWithPrev={isSameConsecutiveGroup(prevMsg, msg)}
-                    isGroupedWithNext={isSameConsecutiveGroup(msg, nextMsg)}
+                    isGroupedWithPrev={groupFlags.groupedWithPrev}
+                    isGroupedWithNext={groupFlags.groupedWithNext}
                     onReact={onReact}
                     onDelete={onDeleteMessage}
                     onEdit={onStartEditMessage}
