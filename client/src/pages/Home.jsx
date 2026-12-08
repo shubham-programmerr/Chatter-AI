@@ -39,7 +39,8 @@ const Home = () => {
     onFriendshipUpdated,
     onDmActivityUpdated,
     onRoomInviteReceived,
-    onRoomMemberCountUpdated
+    onRoomMemberCountUpdated,
+    onUserPresenceChanged
   } = useSocket();
   const [activeHomeTab, setActiveHomeTab] = useState(() =>
     location.search.includes('tab=friends') || location.state?.openTab === 'friends' ? 'friends' : 'rooms'
@@ -170,11 +171,42 @@ const Home = () => {
         return changed ? next : prev;
       });
     });
+    const offPresence = onUserPresenceChanged((payload) => {
+      const targetUid = payload?.userId ? String(payload.userId) : '';
+      if (!targetUid) return;
+      const nextOnline = Boolean(payload.isOnline);
+      setFriendsData((prev) => {
+        const hasFriend = prev.friends.some((f) => String(f._id) === targetUid);
+        const hasDmPeer = prev.dmThreads.some((t) => String(t.peerUser?._id) === targetUid);
+        if (!hasFriend && !hasDmPeer) return prev;
+        return {
+          ...prev,
+          friends: prev.friends.map((f) =>
+            String(f._id) === targetUid
+              ? { ...f, isOnline: nextOnline, ...(payload.lastSeen ? { lastSeen: payload.lastSeen } : {}) }
+              : f
+          ),
+          dmThreads: prev.dmThreads.map((t) =>
+            String(t.peerUser?._id) === targetUid
+              ? {
+                  ...t,
+                  peerUser: {
+                    ...t.peerUser,
+                    isOnline: nextOnline,
+                    ...(payload.lastSeen ? { lastSeen: payload.lastSeen } : {})
+                  }
+                }
+              : t
+          )
+        };
+      });
+    });
     return () => {
       offFriend?.();
       offDm?.();
       offInvite?.();
       offMemberCount?.();
+      offPresence?.();
     };
   }, [
     token,
@@ -183,6 +215,7 @@ const Home = () => {
     onDmActivityUpdated,
     onRoomInviteReceived,
     onRoomMemberCountUpdated,
+    onUserPresenceChanged,
     fetchFriendsOverview
   ]);
 

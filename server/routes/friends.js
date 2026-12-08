@@ -19,7 +19,7 @@ const {
   emitFriendshipUpdate
 } = require('../utils/friendship');
 
-const SUMMARY_FIELDS = 'username profilePicture isOnline isAdmin';
+const SUMMARY_FIELDS = 'username profilePicture isOnline isAdmin lastSeen updatedAt';
 
 const formatLastMessagePreview = (msg) => {
   if (!msg) return null;

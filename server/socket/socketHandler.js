@@ -57,6 +57,23 @@ const socketHandler = (io) => {
     return cacheSocketUser(socket, fresh);
   };
 
+  const syncUserPresenceState = async (userId, isOnline) => {
+    if (!userId) return null;
+    const uid = userId.toString();
+    const lastSeen = new Date();
+    if (typeof User.updateOne === 'function') {
+      await User.updateOne({ _id: uid }, { isOnline: Boolean(isOnline), lastSeen }).catch(() => {});
+    }
+    if (typeof io?.emit === 'function') {
+      io.emit('userPresenceChanged', {
+        userId: uid,
+        isOnline: Boolean(isOnline),
+        lastSeen: lastSeen.toISOString()
+      });
+    }
+    return lastSeen;
+  };
+
   const leaveSocketFromRoom = async ({ socket, roomId, userId, messageText }) => {
     if (!roomId || !userId) return;
     const rid = roomId.toString();
@@ -90,7 +107,7 @@ const socketHandler = (io) => {
     const rejoinedDuringPull = await hasActiveUserSocket(io, uid, rid);
     if (rejoinedDuringPull) {
       const [, restoredRoom] = await Promise.all([
-        User.updateOne({ _id: uid, isOnline: { $ne: true } }, { isOnline: true }),
+        syncUserPresenceState(uid, true),
         Room.findByIdAndUpdate(
           rid,
           { $addToSet: { users: uid } },
@@ -112,7 +129,7 @@ const socketHandler = (io) => {
 
     const stillOnlineElsewhere = await hasActiveUserSocket(io, uid, null, socket.id);
     if (!stillOnlineElsewhere) {
-      await User.updateOne({ _id: uid, isOnline: true }, { isOnline: false });
+      await syncUserPresenceState(uid, false);
     }
 
     io.to(rid).emit('userStoppedTyping', { roomId: rid, userId: uid });
@@ -144,7 +161,7 @@ const socketHandler = (io) => {
     socket.data.roomId = rid;
 
     const [, updatedRoom] = await Promise.all([
-      User.updateOne({ _id: uid, isOnline: { $ne: true } }, { isOnline: true }),
+      syncUserPresenceState(uid, true),
       Room.findByIdAndUpdate(
         rid,
         { $addToSet: { users: uid } },
@@ -216,11 +233,18 @@ const socketHandler = (io) => {
       isIPBannedFast(connectedIP),
       User.findById(socket.data.authenticatedUserId).select('username avatar profilePicture isAdmin isOnline').lean()
     ])
-      .then(([bannedIP, connectedUser]) => {
+      .then(async ([bannedIP, connectedUser]) => {
         cacheSocketUser(socket, connectedUser);
         if (bannedIP && !connectedUser?.isAdmin) {
           console.warn(`🚫 SOCKET: Banned IP detected on connect: ${connectedIP} (Reason: ${bannedIP.reason})`);
           disconnectBannedSocket(socket);
+          return;
+        }
+        if (connectedUser && !connectedUser.isAdmin) {
+          await syncUserPresenceState(connectedUser._id, true);
+          if (socket.data.userCache) {
+            socket.data.userCache.isOnline = true;
+          }
         }
       })
       .catch((err) => {
@@ -312,7 +336,7 @@ const socketHandler = (io) => {
 
         // Update user to online and add to room's users array in parallel
         const [, room] = await Promise.all([
-          User.updateOne({ _id: userId, isOnline: { $ne: true } }, { isOnline: true }),
+          syncUserPresenceState(userId, true),
           Room.findByIdAndUpdate(
             roomId,
             { $addToSet: { users: userId } },
@@ -792,7 +816,7 @@ const socketHandler = (io) => {
         } else if (userId) {
           const stillOnlineElsewhere = await hasActiveUserSocket(io, userId, null, socket.id);
           if (!stillOnlineElsewhere) {
-            await User.updateOne({ _id: userId, isOnline: true }, { isOnline: false });
+            await syncUserPresenceState(userId, false);
           }
         }
       } catch (error) {

@@ -48,13 +48,29 @@ const resolveEntityProfile = (entity, userDPs, userNames = {}) => {
   };
 };
 
+const formatLastSeenLabel = (lastSeenValue, nowMs = Date.now()) => {
+  if (!lastSeenValue) return '⚫ Offline';
+  const ts = new Date(lastSeenValue).getTime();
+  if (!Number.isFinite(ts) || ts <= 0) return '⚫ Offline';
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return '⚫ Last seen just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `⚫ Last seen ${diffMin}m ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `⚫ Last seen ${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return '⚫ Last seen yesterday';
+  if (diffDays < 7) return `⚫ Last seen ${diffDays}d ago`;
+  return `⚫ Last seen ${new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+};
+
 const ChatRoom = () => {
   const { roomId } = useParams();
   const { user, token } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, onRoomInviteReceived, onRoomInviteUpdated, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onUserPresenceChanged, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, onRoomInviteReceived, onRoomInviteUpdated, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -73,7 +89,6 @@ const ChatRoom = () => {
   useEffect(() => {
     setReplyingTo(null);
     setEditingMessage(null);
-    setConfirmUnfriendDm(false);
     setShowInviteModal(false);
     setFriendError('');
     setBotError('');
@@ -94,7 +109,7 @@ const ChatRoom = () => {
   const [friendStatuses, setFriendStatuses] = useState({});
   const [busyFriendId, setBusyFriendId] = useState('');
   const [friendError, setFriendError] = useState('');
-  const [confirmUnfriendDm, setConfirmUnfriendDm] = useState(false);
+  const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [roomInviteNotice, setRoomInviteNotice] = useState(null);
   const mentionNonceRef = useRef(0);
@@ -692,6 +707,43 @@ const ChatRoom = () => {
   }, [token, roomId, room?.isDM, onFriendshipUpdated, onDmFriendshipStatusChanged, fetchRoomFriendStatuses, fetchData]);
 
   useEffect(() => {
+    if (!room?.isDM) return undefined;
+    const offPresence = onUserPresenceChanged((payload) => {
+      const targetUid = payload?.userId ? String(payload.userId) : '';
+      if (!targetUid) return;
+      setRoom((prev) => {
+        if (!prev?.dmMeta) return prev;
+        const peerMatches = prev.dmMeta.peerUser?._id && String(prev.dmMeta.peerUser._id) === targetUid;
+        const partMatches =
+          Array.isArray(prev.dmMeta.participants) &&
+          prev.dmMeta.participants.some((p) => p && String(p._id) === targetUid);
+        if (!peerMatches && !partMatches) return prev;
+
+        const patchUser = (u) =>
+          u && String(u._id) === targetUid
+            ? {
+                ...u,
+                isOnline: Boolean(payload.isOnline),
+                ...(payload.lastSeen ? { lastSeen: payload.lastSeen } : {})
+              }
+            : u;
+
+        return {
+          ...prev,
+          dmMeta: {
+            ...prev.dmMeta,
+            peerUser: patchUser(prev.dmMeta.peerUser),
+            participants: Array.isArray(prev.dmMeta.participants)
+              ? prev.dmMeta.participants.map(patchUser)
+              : prev.dmMeta.participants
+          }
+        };
+      });
+    });
+    return offPresence;
+  }, [room?.isDM, onUserPresenceChanged]);
+
+  useEffect(() => {
     if (!token) return undefined;
     const offInvite = onRoomInviteReceived((payload) => {
       if (!payload?.roomId || !payload?.dmRoomId) return;
@@ -861,31 +913,6 @@ const ChatRoom = () => {
     },
     [token, navigate]
   );
-
-  const handleUnfriendFromDm = useCallback(async () => {
-    const peerId = room?.dmMeta?.peerUser?._id;
-    if (!peerId || !token) return;
-    setBusyFriendId(String(peerId));
-    setFriendError('');
-    try {
-      await axios.delete(`${API_URL}/friends/${peerId}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setConfirmUnfriendDm(false);
-      setRoom((prev) =>
-        prev?.dmMeta
-          ? {
-              ...prev,
-              dmMeta: { ...prev.dmMeta, areFriends: false, canSend: false, isReadOnly: true }
-            }
-          : prev
-      );
-    } catch (err) {
-      setFriendError(err.response?.data?.error || 'Failed to unfriend user');
-    } finally {
-      setBusyFriendId('');
-    }
-  }, [room?.dmMeta?.peerUser?._id, token]);
 
   // Listen for real-time read receipts ("Seen by")
   useEffect(() => {
@@ -1353,6 +1380,22 @@ const ChatRoom = () => {
     ];
   }, [room?.users, room?._id, roomId, isConnected, isStealthSession, user, userDPs, userNames]);
 
+  const dmPeerIsOnline = Boolean(
+    isDmRoom &&
+      dmPeerUser &&
+      (enrichedOnlineUsers.some((u) => dmPeerUser._id && String(u._id) === String(dmPeerUser._id) && u.isOnline) ||
+        dmPeerUser.isOnline)
+  );
+
+  useEffect(() => {
+    if (!isDmRoom || dmPeerIsOnline || !dmPeerUser?.lastSeen) return undefined;
+    setPresenceNowMs(Date.now());
+    const timer = setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [isDmRoom, dmPeerIsOnline, dmPeerUser?.lastSeen]);
+
   if (loading) {
     return (
       <div className="min-h-dvh-screen flex items-center justify-center bg-gray-100 dark:bg-slate-950">
@@ -1410,7 +1453,8 @@ const ChatRoom = () => {
         height: viewport.height ? `${viewport.height}px` : '100dvh'
       }}
     >
-      {/* Sidebar - Overlay within chat viewport on mobile, flex column on desktop */}
+      {/* Sidebar - Overlay within chat viewport on mobile, flex column on desktop (hidden in 1v1 DM) */}
+      {!isDmRoom && (
       <div
         className={`w-72 flex flex-col overflow-hidden border-r border-gray-200 dark:border-slate-800 ${
           hasToggledSidebar ? 'transition-[transform,opacity,visibility] duration-200 ease-out' : ''
@@ -1429,7 +1473,7 @@ const ChatRoom = () => {
               <div>
                 <h2 className="text-base md:text-lg font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate max-w-[170px]">{branding.appTitle}</h2>
                 <p className="text-xs text-gray-500 dark:text-slate-400 hidden md:block">
-                  {isDmRoom ? '1v1 Direct Message' : room.isPersonal ? 'Personal Space' : 'Chat'}
+                  {room.isPersonal ? 'Personal Space' : 'Chat'}
                 </p>
               </div>
             </div>
@@ -1484,9 +1528,10 @@ const ChatRoom = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* Overlay on mobile when sidebar is open */}
-      {sidebarOpen && (
+      {!isDmRoom && sidebarOpen && (
         <div
           className="absolute inset-0 bg-black/50 md:hidden z-20"
           onClick={() => {
@@ -1504,6 +1549,7 @@ const ChatRoom = () => {
           <div className="bg-white dark:bg-slate-900 shadow-sm px-3 md:px-6 py-1.5 md:py-3 border-b border-gray-200 dark:border-slate-800 flex-shrink-0 z-10 touch-none">
           <div className="flex items-center justify-between gap-2 md:gap-4">
             {/* Mobile menu button */}
+            {!isDmRoom && (
             <button
               onClick={() => {
                 setHasToggledSidebar(true);
@@ -1514,6 +1560,7 @@ const ChatRoom = () => {
             >
               ☰
             </button>
+            )}
 
             <div
               className="flex-1 min-w-0 select-none"
@@ -1554,14 +1601,20 @@ const ChatRoom = () => {
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-gray-500 dark:text-slate-400 truncate">
+                    <p
+                      className={`text-xs truncate ${
+                        !dmMeta?.isModeratorView && !isDmReadOnly && dmPeerIsOnline
+                          ? 'text-green-600 dark:text-green-400 font-medium'
+                          : 'text-gray-500 dark:text-slate-400'
+                      }`}
+                    >
                       {dmMeta?.isModeratorView
-                        ? '🛡️ Admin moderation view (Rivo AI disabled)'
+                        ? '🛡️ Admin moderation view'
                         : isDmReadOnly
                         ? 'Not friends — past messages remain visible'
-                        : enrichedOnlineUsers.some((u) => dmPeerUser?._id && String(u._id) === String(dmPeerUser._id) && u.isOnline) || dmPeerUser?.isOnline
-                        ? '● Online • Rivo AI off'
-                        : '⚫ Offline • Rivo AI off'}
+                        : dmPeerIsOnline
+                        ? '● Online'
+                        : formatLastSeenLabel(dmPeerUser?.lastSeen, presenceNowMs)}
                     </p>
                   </div>
                 </div>
@@ -1592,36 +1645,8 @@ const ChatRoom = () => {
             </div>
 
             <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0">
-              <ThemeToggleButton className="w-9 h-9 md:w-auto md:px-2.5 flex-shrink-0" />
-              {isDmRoom && dmMeta?.areFriends && !dmMeta?.isModeratorView && (
-                confirmUnfriendDm ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={Boolean(busyFriendId)}
-                      onClick={handleUnfriendFromDm}
-                      className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition disabled:opacity-50"
-                    >
-                      Confirm Unfriend
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmUnfriendDm(false)}
-                      className="px-2 py-1.5 rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300 text-xs font-semibold transition"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmUnfriendDm(true)}
-                    className="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/60 text-gray-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 border border-gray-200 dark:border-slate-700 text-xs font-semibold transition flex-shrink-0"
-                    title={`Unfriend @${dmPeerUser?.username || 'user'}`}
-                  >
-                    Unfriend
-                  </button>
-                )
+              {!isDmRoom && (
+                <ThemeToggleButton className="w-9 h-9 md:w-auto md:px-2.5 flex-shrink-0" />
               )}
               {canManageRoom && (
                 <>
@@ -1727,7 +1752,7 @@ const ChatRoom = () => {
               isReadOnly={isDmReadOnly}
               readOnlyBanner={
                 dmMeta?.isModeratorView
-                  ? 'Admin moderation view (read-only). Rivo AI is disabled in 1v1 DMs.'
+                  ? 'Admin moderation view (read-only).'
                   : dmPeerUser?.username
                   ? `You and @${dmPeerUser.username} are no longer friends — this DM is read-only. Re-add them from a shared room to message again.`
                   : 'You are no longer friends — this 1v1 DM is read-only.'

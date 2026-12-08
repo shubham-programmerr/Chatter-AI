@@ -158,7 +158,7 @@ const connectDB = async () => {
     try {
       await Promise.all([
         Room.updateMany({ 'users.0': { $exists: true } }, { $set: { users: [] } }),
-        userModel.updateMany({ isOnline: true }, { $set: { isOnline: false } })
+        userModel.updateMany({ isOnline: true }, { $set: { isOnline: false, lastSeen: new Date() } })
       ]);
       console.log('🧹 Cleared stale room/user live presence on startup');
     } catch (cleanupErr) {
