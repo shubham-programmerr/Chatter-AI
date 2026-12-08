@@ -15,16 +15,42 @@ const getOrCreateAudioContext = () => {
 };
 
 /**
+ * Release active Web Audio focus once ringing/ringback stops so WebRTC call routing is unaffected.
+ */
+const suspendSharedToneCtx = () => {
+  if (sharedToneCtx && sharedToneCtx.state === 'running' && typeof sharedToneCtx.suspend === 'function') {
+    sharedToneCtx.suspend().catch(() => {});
+  }
+};
+
+const stopToneNodes = (activeNodes) => {
+  activeNodes.forEach(({ osc, gain }) => {
+    try {
+      osc.stop();
+      osc.disconnect();
+      gain.disconnect();
+    } catch {
+      // Ignore already-stopped oscillator
+    }
+  });
+  activeNodes.clear();
+};
+
+/**
  * Unlock Web Audio and an optional <audio> element during a direct user gesture.
  */
-export const unlockCallAudioPlayback = async (audioElement = null) => {
-  try {
-    const ctx = getOrCreateAudioContext();
-    if (ctx && ctx.state === 'suspended') {
-      await ctx.resume();
+export const unlockCallAudioPlayback = async (audioElement = null, { unlockTone = true } = {}) => {
+  if (unlockTone) {
+    try {
+      const ctx = getOrCreateAudioContext();
+      if (ctx && ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+    } catch {
+      // Ignore restricted autoplay errors before user gesture
     }
-  } catch {
-    // Ignore restricted autoplay errors before user gesture
+  } else {
+    suspendSharedToneCtx();
   }
 
   if (audioElement && typeof audioElement.play === 'function') {
@@ -81,16 +107,7 @@ export const startIncomingRingtone = () => {
       window.removeEventListener('pointerdown', resumeOnGesture);
       window.removeEventListener('keydown', resumeOnGesture);
     }
-    activeNodes.forEach(({ osc, gain }) => {
-      try {
-        osc.stop();
-        osc.disconnect();
-        gain.disconnect();
-      } catch {
-        // Ignore already-stopped oscillator
-      }
-    });
-    activeNodes.clear();
+    stopToneNodes(activeNodes);
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(0);
@@ -98,6 +115,7 @@ export const startIncomingRingtone = () => {
     } catch {
       // Ignore vibration API error
     }
+    suspendSharedToneCtx();
   };
 
   const triggerCycle = async () => {
@@ -151,6 +169,7 @@ export const startIncomingRingtone = () => {
 export const startOutgoingRingback = () => {
   let stopped = false;
   let timer = null;
+  const activeNodes = new Set();
 
   const triggerCycle = async () => {
     if (stopped) return;
@@ -164,19 +183,28 @@ export const startOutgoingRingback = () => {
       }
     }
     if (stopped || ctx.state !== 'running') return;
-    playToneBurst(ctx, { freqA: 440, freqB: 440, durationSec: 0.45, gainPeak: 0.035, delaySec: 0 });
-    playToneBurst(ctx, { freqA: 480, freqB: 480, durationSec: 0.45, gainPeak: 0.025, delaySec: 0 });
+    const low = playToneBurst(ctx, { freqA: 440, freqB: 440, durationSec: 0.45, gainPeak: 0.035, delaySec: 0 });
+    const high = playToneBurst(ctx, { freqA: 480, freqB: 480, durationSec: 0.45, gainPeak: 0.025, delaySec: 0 });
+    activeNodes.add(low);
+    activeNodes.add(high);
+    setTimeout(() => {
+      activeNodes.delete(low);
+      activeNodes.delete(high);
+    }, 600);
   };
 
   triggerCycle();
   timer = setInterval(triggerCycle, 3000);
 
   return () => {
+    if (stopped) return;
     stopped = true;
     if (timer) {
       clearInterval(timer);
       timer = null;
     }
+    stopToneNodes(activeNodes);
+    suspendSharedToneCtx();
   };
 };
 

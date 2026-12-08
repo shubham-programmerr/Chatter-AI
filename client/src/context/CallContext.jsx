@@ -62,11 +62,53 @@ const getMicErrorMessage = (err) => {
   return err?.message || 'Could not access microphone for voice call.';
 };
 
+const supportsElementSetSinkId = () => {
+  if (typeof window === 'undefined' || typeof HTMLMediaElement === 'undefined') return false;
+  return typeof HTMLMediaElement.prototype?.setSinkId === 'function';
+};
+
+const classifyAudioOutputs = (devices = []) => {
+  const outputs = (devices || []).filter((d) => d && d.kind === 'audiooutput' && d.deviceId);
+  const physicalOutputs = outputs.filter(
+    (d) => d.deviceId !== 'default' && d.deviceId !== 'communications'
+  );
+  const speakerDev = outputs.find((d) => /speaker|loud/i.test(d.label || ''));
+  const earpieceDev = outputs.find((d) => /earpiece|handset|receiver|phone/i.test(d.label || ''));
+  const headsetDev = outputs.find((d) =>
+    /headphone|headset|bluetooth|earphone|airpods|buds/i.test(d.label || '')
+  );
+  const physicalGroups = new Set(
+    physicalOutputs.map((d) => d.groupId || d.deviceId).filter(Boolean)
+  );
+  const hasMultipleSinks =
+    physicalOutputs.length > 1 ||
+    physicalGroups.size > 1 ||
+    Boolean(earpieceDev || headsetDev);
+
+  return {
+    outputs,
+    physicalOutputs,
+    speakerDev,
+    earpieceDev,
+    headsetDev,
+    hasMultipleSinks
+  };
+};
+
+const getUnsupportedAudioNotice = () => {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) {
+    return 'Mobile browsers cannot switch to the phone earpiece — use earphones/Bluetooth or a native app wrapper.';
+  }
+  return 'No separate earpiece or headset output detected — connect earphones/Bluetooth or change output in your device settings.';
+};
+
 const DEFAULT_CALL_CONTEXT = {
   callState: IDLE_CALL_STATE,
   elapsedSec: 0,
   isMuted: false,
-  isSpeakerOn: false,
+  isSpeakerOn: true,
+  canSwitchAudioOutput: false,
   peerMuted: false,
   isAudioBlocked: false,
   callNotice: '',
@@ -93,13 +135,15 @@ export const CallProvider = ({ children }) => {
   const [callState, setCallState] = useState(IDLE_CALL_STATE);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
-  const [isSpeakerOn, setIsSpeakerOn] = useState(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState(true);
+  const [canSwitchAudioOutput, setCanSwitchAudioOutput] = useState(false);
   const [peerMuted, setPeerMuted] = useState(false);
   const [isAudioBlocked, setIsAudioBlocked] = useState(false);
   const [callNotice, setCallNotice] = useState('');
 
   const callStateRef = useRef(IDLE_CALL_STATE);
-  const isSpeakerOnRef = useRef(false);
+  const isSpeakerOnRef = useRef(true);
+  const hasExplicitAudioChoiceRef = useRef(false);
   const socketRef = useRef(socket);
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
@@ -290,45 +334,93 @@ export const CallProvider = ({ children }) => {
 
     setElapsedSec(0);
     setIsMuted(false);
-    isSpeakerOnRef.current = false;
-    setIsSpeakerOn(false);
+    isSpeakerOnRef.current = true;
+    hasExplicitAudioChoiceRef.current = false;
+    setIsSpeakerOn(true);
     setPeerMuted(false);
     setIsAudioBlocked(false);
     updateCallState(IDLE_CALL_STATE);
   }, [stopActiveTone, updateCallState, uploadRecordedAudio]);
 
+  const detectAudioOutputSupport = useCallback(async () => {
+    const audioEl = remoteAudioRef.current;
+    const hasSetSinkId = audioEl
+      ? typeof audioEl.setSinkId === 'function'
+      : supportsElementSetSinkId();
+    const hasSelectOutput =
+      typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.selectAudioOutput === 'function';
+
+    if (!hasSetSinkId) {
+      setCanSwitchAudioOutput(false);
+      return false;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const { hasMultipleSinks } = classifyAudioOutputs(devices);
+        const supported = hasMultipleSinks || hasSelectOutput;
+        setCanSwitchAudioOutput(supported);
+        return supported;
+      } catch {
+        // Fallback to prompt-selection availability below
+      }
+    }
+
+    setCanSwitchAudioOutput(hasSelectOutput);
+    return hasSelectOutput;
+  }, []);
+
   const applyAudioOutputSink = useCallback(async (audioEl, preferSpeaker) => {
     if (!audioEl || typeof audioEl.setSinkId !== 'function') {
+      setCanSwitchAudioOutput(false);
       return { routed: false, reason: 'unsupported' };
     }
     try {
-      let targetSinkId = '';
-      let matchedHardware = false;
       if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
         const devices = await navigator.mediaDevices.enumerateDevices();
-        const outputs = (devices || []).filter((d) => d && d.kind === 'audiooutput' && d.deviceId);
-        const speakerDev = outputs.find((d) => /speaker|loud/i.test(d.label || ''));
-        const phoneDev =
-          outputs.find((d) => /earpiece|handset|receiver|phone/i.test(d.label || '')) ||
-          (speakerDev ? outputs.find((d) => d.deviceId === 'default' && d.deviceId !== speakerDev.deviceId) : null) ||
-          outputs.find((d) => d.deviceId === 'default');
+        const {
+          outputs,
+          physicalOutputs,
+          speakerDev,
+          earpieceDev,
+          headsetDev,
+          hasMultipleSinks
+        } = classifyAudioOutputs(devices);
+        const hasSelectOutput = typeof navigator.mediaDevices?.selectAudioOutput === 'function';
+        setCanSwitchAudioOutput(hasMultipleSinks || hasSelectOutput);
 
-        if (preferSpeaker && speakerDev) {
-          targetSinkId = speakerDev.deviceId;
-          matchedHardware = true;
-        } else if (!preferSpeaker && phoneDev) {
-          targetSinkId = phoneDev.deviceId;
-          matchedHardware = Boolean(speakerDev || /earpiece|handset|receiver|phone/i.test(phoneDev.label || ''));
-        } else if (outputs.length > 1) {
-          const nonDefault = outputs.find((d) => d.deviceId !== 'default' && d.deviceId !== 'communications');
-          targetSinkId = preferSpeaker && nonDefault ? nonDefault.deviceId : 'default';
-          matchedHardware = Boolean(nonDefault);
+        if (!hasMultipleSinks) {
+          return { routed: false, reason: 'single_sink' };
         }
-      }
 
-      if (targetSinkId) {
-        await audioEl.setSinkId(targetSinkId);
-        return { routed: matchedHardware, sinkId: targetSinkId };
+        let targetSinkId = '';
+        if (preferSpeaker) {
+          if (speakerDev) {
+            targetSinkId = speakerDev.deviceId;
+          } else {
+            const nonHeadset =
+              physicalOutputs.find(
+                (d) => d.deviceId !== earpieceDev?.deviceId && d.deviceId !== headsetDev?.deviceId
+              ) || outputs.find((d) => d.deviceId === 'default');
+            targetSinkId = nonHeadset?.deviceId || '';
+          }
+        } else {
+          const phoneDev =
+            earpieceDev ||
+            headsetDev ||
+            (speakerDev
+              ? physicalOutputs.find((d) => d.deviceId !== speakerDev.deviceId) ||
+                outputs.find((d) => d.deviceId === 'default' && d.deviceId !== speakerDev.deviceId)
+              : null) ||
+            physicalOutputs.find((d) => d.deviceId !== 'default');
+          targetSinkId = phoneDev?.deviceId || '';
+        }
+
+        if (targetSinkId) {
+          await audioEl.setSinkId(targetSinkId);
+          return { routed: true, sinkId: targetSinkId };
+        }
       }
       return { routed: false, reason: 'single_sink' };
     } catch (err) {
@@ -347,7 +439,7 @@ export const CallProvider = ({ children }) => {
       throw new Error('Voice calls are not supported in this browser or require HTTPS.');
     }
 
-    return navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -355,7 +447,9 @@ export const CallProvider = ({ children }) => {
       },
       video: false
     });
-  }, []);
+    detectAudioOutputSupport().catch(() => {});
+    return stream;
+  }, [detectAudioOutputSupport]);
 
   const attachRemoteStream = useCallback((stream) => {
     remoteStreamRef.current = stream;
@@ -364,30 +458,38 @@ export const CallProvider = ({ children }) => {
 
     audioEl.srcObject = stream;
     audioEl.muted = false;
-    applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
+    if (hasExplicitAudioChoiceRef.current || !isSpeakerOnRef.current) {
+      applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
+    } else {
+      detectAudioOutputSupport().catch(() => {});
+    }
     const playPromise = audioEl.play();
     if (playPromise && typeof playPromise.then === 'function') {
       playPromise
         .then(() => setIsAudioBlocked(false))
         .catch(() => setIsAudioBlocked(true));
     }
-  }, [applyAudioOutputSink]);
+  }, [applyAudioOutputSink, detectAudioOutputSupport]);
 
   const retryRemoteAudioPlayback = useCallback(async () => {
-    await unlockCallAudioPlayback(remoteAudioRef.current);
+    await unlockCallAudioPlayback(remoteAudioRef.current, { unlockTone: false });
     const audioEl = remoteAudioRef.current;
     if (audioEl && remoteStreamRef.current) {
       try {
         audioEl.srcObject = remoteStreamRef.current;
         audioEl.muted = false;
-        await applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
+        if (hasExplicitAudioChoiceRef.current || !isSpeakerOnRef.current) {
+          await applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
+        } else {
+          detectAudioOutputSupport().catch(() => {});
+        }
         await audioEl.play();
         setIsAudioBlocked(false);
       } catch {
         setIsAudioBlocked(true);
       }
     }
-  }, [applyAudioOutputSink]);
+  }, [applyAudioOutputSink, detectAudioOutputSupport]);
 
   const setupPeerConnection = useCallback(
     ({ callId, localStream }) => {
@@ -549,7 +651,7 @@ export const CallProvider = ({ children }) => {
     const { callId, dmRoomId, peer } = active;
     stopActiveTone();
     dismissNotice();
-    await unlockCallAudioPlayback(remoteAudioRef.current);
+    await unlockCallAudioPlayback(remoteAudioRef.current, { unlockTone: false });
     await unlockCallMixAudioContext();
 
     let micStream;
@@ -627,19 +729,63 @@ export const CallProvider = ({ children }) => {
 
   const toggleSpeaker = useCallback(async () => {
     const nextSpeaker = !isSpeakerOnRef.current;
-    isSpeakerOnRef.current = nextSpeaker;
-    setIsSpeakerOn(nextSpeaker);
-
     const audioEl = remoteAudioRef.current;
-    if (!audioEl) return;
+
+    if (!audioEl || typeof audioEl.setSinkId !== 'function') {
+      isSpeakerOnRef.current = true;
+      setIsSpeakerOn(true);
+      setCanSwitchAudioOutput(false);
+      showNotice(getUnsupportedAudioNotice());
+      return;
+    }
 
     const result = await applyAudioOutputSink(audioEl, nextSpeaker);
-    if (!result?.routed && (result?.reason === 'unsupported' || result?.reason === 'single_sink')) {
-      showNotice(
-        nextSpeaker
-          ? 'Speaker selected (use your device audio menu if browser keeps earpiece).'
-          : 'Phone earpiece selected (use your device audio menu if browser keeps speaker).'
-      );
+    if (result?.routed) {
+      hasExplicitAudioChoiceRef.current = true;
+      isSpeakerOnRef.current = nextSpeaker;
+      setIsSpeakerOn(nextSpeaker);
+      return;
+    }
+
+    if (
+      (result?.reason === 'single_sink' || result?.reason === 'unsupported') &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.selectAudioOutput === 'function'
+    ) {
+      try {
+        const picked = await navigator.mediaDevices.selectAudioOutput();
+        if (picked?.deviceId) {
+          await audioEl.setSinkId(picked.deviceId);
+          hasExplicitAudioChoiceRef.current = true;
+          isSpeakerOnRef.current = nextSpeaker;
+          setIsSpeakerOn(nextSpeaker);
+          return;
+        }
+      } catch (err) {
+        if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    if (nextSpeaker) {
+      try {
+        await audioEl.setSinkId('');
+      } catch {
+        // Ignore reset error
+      }
+      hasExplicitAudioChoiceRef.current = false;
+      isSpeakerOnRef.current = true;
+      setIsSpeakerOn(true);
+      return;
+    }
+
+    isSpeakerOnRef.current = true;
+    setIsSpeakerOn(true);
+    if (result?.reason === 'unsupported' || result?.reason === 'single_sink') {
+      showNotice(getUnsupportedAudioNotice());
+    } else {
+      showNotice('Unable to switch audio output in this browser.');
     }
   }, [applyAudioOutputSink, showNotice]);
 
@@ -819,6 +965,21 @@ export const CallProvider = ({ children }) => {
     }
   }, [isAuthenticated, cleanupCallResources]);
 
+  // Track available audio output sinks and react to headset/Bluetooth changes
+  useEffect(() => {
+    detectAudioOutputSupport().catch(() => {});
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+    if (!mediaDevices || typeof mediaDevices.addEventListener !== 'function') return undefined;
+
+    const handleDeviceChange = () => {
+      detectAudioOutputSupport().catch(() => {});
+    };
+    mediaDevices.addEventListener('devicechange', handleDeviceChange);
+    return () => {
+      mediaDevices.removeEventListener('devicechange', handleDeviceChange);
+    };
+  }, [detectAudioOutputSupport]);
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
@@ -833,6 +994,7 @@ export const CallProvider = ({ children }) => {
       elapsedSec,
       isMuted,
       isSpeakerOn,
+      canSwitchAudioOutput,
       peerMuted,
       isAudioBlocked,
       callNotice,
@@ -851,6 +1013,7 @@ export const CallProvider = ({ children }) => {
       elapsedSec,
       isMuted,
       isSpeakerOn,
+      canSwitchAudioOutput,
       peerMuted,
       isAudioBlocked,
       callNotice,

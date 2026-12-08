@@ -22,6 +22,7 @@ const CallOverlay = () => {
     elapsedSec,
     isMuted,
     isSpeakerOn,
+    canSwitchAudioOutput,
     peerMuted,
     isAudioBlocked,
     callNotice,
@@ -195,12 +196,26 @@ const CallOverlay = () => {
                 type="button"
                 onClick={toggleSpeaker}
                 aria-pressed={Boolean(isSpeakerOn)}
-                aria-label={isSpeakerOn ? 'Switch audio to phone earpiece' : 'Switch audio to speaker'}
-                title={isSpeakerOn ? 'Speaker on (tap for phone earpiece)' : 'Phone earpiece (tap for speaker)'}
+                aria-label={
+                  !canSwitchAudioOutput && isSpeakerOn
+                    ? 'Speaker active; tap for browser audio routing info'
+                    : isSpeakerOn
+                      ? 'Switch audio to phone earpiece or headset'
+                      : 'Switch audio to speaker'
+                }
+                title={
+                  !canSwitchAudioOutput && isSpeakerOn
+                    ? 'Speaker active (mobile browsers cannot switch to earpiece — use earphones/Bluetooth)'
+                    : isSpeakerOn
+                      ? 'Speaker on (tap for phone earpiece or headset)'
+                      : 'Phone earpiece or headset (tap for speaker)'
+                }
                 className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1 ${
-                  isSpeakerOn
-                    ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200 hover:bg-emerald-500/35'
-                    : 'bg-slate-700 hover:bg-slate-600 text-white'
+                  !canSwitchAudioOutput && isSpeakerOn
+                    ? 'bg-slate-700/85 border border-slate-600 text-slate-200 hover:bg-slate-700'
+                    : isSpeakerOn
+                      ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200 hover:bg-emerald-500/35'
+                      : 'bg-slate-700 hover:bg-slate-600 text-white'
                 }`}
               >
                 <span aria-hidden="true">{isSpeakerOn ? '🔊' : '📱'}</span>
