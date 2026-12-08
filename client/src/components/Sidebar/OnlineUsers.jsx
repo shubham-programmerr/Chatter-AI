@@ -11,7 +11,11 @@ const OnlineUsers = ({
   busyFriendId = '',
   onSendFriendRequest,
   onAcceptFriendRequest,
-  onOpenDm
+  onOpenDm,
+  canKickMembers = false,
+  roomOwnerId = '',
+  busyKickUserId = '',
+  onKickUser
 }) => {
   const onlineUsers = users.filter((user) => user.isOnline);
 
@@ -115,6 +119,18 @@ const OnlineUsers = ({
                     aria-label={`Mention @${user.username}`}
                   >
                     @
+                  </button>
+                )}
+                {canKickMembers && !isSelf && onKickUser && uid !== String(roomOwnerId || '') && (
+                  <button
+                    type="button"
+                    disabled={busyKickUserId === uid}
+                    onClick={() => onKickUser(user)}
+                    className="px-2 py-1 rounded-md bg-red-50 dark:bg-red-950/70 hover:bg-red-100 dark:hover:bg-red-900/70 text-red-600 dark:text-red-300 text-xs font-bold transition flex-shrink-0 disabled:opacity-50"
+                    title={`Kick @${user.username} for 6 hours`}
+                    aria-label={`Kick ${user.username} from room`}
+                  >
+                    🚫
                   </button>
                 )}
                 <div className="w-2.5 h-2.5 rounded-full bg-green-500 flex-shrink-0 animate-pulse"></div>

@@ -31,6 +31,31 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [savedPassword, setSavedPassword] = useState('');
   const [showSavedPassword, setShowSavedPassword] = useState(false);
+  const [unkickingUserId, setUnkickingUserId] = useState('');
+
+  const activeKickedUsers = Array.isArray(room?.kickedUsers)
+    ? room.kickedUsers.filter((k) => k && k.expiresAt && new Date(k.expiresAt).getTime() > Date.now())
+    : [];
+
+  const handleUnkickUser = async (targetUserId) => {
+    if (!targetUserId) return;
+    setUnkickingUserId(String(targetUserId));
+    setError('');
+    try {
+      const res = await axios.delete(`${API_URL}/rooms/${room._id}/kick/${targetUserId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      onUpdate({
+        ...room,
+        kickedUsers: res.data?.kickedUsers || []
+      });
+      setSuccess('✅ Member kick lifted early.');
+    } catch (err) {
+      setError(`❌ ${err.response?.data?.error || 'Failed to lift room kick'}`);
+    } finally {
+      setUnkickingUserId('');
+    }
+  };
 
   // Load password from localStorage when component mounts or room changes
   useEffect(() => {
@@ -419,6 +444,46 @@ const RoomSettings = ({ room, token, onUpdate, onClose, navigate }) => {
               )}
             </div>
           </div>
+
+          {/* Active 6-Hour Kicked Members */}
+          {!formData.isPersonal && activeKickedUsers.length > 0 && (
+            <div className="bg-amber-50 dark:bg-amber-950/40 p-4 rounded-lg border border-amber-200 dark:border-amber-800/70 space-y-2.5">
+              <p className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center justify-between">
+                <span>🚫 Kicked Members (6h Block)</span>
+                <span>{activeKickedUsers.length}</span>
+              </p>
+              <div className="space-y-2 max-h-40 overflow-y-auto">
+                {activeKickedUsers.map((entry) => {
+                  const uid = String(entry.userId || entry.user?._id || entry.user || '');
+                  const minsLeft = Math.max(1, Math.ceil((new Date(entry.expiresAt).getTime() - Date.now()) / 60000));
+                  const hrs = Math.floor(minsLeft / 60);
+                  const mins = minsLeft % 60;
+                  const timeText = hrs > 0 ? `${hrs}h ${mins}m left` : `${mins}m left`;
+                  return (
+                    <div
+                      key={uid}
+                      className="flex items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-slate-700 rounded-lg px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-gray-800 dark:text-slate-100 truncate">
+                          @{entry.username || 'User'}
+                        </p>
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400">{timeText}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={unkickingUserId === uid}
+                        onClick={() => handleUnkickUser(uid)}
+                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition disabled:opacity-50 flex-shrink-0"
+                      >
+                        {unkickingUserId === uid ? 'Lifting...' : 'Unkick'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Save Button */}
           <button

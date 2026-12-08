@@ -7,7 +7,17 @@ const Message = require('../models/Message');
 const authMiddleware = require('../middleware/authMiddleware');
 const { sanitizeProfilePicture } = require('../utils/avatarFilter');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
-const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers, getAdminIdSet } = require('../utils/roomAccess');
+const {
+  ROOM_KICK_DURATION_HOURS,
+  ROOM_KICK_DURATION_MS,
+  checkRoomAccess,
+  canCreatePersonalRoom,
+  filterVisibleUsers,
+  getAdminIdSet,
+  getActiveRoomKick,
+  getActiveKickedUsersList,
+  formatRemainingKickDuration
+} = require('../utils/roomAccess');
 const { evaluateDmRoomPermission, buildDmMetaForViewer } = require('../utils/friendship');
 const {
   getMergedRoomUsers,
@@ -15,14 +25,28 @@ const {
   getLiveRoomsUsersMap,
   filterAndPruneStaleRoomUsers,
   markPendingRoomJoin,
-  hasPendingRoomJoin
+  hasPendingRoomJoin,
+  clearPendingRoomJoin,
+  emitRoomPresence
 } = require('../utils/roomPresence');
 const { fetchCompactRoomMessages } = require('../utils/messageLoader');
 const { resolveValidatedPinSnapshot } = require('../utils/replyHelper');
 
 const ROOM_USER_FIELDS = 'username avatar profilePicture isOnline isAdmin';
 
-const buildRoomAccessDeniedPayload = (room) => {
+const buildRoomAccessDeniedPayload = (room, permission = null) => {
+  if (permission?.isKicked) {
+    const remaining = formatRemainingKickDuration(permission.kickedUntil);
+    return {
+      error: `You were kicked from #${room.name} by the owner (${remaining} remaining).`,
+      isKicked: true,
+      kickedUntil: permission.kickedUntil,
+      isPrivate: Boolean(room.isPrivate),
+      isPersonal: Boolean(room.isPersonal),
+      isDM: false,
+      roomName: room.name
+    };
+  }
   const requiresPassword = Boolean(!room.isPersonal && !room.isDM && room.passwordProtected);
   return {
     error: room.isDM
@@ -40,15 +64,20 @@ const buildRoomAccessDeniedPayload = (room) => {
   };
 };
 
-const sanitizeRoomUsers = (roomDoc) => {
+const sanitizeRoomUsers = (roomDoc, { includeKickedUsers = false } = {}) => {
   if (!roomDoc) return roomDoc;
   const obj = typeof roomDoc.toObject === 'function' ? roomDoc.toObject() : { ...roomDoc };
   obj.users = filterVisibleUsers(obj.users);
+  if (includeKickedUsers && !obj.isDM) {
+    obj.kickedUsers = getActiveKickedUsersList(roomDoc);
+  } else {
+    delete obj.kickedUsers;
+  }
   return obj;
 };
 
-const serializeRoomWithLivePresence = async (req, roomDoc) => {
-  const roomData = sanitizeRoomUsers(roomDoc);
+const serializeRoomWithLivePresence = async (req, roomDoc, options = {}) => {
+  const roomData = sanitizeRoomUsers(roomDoc, options);
   const io = req.app.get('io');
   if (io && roomData?._id) {
     const rid = roomData._id.toString();
@@ -137,7 +166,7 @@ router.get('/', authMiddleware, async (req, res) => {
     const [total, rooms] = await Promise.all([
       Room.countDocuments(filter),
       Room.find(filter)
-        .select('name description isPrivate isPersonal passwordProtected owner users invitedUsers createdAt')
+        .select('name description isPrivate isPersonal passwordProtected owner users invitedUsers kickedUsers createdAt')
         .populate('owner', 'username')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -185,12 +214,18 @@ router.get('/', authMiddleware, async (req, res) => {
         }
       }
 
-      const { users: _omitUsers, invitedUsers: _omitInvited, ...rest } = room;
+      const { users: _omitUsers, invitedUsers: _omitInvited, kickedUsers: _omitKicked, ...rest } = room;
+      const roomOwnerId = room.owner?._id?.toString?.() || room.owner?.toString?.() || '';
+      const myActiveKick =
+        !isAdminRequester && roomOwnerId !== uidStr ? getActiveRoomKick(room, uidStr) : null;
       return {
         ...rest,
         memberCount,
-        isMember,
-        users: isMember ? [{ _id: uidStr }] : []
+        isMember: myActiveKick ? false : isMember,
+        ...(myActiveKick
+          ? { isKicked: true, kickedUntil: new Date(myActiveKick.expiresAt).toISOString() }
+          : {}),
+        users: isMember && !myActiveKick ? [{ _id: uidStr }] : []
       };
     });
 
@@ -225,6 +260,7 @@ router.get('/:id/bootstrap', authMiddleware, async (req, res) => {
         .select('-password -botMemory')
         .populate('users', ROOM_USER_FIELDS)
         .populate('owner', 'username')
+        .populate('kickedUsers.user', 'username profilePicture uniqueId')
         .lean(),
       User.findById(req.userId).select('isAdmin username profilePicture').lean()
     ]);
@@ -234,13 +270,15 @@ router.get('/:id/bootstrap', authMiddleware, async (req, res) => {
     const permission = await evaluateDmRoomPermission({ room, userId: req.userId, preloadedUser: requester });
     if (!permission.allowed) {
       console.warn(`🚨 SECURITY: Unauthorized room bootstrap attempt by ${req.userId} to room ${room._id}`);
-      return res.status(403).json(buildRoomAccessDeniedPayload(room));
+      return res.status(403).json(buildRoomAccessDeniedPayload(room, permission));
     }
 
     const isPrefetch = req.query.prefetch === '1';
     const io = req.app.get('io');
     const [roomData, dmMeta, msgPayload] = await Promise.all([
-      serializeRoomWithLivePresence(req, room),
+      serializeRoomWithLivePresence(req, room, {
+        includeKickedUsers: Boolean(permission.isOwner || permission.isAdmin)
+      }),
       room.isDM
         ? buildDmMetaForViewer({ io, room, viewerId: req.userId, permission })
         : Promise.resolve(null),
@@ -284,20 +322,23 @@ router.get('/:id', authMiddleware, async (req, res) => {
         .select('-password -botMemory')
         .populate('users', ROOM_USER_FIELDS)
         .populate('owner', 'username')
+        .populate('kickedUsers.user', 'username profilePicture uniqueId')
         .lean(),
       User.findById(req.userId).select('isAdmin').lean()
     ]);
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
-    // SECURITY: IDOR Check - enforce DM, personal, and private room access rules
+    // SECURITY: IDOR Check - enforce DM, personal, kick, and private room access rules
     const permission = await evaluateDmRoomPermission({ room, userId: req.userId, preloadedUser: requester });
     if (!permission.allowed) {
       console.warn(`🚨 SECURITY: Unauthorized room access attempt by ${req.userId} to room ${room._id}`);
-      return res.status(403).json(buildRoomAccessDeniedPayload(room));
+      return res.status(403).json(buildRoomAccessDeniedPayload(room, permission));
     }
 
-    const roomData = await serializeRoomWithLivePresence(req, room);
+    const roomData = await serializeRoomWithLivePresence(req, room, {
+      includeKickedUsers: Boolean(permission.isOwner || permission.isAdmin)
+    });
     if (room.isDM) {
       roomData.dmMeta = await buildDmMetaForViewer({
         io: req.app.get('io'),
@@ -407,18 +448,29 @@ router.post('/:id/join', authMiddleware, async (req, res) => {
       if (!isOwner && !isAdmin) {
         return res.status(403).json({ error: 'This is a personal room. Only the owner can enter.' });
       }
-    } else if (room.isPrivate && !isOwner && !isAdmin && !userExists && !isInvited) {
-      if (room.passwordProtected) {
-        const { password } = req.body;
-        if (!password) {
-          return res.status(403).json({ error: 'This room is password protected. Please provide password.' });
+    } else {
+      const activeKick = !isOwner && !isAdmin ? getActiveRoomKick(room, req.userId) : null;
+      if (activeKick) {
+        return res.status(403).json(
+          buildRoomAccessDeniedPayload(room, {
+            isKicked: true,
+            kickedUntil: new Date(activeKick.expiresAt).toISOString()
+          })
+        );
+      }
+      if (room.isPrivate && !isOwner && !isAdmin && !userExists && !isInvited) {
+        if (room.passwordProtected) {
+          const { password } = req.body;
+          if (!password) {
+            return res.status(403).json({ error: 'This room is password protected. Please provide password.' });
+          }
+          const isPasswordCorrect = await verifyRoomPassword(password, room.password);
+          if (!isPasswordCorrect) {
+            return res.status(403).json({ error: 'Incorrect password. Access denied.' });
+          }
+        } else {
+          return res.status(403).json({ error: 'This is a private room. Only the owner can join.' });
         }
-        const isPasswordCorrect = await verifyRoomPassword(password, room.password);
-        if (!isPasswordCorrect) {
-          return res.status(403).json({ error: 'Incorrect password. Access denied.' });
-        }
-      } else {
-        return res.status(403).json({ error: 'This is a private room. Only the owner can join.' });
       }
     }
 
@@ -704,6 +756,176 @@ router.delete('/:id/pin', authMiddleware, async (req, res) => {
   } catch (error) {
     console.error('❌ Unpin message error:', error);
     res.status(500).json({ error: 'Failed to unpin message' });
+  }
+});
+
+// Kick a member from a room for 6 hours (room owner or admin only)
+router.post('/:id/kick', authMiddleware, async (req, res) => {
+  try {
+    const rid = req.params.id;
+    const targetUserId = req.body?.userId ? String(req.body.userId) : '';
+    if (!mongoose.Types.ObjectId.isValid(rid) || !mongoose.Types.ObjectId.isValid(targetUserId)) {
+      return res.status(400).json({ error: 'Valid room ID and member user ID are required.' });
+    }
+
+    const [room, requester, targetUser] = await Promise.all([
+      Room.findById(rid).select('name owner isDM isPersonal users kickedUsers').lean(),
+      User.findById(req.userId).select('isAdmin username').lean(),
+      User.findById(targetUserId).select('username isAdmin profilePicture').lean()
+    ]);
+
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+    if (room.isDM || room.isPersonal) {
+      return res.status(403).json({ error: 'Cannot kick users from a DM or personal room.' });
+    }
+
+    const isOwner = Boolean(room.owner && room.owner.toString() === req.userId.toString());
+    if (!isOwner && !requester?.isAdmin) {
+      return res.status(403).json({ error: 'Only the room owner can kick members from this room.' });
+    }
+
+    if (!targetUser) {
+      return res.status(404).json({ error: 'Member user not found.' });
+    }
+
+    if (room.owner && room.owner.toString() === targetUserId) {
+      return res.status(400).json({ error: 'You cannot kick the room owner.' });
+    }
+    if (targetUserId === req.userId.toString()) {
+      return res.status(400).json({ error: 'You cannot kick yourself.' });
+    }
+    if (targetUser.isAdmin) {
+      return res.status(403).json({ error: 'Cannot kick an administrator.' });
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ROOM_KICK_DURATION_MS);
+
+    await Room.findByIdAndUpdate(rid, {
+      $pull: {
+        users: targetUserId,
+        kickedUsers: { $or: [{ user: targetUserId }, { expiresAt: { $lte: now } }] }
+      }
+    });
+
+    const updatedRoom = await Room.findByIdAndUpdate(
+      rid,
+      {
+        $push: {
+          kickedUsers: {
+            user: targetUserId,
+            username: targetUser.username || 'User',
+            kickedBy: req.userId,
+            kickedAt: now,
+            expiresAt
+          }
+        }
+      },
+      { returnDocument: 'after' }
+    )
+      .select('-password -botMemory')
+      .populate('users', ROOM_USER_FIELDS)
+      .populate('kickedUsers.user', 'username profilePicture uniqueId')
+      .lean();
+
+    clearPendingRoomJoin(rid, targetUserId);
+
+    const kickMessage = `You were kicked from #${room.name} by the owner for ${ROOM_KICK_DURATION_HOURS} hours.`;
+    const kickPayload = {
+      roomId: rid.toString(),
+      roomName: room.name,
+      kickedUntil: expiresAt.toISOString(),
+      durationHours: ROOM_KICK_DURATION_HOURS,
+      message: kickMessage
+    };
+
+    const io = req.app.get('io');
+    if (io) {
+      if (typeof io.in === 'function') {
+        const roomHandle = io.in(rid.toString());
+        if (typeof roomHandle?.fetchSockets === 'function') {
+          const roomSockets = await roomHandle.fetchSockets();
+          for (const s of roomSockets) {
+            const sUid = s.data?.authenticatedUserId?.toString?.() || s.data?.userId?.toString?.();
+            if (sUid === targetUserId) {
+              s.emit('roomKicked', kickPayload);
+              if (typeof s.leave === 'function') {
+                s.leave(rid.toString());
+              }
+              if (s.data?.roomId?.toString() === rid.toString()) {
+                s.data.roomId = null;
+              }
+            }
+          }
+        }
+      }
+
+      io.to(`user:${targetUserId}`).emit('roomKicked', kickPayload);
+      await emitRoomPresence(io, rid, updatedRoom?.users || []);
+    }
+
+    const activeKicks = getActiveKickedUsersList(updatedRoom);
+    console.log(`🚫 Room kick: ${targetUser.username} (${targetUserId}) kicked from #${room.name} for ${ROOM_KICK_DURATION_HOURS}h`);
+    res.json({
+      ok: true,
+      message: `@${targetUser.username} has been kicked for ${ROOM_KICK_DURATION_HOURS} hours.`,
+      kickedUntil: expiresAt.toISOString(),
+      kickedUsers: activeKicks
+    });
+  } catch (error) {
+    console.error('❌ Kick room member error:', error);
+    res.status(500).json({ error: 'Failed to kick member from room' });
+  }
+});
+
+// Lift a 6-hour room kick early (room owner or admin only)
+router.delete('/:id/kick/:targetUserId', authMiddleware, async (req, res) => {
+  try {
+    const { id: rid, targetUserId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(rid) || !mongoose.Types.ObjectId.isValid(targetUserId)) {
+      return res.status(400).json({ error: 'Valid room ID and member user ID are required.' });
+    }
+
+    const [room, requester] = await Promise.all([
+      Room.findById(rid).select('name owner isDM isPersonal').lean(),
+      User.findById(req.userId).select('isAdmin').lean()
+    ]);
+
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+    const isOwner = Boolean(room.owner && room.owner.toString() === req.userId.toString());
+    if (!isOwner && !requester?.isAdmin) {
+      return res.status(403).json({ error: 'Only the room owner can unkick members.' });
+    }
+
+    const now = new Date();
+    const updatedRoom = await Room.findByIdAndUpdate(
+      rid,
+      {
+        $pull: {
+          kickedUsers: { $or: [{ user: targetUserId }, { expiresAt: { $lte: now } }] }
+        }
+      },
+      { returnDocument: 'after' }
+    )
+      .select('kickedUsers')
+      .populate('kickedUsers.user', 'username profilePicture uniqueId')
+      .lean();
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`user:${targetUserId}`).emit('roomKickLifted', {
+        roomId: rid.toString(),
+        roomName: room.name
+      });
+    }
+
+    res.json({
+      ok: true,
+      kickedUsers: getActiveKickedUsersList(updatedRoom)
+    });
+  } catch (error) {
+    console.error('❌ Unkick room member error:', error);
+    res.status(500).json({ error: 'Failed to lift room kick' });
   }
 });
 

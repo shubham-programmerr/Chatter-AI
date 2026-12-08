@@ -8,7 +8,7 @@ const RoomInvite = require('../models/RoomInvite');
 const Room = require('../models/Room');
 const Message = require('../models/Message');
 const User = require('../models/User');
-const { checkRoomAccess } = require('../utils/roomAccess');
+const { checkRoomAccess, formatRemainingKickDuration } = require('../utils/roomAccess');
 const { sanitizeProfilePicture } = require('../utils/avatarFilter');
 const { normalizeUniqueId } = require('../utils/userUniqueId');
 const {
@@ -304,7 +304,7 @@ router.get('/room-statuses/:roomId', authMiddleware, async (req, res) => {
     }
 
     const [room, requester] = await Promise.all([
-      Room.findById(req.params.roomId).select('isDM isPrivate isPersonal owner users invitedUsers').lean(),
+      Room.findById(req.params.roomId).select('isDM isPrivate isPersonal owner users invitedUsers kickedUsers').lean(),
       User.findById(req.userId).select('isAdmin').lean()
     ]);
 
@@ -634,7 +634,7 @@ const evaluateRoomInvitePermission = async ({ io, roomId, userId }) => {
   }
 
   const [room, user] = await Promise.all([
-    Room.findById(roomId).select('name isDM isPrivate isPersonal owner users invitedUsers').lean(),
+    Room.findById(roomId).select('name isDM isPrivate isPersonal owner users invitedUsers kickedUsers').lean(),
     User.findById(userId).select('username profilePicture isAdmin').lean()
   ]);
 
@@ -898,7 +898,7 @@ router.post('/room-invites/:inviteId/respond', authMiddleware, async (req, res) 
     }
 
     const targetRoom = await Room.findById(inviteDoc.room)
-      .select('name isPrivate isPersonal isDM')
+      .select('name isPrivate isPersonal isDM owner users invitedUsers kickedUsers')
       .lean();
     if (!targetRoom || targetRoom.isDM || targetRoom.isPersonal) {
       return res.status(404).json({ error: 'This room is no longer available' });
@@ -906,6 +906,14 @@ router.post('/room-invites/:inviteId/respond', authMiddleware, async (req, res) 
 
     const nextStatus = rawAction === 'accept' ? 'accepted' : 'rejected';
     if (nextStatus === 'accepted') {
+      const accessCheck = await checkRoomAccess(targetRoom, req.userId);
+      if (accessCheck.isKicked) {
+        return res.status(403).json({
+          error: `You cannot join #${targetRoom.name} while your room kick is active (${formatRemainingKickDuration(accessCheck.kickedUntil)} left).`,
+          isKicked: true,
+          kickedUntil: accessCheck.kickedUntil
+        });
+      }
       const stillFriends = await areUsersFriends(inviteDoc.sender, inviteDoc.recipient);
       if (!stillFriends) {
         return res.status(403).json({ error: 'You must still be friends to accept this room invite' });

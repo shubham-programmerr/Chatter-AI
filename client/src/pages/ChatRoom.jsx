@@ -74,7 +74,7 @@ const ChatRoom = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onUserPresenceChanged, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, onRoomInviteReceived, onRoomInviteUpdated, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onUserPresenceChanged, onRoomKicked, onRoomKickLifted, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, onRoomInviteReceived, onRoomInviteUpdated, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -96,8 +96,13 @@ const ChatRoom = () => {
     setShowInviteModal(false);
     setFriendError('');
     setBotError('');
+    setKickGate(null);
+    setKickConfirmTarget(null);
   }, [roomId]);
   const [botError, setBotError] = useState('');
+  const [kickGate, setKickGate] = useState(null);
+  const [kickConfirmTarget, setKickConfirmTarget] = useState(null);
+  const [busyKickId, setBusyKickId] = useState('');
   const [previewProfile, setPreviewProfile] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
   const [emojiPickerMessage, setEmojiPickerMessage] = useState(null);
@@ -184,6 +189,7 @@ const ChatRoom = () => {
       if (activeRoomIdRef.current !== requestedRoomId) return;
 
       setPasswordGate(null);
+      setKickGate(null);
       setRoom((prev) => {
         if (prev && prev._id === fetchedRoom?._id && roomUsersSyncedRef.current) {
           return { ...fetchedRoom, users: prev.users };
@@ -199,7 +205,17 @@ const ChatRoom = () => {
       setLoading(false);
     } catch (error) {
       if (activeRoomIdRef.current !== requestedRoomId) return;
-      if (error.response?.status === 403 && error.response?.data?.requiresPassword) {
+      if (error.response?.status === 403 && error.response?.data?.isKicked) {
+        clearCachedChatState(user?._id, requestedRoomId);
+        setRoom(null);
+        setMessages([]);
+        setPasswordGate(null);
+        setKickGate({
+          roomName: error.response.data.roomName || 'this room',
+          kickedUntil: error.response.data.kickedUntil || null,
+          message: error.response.data.error || 'You are temporarily removed from this room for 6 hours.'
+        });
+      } else if (error.response?.status === 403 && error.response?.data?.requiresPassword) {
         clearCachedChatState(user?._id, requestedRoomId);
         setRoom(null);
         setMessages([]);
@@ -717,11 +733,34 @@ const ChatRoom = () => {
         });
       }
     });
+    const offKicked = onRoomKicked((payload) => {
+      if (!payload?.roomId || String(payload.roomId) !== String(roomId) || user?.isAdmin) return;
+      joinedRoomRef.current = null;
+      clearCachedChatState(user?._id, roomId);
+      setRoom(null);
+      setMessages([]);
+      setPasswordGate(null);
+      setShowSettings(false);
+      setPreviewProfile(null);
+      setKickConfirmTarget(null);
+      setKickGate({
+        roomName: payload.roomName || room?.name || 'this room',
+        kickedUntil: payload.kickedUntil || null,
+        message: payload.message || 'You were kicked from this room by the owner for 6 hours.'
+      });
+    });
+    const offKickLifted = onRoomKickLifted((payload) => {
+      if (!payload?.roomId || String(payload.roomId) !== String(roomId)) return;
+      setKickGate(null);
+      fetchData();
+    });
     return () => {
       offFriend?.();
       offDmStatus?.();
+      offKicked?.();
+      offKickLifted?.();
     };
-  }, [token, roomId, room?.isDM, onFriendshipUpdated, onDmFriendshipStatusChanged, fetchRoomFriendStatuses, fetchData]);
+  }, [token, roomId, room?.isDM, room?.name, user?._id, user?.isAdmin, onFriendshipUpdated, onDmFriendshipStatusChanged, onRoomKicked, onRoomKickLifted, fetchRoomFriendStatuses, fetchData]);
 
   useEffect(() => {
     if (!room?.isDM) return undefined;
@@ -1257,6 +1296,36 @@ const ChatRoom = () => {
     ? Boolean(dmMeta?.areFriends && !dmMeta?.isModeratorView)
     : canManageRoom;
 
+  const handleConfirmKickUser = async () => {
+    const targetId = kickConfirmTarget?._id || kickConfirmTarget?.userId;
+    if (!targetId || !roomId || !token || busyKickId) return;
+    setBusyKickId(String(targetId));
+    setFriendError('');
+    try {
+      const res = await axios.post(
+        `${API_URL}/rooms/${roomId}/kick`,
+        { userId: targetId },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setRoom((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          users: Array.isArray(prev.users)
+            ? prev.users.filter((u) => String(u?._id || u) !== String(targetId))
+            : prev.users,
+          ...(Array.isArray(res.data?.kickedUsers) ? { kickedUsers: res.data.kickedUsers } : {})
+        };
+      });
+      setKickConfirmTarget(null);
+      setPreviewProfile(null);
+    } catch (err) {
+      setFriendError(err.response?.data?.error || 'Failed to kick member from room');
+    } finally {
+      setBusyKickId('');
+    }
+  };
+
   const applyPrivacyUpdate = async (nextPrivate, password = '') => {
     setTogglingPrivacy(true);
     setPrivacyModalError('');
@@ -1450,6 +1519,44 @@ const ChatRoom = () => {
     );
   }
 
+  if (!room && kickGate) {
+    const untilText = kickGate.kickedUntil
+      ? new Date(kickGate.kickedUntil).toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        })
+      : '';
+    return (
+      <div className="min-h-dvh-screen flex items-center justify-center bg-gradient-to-br from-red-50 to-amber-50 dark:from-slate-950 dark:to-slate-900 p-4">
+        <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/70 rounded-2xl shadow-xl p-6 text-center">
+          <div className="text-5xl mb-3">🚫</div>
+          <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100 mb-2">
+            Removed from #{kickGate.roomName || 'Room'}
+          </h2>
+          <p className="text-sm text-gray-600 dark:text-slate-300 mb-2">
+            {kickGate.message}
+          </p>
+          {untilText && (
+            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 inline-block px-3 py-1 rounded-full mb-5">
+              ⏳ Access restores: {untilText}
+            </p>
+          )}
+          <div>
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="w-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white px-6 py-3 rounded-xl transition font-semibold shadow-sm"
+            >
+              Back to Rooms
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!room && passwordGate) {
     return (
       <div className="min-h-dvh-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-purple-50 dark:from-slate-950 dark:to-slate-900 p-4">
@@ -1544,6 +1651,13 @@ const ChatRoom = () => {
               onSendFriendRequest={handleSendFriendRequest}
               onAcceptFriendRequest={handleAcceptFriendRequest}
               onOpenDm={handleOpenDmWithUser}
+              canKickMembers={Boolean(canManageRoom && !room?.isPersonal)}
+              roomOwnerId={room?.owner?._id || room?.owner || ''}
+              busyKickUserId={busyKickId}
+              onKickUser={(target) => {
+                setFriendError('');
+                setKickConfirmTarget(target);
+              }}
             />
           </div>
 
@@ -1977,6 +2091,21 @@ const ChatRoom = () => {
                           {isBusy ? 'Sending...' : '➕ Add Friend (to unlock 1v1 DMs)'}
                         </button>
                       )}
+                      {canManageRoom &&
+                        !room?.isPersonal &&
+                        targetId !== String(room?.owner?._id || room?.owner || '') && (
+                          <button
+                            type="button"
+                            disabled={busyKickId === targetId}
+                            onClick={() => {
+                              setFriendError('');
+                              setKickConfirmTarget({ _id: targetId, username: previewProfile.username });
+                            }}
+                            className="w-full py-2 px-4 rounded-xl bg-red-50 dark:bg-red-950/60 hover:bg-red-100 dark:hover:bg-red-900/70 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs font-semibold transition disabled:opacity-50"
+                          >
+                            🚫 Kick from room (6 hours)
+                          </button>
+                        )}
                     </div>
                   );
                 })()}
@@ -2211,6 +2340,48 @@ const ChatRoom = () => {
           onSelectEmoji={handleReact}
           onClose={() => setEmojiPickerMessage(null)}
         />
+      )}
+
+      {/* Owner 6-Hour Room Kick Confirmation Modal */}
+      {kickConfirmTarget && (
+        <div
+          className="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4"
+          onClick={() => !busyKickId && setKickConfirmTarget(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/80 rounded-2xl shadow-2xl max-w-sm w-full p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-lg font-bold text-gray-900 dark:text-slate-100 flex items-center gap-2">
+              <span>🚫</span>
+              <span>Kick @{kickConfirmTarget.username}?</span>
+            </p>
+            <p className="text-sm text-gray-600 dark:text-slate-300 mt-2">
+              They will be removed from <span className="font-semibold">#{room?.name}</span> immediately and blocked from rejoining for <span className="font-semibold text-red-600 dark:text-red-400">6 hours</span>.
+            </p>
+            {friendError && (
+              <p className="text-xs text-red-600 dark:text-red-400 mt-2">{friendError}</p>
+            )}
+            <div className="mt-5 flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={Boolean(busyKickId)}
+                onClick={() => setKickConfirmTarget(null)}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 text-sm font-semibold transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyKickId)}
+                onClick={handleConfirmKickUser}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold shadow-sm transition disabled:opacity-50"
+              >
+                {busyKickId ? 'Kicking...' : 'Kick for 6h'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -266,6 +266,8 @@ const useSocket = (explicitToken) => {
   const onRoomInviteUpdated = useCallback((callback) => subscribeSocketEvent('roomInviteUpdated', callback), [subscribeSocketEvent]);
   const onRoomMemberCountUpdated = useCallback((callback) => subscribeSocketEvent('roomMemberCountUpdated', callback), [subscribeSocketEvent]);
   const onUserPresenceChanged = useCallback((callback) => subscribeSocketEvent('userPresenceChanged', callback), [subscribeSocketEvent]);
+  const onRoomKicked = useCallback((callback) => subscribeSocketEvent('roomKicked', callback), [subscribeSocketEvent]);
+  const onRoomKickLifted = useCallback((callback) => subscribeSocketEvent('roomKickLifted', callback), [subscribeSocketEvent]);
 
   return {
     socket,
@@ -285,6 +287,8 @@ const useSocket = (explicitToken) => {
     onRoomUsersUpdated,
     onRoomMemberCountUpdated,
     onUserPresenceChanged,
+    onRoomKicked,
+    onRoomKickLifted,
     onMessageReactionUpdated,
     onMessagesSeen,
     onMessageDeleted,

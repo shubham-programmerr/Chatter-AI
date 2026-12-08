@@ -24,7 +24,7 @@ router.get('/room/:roomId', authMiddleware, async (req, res) => {
 
     // SECURITY: IDOR Check - verify user has access to this room
     const Room = require('../models/Room');
-    const room = await Room.findById(req.params.roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean();
+    const room = await Room.findById(req.params.roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers kickedUsers').lean();
     
     if (!room) return res.status(404).json({ error: 'Room not found' });
 
@@ -93,7 +93,7 @@ router.post('/', authMiddleware, async (req, res) => {
 
     // SECURITY: Prevent unauthorized posting to DM, personal, or private rooms
     const Room = require('../models/Room');
-    const roomCheck = await Room.findById(room).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean();
+    const roomCheck = await Room.findById(room).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers kickedUsers').lean();
     
     if (!roomCheck) return res.status(404).json({ error: 'Room not found' });
     
@@ -205,7 +205,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 
     const Room = require('../models/Room');
     const roomDoc = await Room.findById(message.room)
-      .select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers pinnedMessage')
+      .select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers kickedUsers pinnedMessage')
       .lean();
     if (!roomDoc) return res.status(404).json({ error: 'Room not found' });
 

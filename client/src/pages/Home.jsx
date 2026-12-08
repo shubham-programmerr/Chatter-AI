@@ -48,7 +48,9 @@ const Home = () => {
     onDmActivityUpdated,
     onRoomInviteReceived,
     onRoomMemberCountUpdated,
-    onUserPresenceChanged
+    onUserPresenceChanged,
+    onRoomKicked,
+    onRoomKickLifted
   } = useSocket();
   const [activeHomeTab, setActiveHomeTab] = useState(() =>
     location.search.includes('tab=friends') || location.state?.openTab === 'friends' ? 'friends' : 'rooms'
@@ -295,21 +297,48 @@ const Home = () => {
         };
       });
     });
+    const offKick = onRoomKicked((payload) => {
+      const targetId = payload?.roomId ? String(payload.roomId) : '';
+      if (!targetId || user?.isAdmin) return;
+      setRooms((prev) =>
+        prev.map((r) =>
+          String(r._id) === targetId
+            ? { ...r, isMember: false, isKicked: true, kickedUntil: payload.kickedUntil || null }
+            : r
+        )
+      );
+    });
+    const offKickLifted = onRoomKickLifted((payload) => {
+      const targetId = payload?.roomId ? String(payload.roomId) : '';
+      if (!targetId) return;
+      setRooms((prev) =>
+        prev.map((r) =>
+          String(r._id) === targetId
+            ? { ...r, isKicked: false, kickedUntil: null }
+            : r
+        )
+      );
+    });
     return () => {
       offFriend?.();
       offDm?.();
       offInvite?.();
       offMemberCount?.();
       offPresence?.();
+      offKick?.();
+      offKickLifted?.();
     };
   }, [
     token,
     user?._id,
+    user?.isAdmin,
     onFriendshipUpdated,
     onDmActivityUpdated,
     onRoomInviteReceived,
     onRoomMemberCountUpdated,
     onUserPresenceChanged,
+    onRoomKicked,
+    onRoomKickLifted,
     fetchFriendsOverview
   ]);
 
@@ -1091,7 +1120,14 @@ const Home = () => {
                     const memberCount = typeof room.memberCount === 'number'
                       ? room.memberCount
                       : (room.users?.filter((u) => u?.isOnline !== false)?.length || 0);
-                    const canEnterDirectly = isOwner || isMember || user?.isAdmin;
+                    const isKickedActive = Boolean(
+                      !user?.isAdmin &&
+                        !isOwner &&
+                        room.isKicked &&
+                        room.kickedUntil &&
+                        new Date(room.kickedUntil).getTime() > Date.now()
+                    );
+                    const canEnterDirectly = !isKickedActive && (isOwner || isMember || user?.isAdmin);
                     const isLockedPrivate = room.isPrivate && !room.passwordProtected && !canEnterDirectly;
 
                     return (
@@ -1129,7 +1165,13 @@ const Home = () => {
                                 {memberCount} member{memberCount !== 1 ? 's' : ''}
                               </span>
                             </div>
-                            {room.isPrivate && !isMember && (
+                            {isKickedActive && (
+                              <div className="flex items-center gap-1 text-red-600 dark:text-red-400 text-xs font-semibold bg-red-50 dark:bg-red-950/60 px-2 py-1 rounded">
+                                <span>🚫</span>
+                                <span>Kicked (6h)</span>
+                              </div>
+                            )}
+                            {room.isPrivate && !isMember && !isKickedActive && (
                               room.passwordProtected ? (
                                 <div className="flex items-center gap-1 text-blue-700 dark:text-blue-300 text-xs font-semibold bg-blue-50 dark:bg-blue-950/60 px-2 py-1 rounded">
                                   <span>🔐</span>
@@ -1144,9 +1186,9 @@ const Home = () => {
                             )}
                           </div>
                           <button
-                            onPointerEnter={() => warmRoom(room)}
-                            onTouchStart={() => warmRoom(room)}
-                            onFocus={() => warmRoom(room)}
+                            onPointerEnter={() => { if (!isKickedActive) warmRoom(room); }}
+                            onTouchStart={() => { if (!isKickedActive) warmRoom(room); }}
+                            onFocus={() => { if (!isKickedActive) warmRoom(room); }}
                             onClick={() => {
                               if (canEnterDirectly) {
                                 navigate(`/chat/${room._id}`, { state: { preloadedRoom: room } });
@@ -1154,21 +1196,25 @@ const Home = () => {
                                 handleJoinRoom(room);
                               }
                             }}
-                            disabled={isLockedPrivate}
+                            disabled={isLockedPrivate || isKickedActive}
                             aria-label={
-                              canEnterDirectly
+                              isKickedActive
+                                ? `Kicked from #${room.name}`
+                                : canEnterDirectly
                                 ? `Enter #${room.name}`
                                 : room.passwordProtected
                                 ? `Unlock and join #${room.name}`
                                 : `Join #${room.name}`
                             }
                             className={`text-white w-12 h-11 md:w-10 md:h-9 rounded-xl md:rounded-lg flex items-center justify-center transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 flex-shrink-0 ${
-                              isLockedPrivate
+                              isLockedPrivate || isKickedActive
                                 ? 'bg-gray-400 cursor-not-allowed opacity-50'
                                 : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700'
                             }`}
                             title={
-                              isLockedPrivate
+                              isKickedActive
+                                ? `Temporarily kicked until ${new Date(room.kickedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                                : isLockedPrivate
                                 ? 'Private room with no password set (owner only)'
                                 : room.passwordProtected && !canEnterDirectly
                                 ? 'Enter room password to join'
@@ -1178,7 +1224,7 @@ const Home = () => {
                             }
                           >
                             <RoomActionIcon
-                              locked={isLockedPrivate}
+                              locked={isLockedPrivate || isKickedActive}
                               passwordProtected={room.passwordProtected && !canEnterDirectly}
                             />
                           </button>

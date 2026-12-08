@@ -161,7 +161,10 @@ const evaluateDmRoomPermission = async ({ room, userId, preloadedUser = null }) 
       canWrite: access.allowed,
       areFriends: false,
       isParticipant: access.isMember,
+      isOwner: Boolean(access.isOwner),
       isAdmin: access.isAdmin,
+      isKicked: Boolean(access.isKicked),
+      kickedUntil: access.kickedUntil || null,
       peerId: null
     };
   }

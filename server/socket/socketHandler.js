@@ -7,7 +7,7 @@ const socketHandler = (io) => {
   const mongoose = require('mongoose');
   const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
-  const { checkRoomAccess } = require('../utils/roomAccess');
+  const { checkRoomAccess, formatRemainingKickDuration } = require('../utils/roomAccess');
   const { evaluateDmRoomPermission, getDmPeerId } = require('../utils/friendship');
   const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
   const { isBotTriggerMessage } = require('../utils/botTrigger');
@@ -282,7 +282,7 @@ const socketHandler = (io) => {
         }
 
         const [roomCheck, user, alreadyInRoom] = await Promise.all([
-          Room.findById(roomId).select('name isPrivate isPersonal isDM dmParticipants owner users invitedUsers botConfig').lean(),
+          Room.findById(roomId).select('name isPrivate isPersonal isDM dmParticipants owner users invitedUsers kickedUsers botConfig').lean(),
           getSocketUserSummary(socket, userId),
           hasActiveUserSocket(io, userId, roomId, socket.id)
         ]);
@@ -293,9 +293,20 @@ const socketHandler = (io) => {
           return sendAck({ ok: false, error: msg });
         }
 
-        // SECURITY: IDOR Check for personal and private rooms (reuse preloaded user)
+        // SECURITY: IDOR Check for personal, private, and kicked room members (reuse preloaded user)
         const access = await checkRoomAccess(roomCheck, userId, user);
         if (!access.allowed) {
+          if (access.isKicked) {
+            const msg = `You were kicked from #${roomCheck.name} by the owner (${formatRemainingKickDuration(access.kickedUntil)} remaining).`;
+            socket.emit('roomKicked', {
+              roomId: roomId.toString(),
+              roomName: roomCheck.name,
+              kickedUntil: access.kickedUntil,
+              message: msg
+            });
+            socket.emit('error', msg);
+            return sendAck({ ok: false, isKicked: true, kickedUntil: access.kickedUntil, error: msg });
+          }
           console.warn(`🚨 SECURITY: Unauthorized socket join attempt by ${userId} to room ${roomId}`);
           const msg = roomCheck.isPersonal
             ? 'Access denied. This is a personal room.'
@@ -478,7 +489,7 @@ const socketHandler = (io) => {
 
         // Fetch room access (+autoReact flag), cached sender summary, cached IP ban check, and validated reply target in parallel
         const [roomAccessCheck, sender, activeBan, replySnapshot] = await Promise.all([
-          Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers botConfig.autoReact').lean(),
+          Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers kickedUsers botConfig.autoReact').lean(),
           getSocketUserSummary(socket, userId),
           isIPBannedFast(clientIP),
           replyToId ? resolveValidatedReplySnapshot(roomId, replyToId) : Promise.resolve(null)
@@ -495,6 +506,15 @@ const socketHandler = (io) => {
           preloadedUser: sender
         });
         if (!sendAccess.allowed || !sendAccess.canWrite) {
+          if (sendAccess.isKicked) {
+            const kickMsg = `You have been kicked from this room (${formatRemainingKickDuration(sendAccess.kickedUntil)} remaining).`;
+            socket.emit('roomKicked', {
+              roomId: roomId.toString(),
+              kickedUntil: sendAccess.kickedUntil,
+              message: kickMsg
+            });
+            return socket.emit('error', kickMsg);
+          }
           return socket.emit(
             'error',
             sendAccess.isDM && sendAccess.isParticipant
@@ -678,7 +698,7 @@ const socketHandler = (io) => {
         }
 
         const [roomCheck, actor] = await Promise.all([
-          Room.findById(message.room).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean(),
+          Room.findById(message.room).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers kickedUsers').lean(),
           getSocketUserSummary(socket, userId)
         ]);
         if (!roomCheck) return;
@@ -754,7 +774,7 @@ const socketHandler = (io) => {
         if (validIds.length === 0) return;
 
         // Verify room access when marking messages seen
-        const roomCheck = await Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers').lean();
+        const roomCheck = await Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers kickedUsers').lean();
         if (!roomCheck) return;
         const access = await checkRoomAccess(roomCheck, userId, reader);
         if (!access.allowed) return;
