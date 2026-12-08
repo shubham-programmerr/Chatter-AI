@@ -400,7 +400,7 @@ const Profile = () => {
             <div className="flex items-center gap-2.5 flex-wrap">
               <span
                 data-testid="my-unique-id"
-                className="font-mono text-base sm:text-lg font-bold tracking-wider px-3.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 select-all"
+                className="font-mono text-base sm:text-lg font-bold tracking-wider px-3.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
               >
                 {myUniqueId || 'Generating...'}
               </span>

@@ -464,7 +464,7 @@ const Admin = () => {
                       <td className="px-6 py-4">
                         {u.uniqueId ? (
                           <div className="inline-flex items-center gap-1.5">
-                            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 select-all">
+                            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                               {u.uniqueId}
                             </span>
                             <button

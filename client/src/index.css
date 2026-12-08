@@ -226,7 +226,11 @@ select:focus {
   @apply transform -translate-y-1 shadow-xl;
 }
 
-/* Suppress native mobile text selection & tap highlight when long-pressing chat bubbles */
+/* Suppress native long-press text selection, Google Search / Copy callouts & tap highlights across the site */
+html,
+body,
+#root,
+#root *,
 .chat-bubble-longpress,
 .chat-bubble-longpress * {
   -webkit-touch-callout: none;
@@ -235,4 +239,16 @@ select:focus {
   -ms-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Preserve normal cursor selection & editing inside form inputs and chat composers */
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]),
+[contenteditable]:not([contenteditable="false"]) * {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
 }
