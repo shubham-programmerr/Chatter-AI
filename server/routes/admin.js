@@ -11,6 +11,7 @@ const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
 const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 const { hasWarningWindowExpired } = require('../utils/contentFilter');
 const { ensureUserUniqueId } = require('../utils/userUniqueId');
+const { getOnlineUserIdSet } = require('../utils/roomPresence');
 
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -33,14 +34,33 @@ router.get('/users', adminMiddleware, async (req, res) => {
       filter = { $or: branches };
     }
 
-    const users = await User.find(filter).select('-password').sort({ createdAt: -1 });
+    const io = req.app.get('io');
+    const [users, onlineUserIds] = await Promise.all([
+      User.find(filter).select('-password').sort({ createdAt: -1 }),
+      io && typeof io.fetchSockets === 'function' ? getOnlineUserIdSet(io) : Promise.resolve(null)
+    ]);
+
     for (const u of users) {
       if (!u.uniqueId) {
         await ensureUserUniqueId(User, u);
       }
     }
     console.log('✅ Total users:', users.length);
-    res.json(users.map(sanitizeUserAvatarFields));
+    res.json(
+      users.map((u) => {
+        const sanitized = sanitizeUserAvatarFields(u);
+        const uid = sanitized?._id?.toString?.() || '';
+        const liveOnline =
+          onlineUserIds instanceof Set && !sanitized.isAdmin
+            ? onlineUserIds.has(uid)
+            : Boolean(sanitized.isOnline);
+        return {
+          ...sanitized,
+          isOnline: liveOnline,
+          lastSeen: sanitized.lastSeen || sanitized.updatedAt || sanitized.createdAt || null
+        };
+      })
+    );
   } catch (error) {
     console.error('❌ Error fetching users:', error);
     res.status(500).json({ error: 'Failed to fetch users' });

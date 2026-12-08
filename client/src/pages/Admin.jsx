@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import useSocket from '../hooks/useSocket';
 import axios from 'axios';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import ThemeToggleButton from '../components/Common/ThemeToggleButton';
@@ -8,13 +9,43 @@ import { sanitizeAvatarUrl } from '../utils/avatar';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
+const formatRelativeLastSeen = (value, nowMs = Date.now()) => {
+  if (!value) return 'Never';
+  const ts = new Date(value).getTime();
+  if (!Number.isFinite(ts) || ts <= 0) return 'Never';
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+const formatExactLastSeen = (value) => {
+  if (!value) return '';
+  const ts = new Date(value).getTime();
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  return new Date(ts).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+};
+
 const Admin = () => {
   const { user, token, logout } = useAuth();
+  const { onUserPresenceChanged } = useSocket();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('users');
   const [users, setUsers] = useState([]);
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [copiedUserUniqueId, setCopiedUserUniqueId] = useState('');
+  const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
   const copyTimerRef = useRef(null);
   const [rooms, setRooms] = useState([]);
   const [flaggedMessages, setFlaggedMessages] = useState([]);
@@ -25,10 +56,32 @@ const Admin = () => {
   const [previewUserDp, setPreviewUserDp] = useState(null);
 
   useEffect(() => {
+    const timer = setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 30000);
     return () => {
+      clearInterval(timer);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!token || !user?.isAdmin || !onUserPresenceChanged) return undefined;
+    const unsubscribe = onUserPresenceChanged((payload) => {
+      if (!payload?.userId) return;
+      const targetId = String(payload.userId);
+      const nextOnline = Boolean(payload.isOnline);
+      const nextLastSeen = payload.lastSeen || new Date().toISOString();
+      setUsers((prev) =>
+        prev.map((u) =>
+          String(u._id) === targetId
+            ? { ...u, isOnline: nextOnline, lastSeen: nextLastSeen }
+            : u
+        )
+      );
+    });
+    return () => unsubscribe?.();
+  }, [token, user?.isAdmin, onUserPresenceChanged]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearchQuery.trim().toLowerCase();
@@ -400,6 +453,7 @@ const Admin = () => {
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Unique ID</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Email</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Status</th>
+                    <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Last Seen</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Role</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Joined</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Actions</th>
@@ -408,7 +462,7 @@ const Admin = () => {
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-800">
                   {filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-6 py-10 text-center text-sm text-gray-500 dark:text-slate-400">
+                      <td colSpan={8} className="px-6 py-10 text-center text-sm text-gray-500 dark:text-slate-400">
                         No users found matching &quot;{userSearchQuery}&quot;.{' '}
                         <button
                           type="button"
@@ -435,6 +489,8 @@ const Admin = () => {
                                 username: u.username,
                                 email: u.email,
                                 uniqueId: u.uniqueId || '',
+                                isOnline: Boolean(u.isOnline),
+                                lastSeen: u.lastSeen || u.updatedAt || u.createdAt || null,
                                 isAdmin: Boolean(u.isAdmin),
                                 dpUrl
                               })
@@ -450,6 +506,8 @@ const Admin = () => {
                                 username: u.username,
                                 email: u.email,
                                 uniqueId: u.uniqueId || '',
+                                isOnline: Boolean(u.isOnline),
+                                lastSeen: u.lastSeen || u.updatedAt || u.createdAt || null,
                                 isAdmin: Boolean(u.isAdmin),
                                 dpUrl: u.profilePicture || ''
                               })
@@ -492,6 +550,24 @@ const Admin = () => {
                         >
                           {u.isOnline ? '🟢 Online' : '⚫ Offline'}
                         </span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap" title={formatExactLastSeen(u.lastSeen || u.updatedAt || u.createdAt)}>
+                        {u.isOnline ? (
+                          <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                            Active now
+                          </span>
+                        ) : (
+                          <div>
+                            <p className="text-xs font-semibold text-gray-800 dark:text-slate-200">
+                              {formatRelativeLastSeen(u.lastSeen || u.updatedAt || u.createdAt, presenceNowMs)}
+                            </p>
+                            {(u.lastSeen || u.updatedAt || u.createdAt) && (
+                              <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">
+                                {formatExactLastSeen(u.lastSeen || u.updatedAt || u.createdAt)}
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-6 py-4">
                         <span
@@ -869,6 +945,11 @@ const Admin = () => {
                 {previewUserDp.email && (
                   <p className="text-xs text-gray-500 dark:text-slate-400 truncate">{previewUserDp.email}</p>
                 )}
+                <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">
+                  {previewUserDp.isOnline
+                    ? '🟢 Online now'
+                    : `⚫ Last seen ${formatRelativeLastSeen(previewUserDp.lastSeen, presenceNowMs)}`}
+                </p>
               </div>
               <button
                 type="button"
