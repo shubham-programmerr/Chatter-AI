@@ -1515,7 +1515,11 @@ const ChatRoom = () => {
               ☰
             </button>
 
-            <div className="flex-1 min-w-0">
+            <div
+              className="flex-1 min-w-0 select-none"
+              style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+              onContextMenu={(e) => e.preventDefault()}
+            >
               {isDmRoom ? (
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
@@ -2046,7 +2050,11 @@ const ChatRoom = () => {
                       imgClassName="w-9 h-9 rounded-full object-cover border border-gray-200 dark:border-slate-700 flex-shrink-0"
                       fallbackClassName="w-9 h-9 border border-gray-200 dark:border-slate-700 flex-shrink-0"
                     />
-                    <div className="flex-1 min-w-0">
+                    <div
+              className="flex-1 min-w-0 select-none"
+              style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+              onContextMenu={(e) => e.preventDefault()}
+            >
                       <p className="font-semibold text-sm text-gray-800 dark:text-slate-100 truncate">{viewer.username}</p>
                       {viewer.seenAt && (
                         <p className="text-xs text-gray-500 dark:text-slate-400">

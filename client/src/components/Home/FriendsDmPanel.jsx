@@ -21,6 +21,11 @@ const formatRelativeClock = (value) => {
     : dt.toLocaleDateString([], { month: 'short', day: 'numeric' });
 };
 
+const noSelectStyle = {
+  WebkitUserSelect: 'none',
+  WebkitTouchCallout: 'none'
+};
+
 /**
  * Dedicated Home panel separating 1v1 DMs, Friend List, and Friend Requests via compact symbol toggles.
  */
@@ -31,6 +36,7 @@ const FriendsDmPanel = ({
   dmThreads = [],
   loading = false,
   busyActionId = '',
+  unreadDmCounts = {},
   unreadDmRoomIds = new Set(),
   preferredView = null,
   onPreferredViewHandled,
@@ -44,6 +50,22 @@ const FriendsDmPanel = ({
   const [confirmUnfriendId, setConfirmUnfriendId] = useState(null);
   const dmConversations = dmThreads.filter((t) => t && t.lastMessage);
   const totalRequestsCount = incomingRequests.length + outgoingRequests.length;
+
+  const getThreadUnreadCount = (thread) => {
+    const rid = thread?.roomId ? String(thread.roomId) : '';
+    if (!rid) return 0;
+    if (unreadDmCounts && typeof unreadDmCounts[rid] === 'number') {
+      return Math.max(0, unreadDmCounts[rid]);
+    }
+    if (typeof thread.unreadCount === 'number') {
+      return Math.max(0, thread.unreadCount);
+    }
+    return unreadDmRoomIds?.has?.(rid) ? 1 : 0;
+  };
+
+  const hasAnyUnreadDm =
+    dmConversations.some((t) => getThreadUnreadCount(t) > 0) ||
+    Boolean(unreadDmRoomIds?.size > 0);
 
   useEffect(() => {
     if (preferredView === 'dms' || preferredView === 'friends' || preferredView === 'requests') {
@@ -85,7 +107,11 @@ const FriendsDmPanel = ({
     subView === 'requests' ? '📩' : subView === 'friends' ? '👥' : '💬';
 
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4 select-none"
+      style={noSelectStyle}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       {/* Compact Header with 3 Separate Small Symbols: DMs | Friends | Requests */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-gray-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -103,7 +129,7 @@ const FriendsDmPanel = ({
             className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-xs font-bold border transition ${
               subView === 'dms'
                 ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                : unreadDmRoomIds.size > 0
+                : hasAnyUnreadDm
                 ? 'bg-blue-50 dark:bg-blue-950/70 hover:bg-blue-100 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700'
                 : 'bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700'
             }`}
@@ -168,12 +194,17 @@ const FriendsDmPanel = ({
         ) : (
           <div className="space-y-3">
             {dmConversations.map((thread) => {
-              const hasUnread = unreadDmRoomIds.has(String(thread.roomId));
+              const unreadCount = getThreadUnreadCount(thread);
               const peer = thread.peerUser || {};
               return (
-                <div
+                <button
                   key={thread.roomId}
-                  className="bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-lg transition border border-gray-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 p-4 flex items-center justify-between gap-3 flex-wrap"
+                  type="button"
+                  onClick={() => onOpenDmRoom?.(thread.roomId)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  style={noSelectStyle}
+                  aria-label={`Open 1v1 DM with @${peer.username || 'User'}${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
+                  className="w-full text-left bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-lg transition border border-gray-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 p-4 flex items-center justify-between gap-3 cursor-pointer select-none focus:outline-none focus:ring-2 focus:ring-blue-400"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="relative flex-shrink-0">
@@ -196,7 +227,7 @@ const FriendsDmPanel = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-bold text-gray-800 dark:text-slate-100 text-sm md:text-base truncate">
+                        <p className="font-bold text-gray-800 dark:text-slate-100 text-sm md:text-base truncate select-none">
                           @{peer.username || 'User'}
                         </p>
                         {thread.isReadOnly ? (
@@ -214,13 +245,8 @@ const FriendsDmPanel = ({
                             {peer.isOnline ? 'Online' : 'Offline'}
                           </span>
                         )}
-                        {hasUnread && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-600 text-white animate-pulse">
-                            New
-                          </span>
-                        )}
                       </div>
-                      <p className="text-xs md:text-sm text-gray-500 dark:text-slate-400 truncate mt-0.5">
+                      <p className="text-xs md:text-sm text-gray-500 dark:text-slate-400 truncate mt-0.5 select-none">
                         {formatShortPreview(thread.lastMessage)}
                       </p>
                     </div>
@@ -228,23 +254,27 @@ const FriendsDmPanel = ({
 
                   <div className="flex items-center gap-2.5 flex-shrink-0">
                     {thread.lastMessage?.createdAt && (
-                      <span className="text-[11px] text-gray-400 dark:text-slate-500 hidden sm:inline">
+                      <span
+                        className={`text-[11px] ${
+                          unreadCount > 0
+                            ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                            : 'text-gray-400 dark:text-slate-500'
+                        }`}
+                      >
                         {formatRelativeClock(thread.lastMessage.createdAt)}
                       </span>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onOpenDmRoom?.(thread.roomId)}
-                      className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-semibold transition flex-shrink-0 ${
-                        thread.isReadOnly
-                          ? 'bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200'
-                          : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white shadow-sm hover:shadow'
-                      }`}
-                    >
-                      {thread.isReadOnly ? 'View' : '💬 Open'}
-                    </button>
+                    {unreadCount > 0 && (
+                      <span
+                        data-testid={`dm-unread-count-${thread.roomId}`}
+                        className="min-w-[24px] h-6 px-2 rounded-full bg-blue-600 text-white text-xs font-bold inline-flex items-center justify-center tabular-nums shadow-sm"
+                        aria-label={`${unreadCount} unread message${unreadCount === 1 ? '' : 's'}`}
+                      >
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    )}
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>

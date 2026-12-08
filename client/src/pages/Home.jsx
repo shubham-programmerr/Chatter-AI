@@ -60,7 +60,7 @@ const Home = () => {
   });
   const [loadingFriends, setLoadingFriends] = useState(false);
   const [busyFriendActionId, setBusyFriendActionId] = useState('');
-  const [unreadDmRoomIds, setUnreadDmRoomIds] = useState(() => new Set());
+  const [unreadDmCounts, setUnreadDmCounts] = useState({});
   const [friendBannerError, setFriendBannerError] = useState('');
   const [preferredFriendsSubView, setPreferredFriendsSubView] = useState(null);
   const [roomInviteNotice, setRoomInviteNotice] = useState(null);
@@ -87,12 +87,20 @@ const Home = () => {
       const res = await axios.get(`${API_URL}/friends/overview`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      const dmThreads = res.data?.dmThreads || [];
       setFriendsData({
         friends: res.data?.friends || [],
         incomingRequests: res.data?.incomingRequests || [],
         outgoingRequests: res.data?.outgoingRequests || [],
-        dmThreads: res.data?.dmThreads || []
+        dmThreads
       });
+      const nextUnreadCounts = {};
+      dmThreads.forEach((t) => {
+        if (t?.roomId && typeof t.unreadCount === 'number' && t.unreadCount > 0) {
+          nextUnreadCounts[String(t.roomId)] = t.unreadCount;
+        }
+      });
+      setUnreadDmCounts(nextUnreadCounts);
       setFriendBannerError('');
     } catch (err) {
       console.error('Failed to fetch friends overview:', err);
@@ -129,22 +137,22 @@ const Home = () => {
     });
     const offDm = onDmActivityUpdated((payload) => {
       if (payload?.roomId && payload?.senderId && String(payload.senderId) !== String(user?._id)) {
-        setUnreadDmRoomIds((prev) => {
-          const next = new Set(prev);
-          next.add(String(payload.roomId));
-          return next;
-        });
+        const rid = String(payload.roomId);
+        setUnreadDmCounts((prev) => ({
+          ...prev,
+          [rid]: (Number(prev[rid]) || 0) + 1
+        }));
       }
       fetchFriendsOverview({ silent: true });
     });
     const offInvite = onRoomInviteReceived((payload) => {
       if (payload?.roomId && payload?.dmRoomId) {
         setRoomInviteNotice(payload);
-        setUnreadDmRoomIds((prev) => {
-          const next = new Set(prev);
-          next.add(String(payload.dmRoomId));
-          return next;
-        });
+        const rid = String(payload.dmRoomId);
+        setUnreadDmCounts((prev) => ({
+          ...prev,
+          [rid]: (Number(prev[rid]) || 0) + 1
+        }));
         fetchFriendsOverview({ silent: true });
       }
     });
@@ -217,15 +225,21 @@ const Home = () => {
   const handleOpenDmRoom = useCallback(
     (roomId) => {
       if (!roomId) return;
-      setUnreadDmRoomIds((prev) => {
-        if (!prev.has(String(roomId))) return prev;
-        const next = new Set(prev);
-        next.delete(String(roomId));
+      const rid = String(roomId);
+      setUnreadDmCounts((prev) => {
+        if (!(rid in prev)) return prev;
+        const next = { ...prev };
+        delete next[rid];
         return next;
       });
       navigate(`/chat/${roomId}`);
     },
     [navigate]
+  );
+
+  const totalUnreadDmMessages = Object.values(unreadDmCounts).reduce(
+    (sum, n) => sum + (Number(n) > 0 ? Number(n) : 0),
+    0
   );
 
   const handleOpenDmWithFriend = async (friendUserId, knownDmRoomId = null) => {
@@ -735,11 +749,15 @@ const Home = () => {
           {/* Rooms / Friends & DMs Section */}
           <div className="lg:col-span-2">
             <div className="mb-4 flex items-center justify-between gap-3 flex-wrap">
-              <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 p-1 shadow-sm border border-gray-200 dark:border-slate-800">
+              <div
+                className="inline-flex rounded-xl bg-white dark:bg-slate-900 p-1 shadow-sm border border-gray-200 dark:border-slate-800 select-none"
+                style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                onContextMenu={(e) => e.preventDefault()}
+              >
                 <button
                   type="button"
                   onClick={() => setActiveHomeTab('rooms')}
-                  className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 ${
+                  className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 select-none ${
                     activeHomeTab === 'rooms'
                       ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
                       : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
@@ -756,7 +774,7 @@ const Home = () => {
                 <button
                   type="button"
                   onClick={() => setActiveHomeTab('friends')}
-                  className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 ${
+                  className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 select-none ${
                     activeHomeTab === 'friends'
                       ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
                       : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
@@ -769,9 +787,9 @@ const Home = () => {
                       {friendsData.friends.length}
                     </span>
                   )}
-                  {(friendsData.incomingRequests.length > 0 || unreadDmRoomIds.size > 0) && (
+                  {(friendsData.incomingRequests.length > 0 || totalUnreadDmMessages > 0) && (
                     <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-rose-500 text-white font-bold">
-                      {friendsData.incomingRequests.length + unreadDmRoomIds.size}
+                      {friendsData.incomingRequests.length + totalUnreadDmMessages}
                     </span>
                   )}
                 </button>
@@ -805,7 +823,7 @@ const Home = () => {
                   dmThreads={friendsData.dmThreads}
                   loading={loadingFriends}
                   busyActionId={busyFriendActionId}
-                  unreadDmRoomIds={unreadDmRoomIds}
+                  unreadDmCounts={unreadDmCounts}
                   preferredView={preferredFriendsSubView}
                   onPreferredViewHandled={() => setPreferredFriendsSubView(null)}
                   onAcceptRequest={handleAcceptFriendRequest}
@@ -879,7 +897,7 @@ const Home = () => {
                                 <span className="text-lg" title={room.passwordProtected ? 'Password-protected private room' : 'Private room'}>🔒</span>
                               ) : null}
                             </div>
-                            <p className="text-gray-500 dark:text-slate-400 text-xs md:text-sm mt-1">
+                            <p className="text-gray-500 dark:text-slate-400 text-xs md:text-sm mt-1 select-none">
                               👤 <span className="font-semibold">{room.owner?.username || 'Unknown'}</span>
                             </p>
                             {room.description && (

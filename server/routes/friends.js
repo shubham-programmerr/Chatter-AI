@@ -74,16 +74,42 @@ router.get('/overview', authMiddleware, async (req, res) => {
 
     const dmRoomIds = dmRooms.map((r) => r._id).filter(Boolean);
     const lastMessageByRoomId = new Map();
+    const unreadCountByRoomId = new Map();
 
     if (dmRoomIds.length > 0 && typeof Message.aggregate === 'function') {
-      const latestDocs = await Message.aggregate([
-        { $match: { room: { $in: dmRoomIds } } },
-        { $sort: { createdAt: -1 } },
-        { $group: { _id: '$room', lastMessage: { $first: '$$ROOT' } } }
+      const reqUserFilterId = mongoose.Types.ObjectId.isValid(uid)
+        ? new mongoose.Types.ObjectId(uid)
+        : uid;
+
+      const [latestDocs, unreadDocs] = await Promise.all([
+        Message.aggregate([
+          { $match: { room: { $in: dmRoomIds } } },
+          { $sort: { createdAt: -1 } },
+          { $group: { _id: '$room', lastMessage: { $first: '$$ROOT' } } }
+        ]),
+        Message.aggregate([
+          {
+            $match: {
+              room: { $in: dmRoomIds },
+              isDeleted: { $ne: true },
+              isBot: { $ne: true },
+              sender: { $ne: reqUserFilterId },
+              'seenBy.user': { $ne: reqUserFilterId }
+            }
+          },
+          { $group: { _id: '$room', count: { $sum: 1 } } }
+        ]).catch(() => [])
       ]);
-      latestDocs.forEach((entry) => {
+
+      (latestDocs || []).forEach((entry) => {
         if (entry?._id) {
           lastMessageByRoomId.set(entry._id.toString(), formatLastMessagePreview(entry.lastMessage));
+        }
+      });
+
+      (unreadDocs || []).forEach((entry) => {
+        if (entry?._id && typeof entry.count === 'number') {
+          unreadCountByRoomId.set(entry._id.toString(), entry.count);
         }
       });
     }
@@ -123,6 +149,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
           acceptedAt: rel.acceptedAt || rel.updatedAt,
           sharedRoom: rel.sharedRoom ? { _id: rel.sharedRoom._id.toString(), name: rel.sharedRoom.name } : null,
           dmRoomId: existingDmId,
+          unreadCount: existingDmId ? unreadCountByRoomId.get(existingDmId) || 0 : 0,
           lastMessage
         });
       } else if (rel.status === 'pending') {
@@ -157,6 +184,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
         peerUser: await formatDmUserSummary(io, peerRaw),
         areFriends,
         isReadOnly: !areFriends,
+        unreadCount: unreadCountByRoomId.get(rid) || 0,
         lastMessage,
         updatedAt: lastMessage?.createdAt || dmRoom.updatedAt || dmRoom.createdAt
       });

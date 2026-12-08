@@ -164,7 +164,9 @@ const InviteFriendsModal = ({
               return (
                 <div
                   key={friend._id}
-                  className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-gray-50/70 dark:bg-slate-800/50"
+                  onContextMenu={(e) => e.preventDefault()}
+                  style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                  className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-gray-200 dark:border-slate-800 bg-gray-50/70 dark:bg-slate-800/50 select-none"
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <div className="relative flex-shrink-0">

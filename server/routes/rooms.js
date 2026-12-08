@@ -3,7 +3,9 @@ const router = express.Router();
 const mongoose = require('mongoose');
 const Room = require('../models/Room');
 const User = require('../models/User');
+const Message = require('../models/Message');
 const authMiddleware = require('../middleware/authMiddleware');
+const { sanitizeProfilePicture } = require('../utils/avatarFilter');
 const { hashRoomPassword, verifyRoomPassword } = require('../utils/roomPassword');
 const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers, getAdminIdSet } = require('../utils/roomAccess');
 const { evaluateDmRoomPermission, buildDmMetaForViewer } = require('../utils/friendship');
@@ -60,6 +62,54 @@ const isRoomOwnerOrAdmin = async (room, userId) => {
   if (room.owner && room.owner.toString() === userId.toString()) return true;
   const user = await User.findById(userId).select('isAdmin').lean();
   return Boolean(user?.isAdmin);
+};
+
+const markDmRoomMessagesSeen = async ({ io, roomId, viewer }) => {
+  if (!roomId || !viewer?._id || viewer.isAdmin || typeof Message.updateMany !== 'function') {
+    return;
+  }
+
+  const viewerId = viewer._id;
+  const seenAt = new Date();
+  let newlySeenIds = [];
+
+  if (typeof Message.find === 'function') {
+    const unread = await Message.find({
+      room: roomId,
+      isBot: { $ne: true },
+      isDeleted: { $ne: true },
+      sender: { $ne: viewerId },
+      'seenBy.user': { $ne: viewerId }
+    })
+      .select('_id')
+      .lean();
+    newlySeenIds = (unread || []).map((m) => m._id?.toString?.()).filter(Boolean);
+    if (newlySeenIds.length === 0) return;
+  }
+
+  await Message.updateMany(
+    {
+      room: roomId,
+      isBot: { $ne: true },
+      isDeleted: { $ne: true },
+      sender: { $ne: viewerId },
+      'seenBy.user': { $ne: viewerId }
+    },
+    { $push: { seenBy: { user: viewerId, seenAt } } }
+  );
+
+  if (io && newlySeenIds.length > 0) {
+    io.to(roomId.toString()).emit('messagesSeen', {
+      roomId: roomId.toString(),
+      messageIds: newlySeenIds,
+      seenByUser: {
+        _id: viewerId.toString(),
+        username: viewer.username || 'User',
+        profilePicture: sanitizeProfilePicture(viewer.profilePicture),
+        seenAt: seenAt.toISOString()
+      }
+    });
+  }
 };
 
 // Get all rooms with pagination (requires auth; hides other users' personal rooms unless admin)
@@ -173,7 +223,7 @@ router.get('/:id/bootstrap', authMiddleware, async (req, res) => {
         .populate('users', ROOM_USER_FIELDS)
         .populate('owner', 'username')
         .lean(),
-      User.findById(req.userId).select('isAdmin').lean()
+      User.findById(req.userId).select('isAdmin username profilePicture').lean()
     ]);
 
     if (!room) return res.status(404).json({ error: 'Room not found' });
@@ -195,7 +245,14 @@ router.get('/:id/bootstrap', authMiddleware, async (req, res) => {
         limit: req.query.limit,
         before: req.query.before,
         isAdmin: permission.isAdmin
-      })
+      }),
+      room.isDM && !permission.isAdmin
+        ? markDmRoomMessagesSeen({
+            io,
+            roomId: req.params.id,
+            viewer: requester || { _id: req.userId, isAdmin: false }
+          }).catch(() => {})
+        : Promise.resolve()
     ]);
 
     if (dmMeta) {

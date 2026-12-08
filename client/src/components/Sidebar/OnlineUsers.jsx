@@ -40,7 +40,12 @@ const OnlineUsers = ({
             const isBusy = Boolean(busyFriendId && (busyFriendId === uid || busyFriendId === rel?.requestId));
 
             return (
-              <div key={user._id} className="flex items-center gap-2 py-2 px-2 rounded-lg hover:bg-blue-50 dark:hover:bg-slate-800 transition group">
+              <div
+                key={user._id}
+                onContextMenu={(e) => e.preventDefault()}
+                style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                className="flex items-center gap-2 py-2 px-2 rounded-lg hover:bg-blue-50 dark:hover:bg-slate-800 transition group select-none"
+              >
                 <UserAvatar
                   src={user.profilePicture}
                   alt={user.username}
