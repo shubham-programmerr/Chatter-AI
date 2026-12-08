@@ -1518,6 +1518,7 @@ const ChatWindow = ({
                         {processingImage ? 'Preparing photo...' : pendingImage ? 'Replace photo' : 'Upload photo'}
                       </span>
                     </button>
+                    {!isDM && (
                     <button
                       type="button"
                       role="menuitem"
@@ -1538,6 +1539,7 @@ const ChatWindow = ({
                         <p className="text-[11px] text-gray-400 dark:text-slate-400 truncate">{onlineTargets.length} online</p>
                       </div>
                     </button>
+                    )}
                     {canInviteFriends && !isDM && (
                       <button
                         type="button"
@@ -1566,7 +1568,13 @@ const ChatWindow = ({
                   aria-expanded={showPlusMenu}
                   aria-haspopup="menu"
                   aria-label="More message options"
-                  title={canInviteFriends && !isDM ? 'Photo, @mention & Invite friend' : 'Photo & @mention'}
+                  title={
+                    isDM
+                      ? 'Upload photo'
+                      : canInviteFriends
+                      ? 'Photo, @mention & Invite friend'
+                      : 'Photo & @mention'
+                  }
                   className={`w-10 h-10 rounded-full flex items-center justify-center transition border disabled:opacity-40 disabled:cursor-not-allowed ${
                     showPlusMenu || pendingImage || showMentionMenu
                       ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
