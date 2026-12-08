@@ -815,14 +815,9 @@ const Home = () => {
                 >
                   <span>💬</span>
                   <span>Friends & DMs</span>
-                  {friendsData.friends.length > 0 && (
-                    <span className={`text-[11px] px-1.5 py-0.5 rounded-full ${activeHomeTab === 'friends' ? 'bg-white/20 text-white' : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300'}`}>
-                      {friendsData.friends.length}
-                    </span>
-                  )}
-                  {(friendsData.incomingRequests.length > 0 || totalUnreadDmMessages > 0) && (
+                  {totalUnreadDmMessages > 0 && (
                     <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-rose-500 text-white font-bold">
-                      {friendsData.incomingRequests.length + totalUnreadDmMessages}
+                      {totalUnreadDmMessages > 99 ? '99+' : totalUnreadDmMessages}
                     </span>
                   )}
                 </button>
