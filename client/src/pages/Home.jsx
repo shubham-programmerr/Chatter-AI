@@ -660,25 +660,25 @@ const Home = () => {
     <div className="min-h-dvh-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
       {/* Header */}
       <header className="bg-white dark:bg-slate-900 shadow-lg border-b border-gray-200 dark:border-slate-800 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-3 md:px-6 py-3 md:py-6">
+        <div className="max-w-7xl mx-auto px-3 md:px-6 py-2.5 md:py-3">
           <div className="flex justify-between items-center gap-2 md:gap-4">
-            <div className="flex items-center gap-2 md:gap-3 min-w-0">
-              <div className="text-2xl sm:text-3xl md:text-4xl flex-shrink-0">💬</div>
+            <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
+              <div className="text-2xl md:text-3xl flex-shrink-0 leading-none">💬</div>
               <div className="min-w-0">
-                <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate leading-tight">
+                <h1 className="text-2xl md:text-[26px] font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate leading-tight">
                   {branding.appTitle}
                 </h1>
-                <p className="text-xs md:text-sm text-gray-500 dark:text-slate-400 font-medium hidden md:block">{branding.subtitle}</p>
+                <p className="text-xs text-gray-500 dark:text-slate-400 font-medium hidden md:block leading-tight">{branding.subtitle}</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 md:gap-4 lg:gap-6 flex-shrink-0">
-              <div className="flex items-center gap-2 md:gap-3">
+            <div className="flex items-center gap-2 md:gap-3 flex-shrink-0">
+              <div className="flex items-center gap-2 md:gap-2.5">
                 <UserAvatar
                   src={user?.profilePicture}
                   alt={user?.username}
-                  imgClassName="w-10 h-10 md:w-12 md:h-12 rounded-full object-cover border-2 border-blue-200 dark:border-slate-700 shadow-sm cursor-pointer hover:scale-105 transition"
-                  fallbackClassName="w-10 h-10 md:w-12 md:h-12 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100 dark:border-slate-700"
+                  imgClassName="w-10 h-10 rounded-full object-cover border-2 border-blue-200 dark:border-slate-700 shadow-sm cursor-pointer hover:scale-105 transition"
+                  fallbackClassName="w-10 h-10 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100 dark:border-slate-700"
                   buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 flex-shrink-0"
                   onClick={() => navigate('/profile')}
                   title={getCustomAvatarUrl(user) ? 'Your profile' : 'Add your profile picture'}
@@ -687,24 +687,24 @@ const Home = () => {
                 <button
                   type="button"
                   onClick={() => navigate('/profile')}
-                  className="text-right hidden sm:block hover:opacity-80 transition cursor-pointer"
+                  className="text-right hidden sm:block hover:opacity-80 transition cursor-pointer leading-tight"
                   title="Open profile"
                 >
-                  <p className="text-sm text-gray-600 dark:text-slate-400">Welcome back</p>
-                  <p className="text-lg md:text-xl font-bold text-gray-800 dark:text-slate-100 truncate">{user?.username}</p>
+                  <p className="text-xs text-gray-600 dark:text-slate-400">Welcome back</p>
+                  <p className="text-sm md:text-base font-bold text-gray-800 dark:text-slate-100 truncate">{user?.username}</p>
                 </button>
               </div>
 
               <ThemeToggleButton
-                className="h-10 min-w-[40px] px-2.5 md:h-auto md:min-w-0 md:px-3.5 md:py-2"
-                iconClassName="text-xl leading-none"
+                className="h-10 min-w-[40px] px-2.5 md:h-9 md:min-w-0 md:px-3 md:py-1.5"
+                iconClassName="text-xl md:text-base leading-none"
                 showLabelOnDesktop
               />
 
               {user?.isAdmin && (
                 <button
                   onClick={() => navigate('/admin')}
-                  className="bg-purple-500 hover:bg-purple-600 text-white h-10 min-w-[40px] md:h-auto md:min-w-0 px-3 md:px-5 py-2 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base inline-flex items-center justify-center flex-shrink-0"
+                  className="bg-purple-500 hover:bg-purple-600 text-white h-10 min-w-[40px] md:h-9 md:min-w-0 px-3 md:px-4 py-2 md:py-1.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm inline-flex items-center justify-center flex-shrink-0"
                   title="Admin Panel"
                 >
                   <span className="inline md:hidden text-xl leading-none">⚙️</span>
@@ -714,7 +714,7 @@ const Home = () => {
 
               <button
                 onClick={handleLogout}
-                className="bg-red-500 hover:bg-red-600 text-white h-10 min-w-[40px] md:h-auto md:min-w-0 px-3 md:px-5 py-2 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base inline-flex items-center justify-center flex-shrink-0"
+                className="bg-red-500 hover:bg-red-600 text-white h-10 min-w-[40px] md:h-9 md:min-w-0 px-3 md:px-4 py-2 md:py-1.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm inline-flex items-center justify-center flex-shrink-0"
                 title="Logout"
               >
                 <span className="inline md:hidden text-xl leading-none">🚪</span>
@@ -726,7 +726,7 @@ const Home = () => {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 md:px-6 py-8 md:py-12">
+      <main className="max-w-7xl mx-auto px-4 md:px-6 py-4 md:py-6">
         {roomInviteNotice && (
           <div className="mb-6 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 rounded-2xl px-4 py-3 shadow-sm flex items-center justify-between gap-3 flex-wrap">
             <p className="text-xs md:text-sm font-medium">
@@ -769,13 +769,13 @@ const Home = () => {
             </span>
           </div>
         )}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 md:gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 md:gap-6">
           {/* Create Room Section */}
           <div className="lg:col-span-1">
-            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg p-6 md:p-8 lg:sticky lg:top-20 border border-gray-200 dark:border-slate-800">
-              <div className="flex items-center gap-2 mb-6">
-                <div className="text-2xl md:text-3xl">✨</div>
-                <h2 className="text-2xl md:text-3xl font-bold text-gray-800 dark:text-slate-100">Create Room</h2>
+            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg p-5 md:p-6 lg:sticky lg:top-20 border border-gray-200 dark:border-slate-800">
+              <div className="flex items-center gap-2 mb-4">
+                <div className="text-xl md:text-2xl">✨</div>
+                <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-slate-100">Create Room</h2>
               </div>
 
               {error && (
@@ -937,13 +937,13 @@ const Home = () => {
                       navigate('/', { replace: true });
                     }
                   }}
-                  className={`px-4 md:px-5 py-2.5 rounded-lg text-sm md:text-base font-bold transition flex items-center gap-2 select-none ${
+                  className={`px-4 py-2 rounded-lg text-sm font-bold transition flex items-center gap-2 select-none ${
                     activeHomeTab === 'rooms'
                       ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
                       : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <span className="text-base md:text-lg">🌐</span>
+                  <span className="text-base">🌐</span>
                   <span>Rooms</span>
                   {totalRooms > 0 && (
                     <span className={`text-xs px-2 py-0.5 rounded-full ${activeHomeTab === 'rooms' ? 'bg-white/20 text-white' : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300'}`}>
@@ -962,13 +962,13 @@ const Home = () => {
                       navigate('/?tab=friends', { replace: true });
                     }
                   }}
-                  className={`px-4 md:px-5 py-2.5 rounded-lg text-sm md:text-base font-bold transition flex items-center gap-2 select-none ${
+                  className={`px-4 py-2 rounded-lg text-sm font-bold transition flex items-center gap-2 select-none ${
                     activeHomeTab === 'friends'
                       ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
                       : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <span className="text-base md:text-lg">💬</span>
+                  <span className="text-base">💬</span>
                   <span>Friends & DMs</span>
                   {totalUnreadDmMessages > 0 && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-rose-500 text-white font-bold">
@@ -1019,8 +1019,8 @@ const Home = () => {
               </div>
             ) : (
               <>
-            <div className="mb-4">
-              <h2 className="text-2xl md:text-3xl font-bold text-gray-800 dark:text-slate-100 flex items-center gap-2">
+            <div className="mb-3">
+              <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-slate-100 flex items-center gap-2">
                 <span>🌐</span> Available Rooms
               </h2>
             </div>
@@ -1065,12 +1065,12 @@ const Home = () => {
                     return (
                       <div
                         key={room._id}
-                        className="bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-xl transition border border-gray-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 p-4 md:p-6 group"
+                        className="bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-xl transition border border-gray-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 p-4 md:p-5 group"
                       >
-                        <div className="flex items-start justify-between mb-3 gap-2">
+                        <div className="flex items-start justify-between mb-2.5 gap-2">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition truncate">
+                              <h3 className="text-xl font-bold text-gray-800 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition truncate">
                                 #{room.name}
                               </h3>
                               {room.isPersonal ? (
@@ -1081,19 +1081,19 @@ const Home = () => {
                                 <span className="text-lg" title={room.passwordProtected ? 'Password-protected private room' : 'Private room'}>🔒</span>
                               ) : null}
                             </div>
-                            <p className="text-gray-500 dark:text-slate-400 text-sm md:text-base mt-1 select-none">
+                            <p className="text-gray-500 dark:text-slate-400 text-sm mt-1 select-none">
                               👤 <span className="font-semibold">{room.owner?.username || 'Unknown'}</span>
                             </p>
                             {room.description && (
-                              <p className="text-gray-600 dark:text-slate-300 mt-2 text-sm md:text-base leading-relaxed line-clamp-2">{room.description}</p>
+                              <p className="text-gray-600 dark:text-slate-300 mt-1.5 text-sm leading-relaxed line-clamp-2">{room.description}</p>
                             )}
                           </div>
                         </div>
-                        <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-100 dark:border-slate-800 gap-2 flex-wrap">
+                        <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-100 dark:border-slate-800 gap-2 flex-wrap">
                           <div className="flex items-center gap-2 md:gap-3 text-gray-600 dark:text-slate-400 flex-wrap">
                             <div className="flex items-center gap-2">
-                              <span className="text-xl">👥</span>
-                              <span className="text-sm md:text-base font-medium">
+                              <span className="text-lg md:text-xl">👥</span>
+                              <span className="text-sm font-medium">
                                 {memberCount} member{memberCount !== 1 ? 's' : ''}
                               </span>
                             </div>
