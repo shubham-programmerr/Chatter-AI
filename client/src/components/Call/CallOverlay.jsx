@@ -104,6 +104,10 @@ const CallOverlay = () => {
                 {callState.peer.uniqueId}
               </p>
             )}
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800/80 text-red-700 dark:text-red-300 text-xs font-semibold">
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
+              <span>Recorded for moderation</span>
+            </div>
 
             <div className="mt-6 grid grid-cols-2 gap-3">
               <button
@@ -155,6 +159,13 @@ const CallOverlay = () => {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <p className="text-xs sm:text-sm font-bold truncate">@{callState.peer.username}</p>
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-500/20 border border-red-400/50 text-red-300 flex-shrink-0"
+                    title="This voice call is recorded for moderation"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" aria-hidden="true" />
+                    <span>Recorded</span>
+                  </span>
                   {peerMuted && callState.status === 'connected' && (
                     <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-700 text-amber-300 flex-shrink-0">
                       Muted

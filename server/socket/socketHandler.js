@@ -25,6 +25,9 @@ const socketHandler = (io) => {
   const { createCallSignalingManager } = require('../utils/callSignaling');
 
   const callSignaling = createCallSignalingManager(io);
+  if (io && typeof io === 'object') {
+    io.verifyCallParticipant = callSignaling.verifyCallParticipant;
+  }
 
   const USER_CACHE_TTL_MS = 30 * 1000;
   const ROOM_USER_FIELDS = 'username avatar profilePicture isOnline isAdmin';

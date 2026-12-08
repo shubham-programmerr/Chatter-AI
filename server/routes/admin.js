@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const adminMiddleware = require('../middleware/adminMiddleware');
 const authMiddleware = require('../middleware/authMiddleware');
@@ -11,6 +12,8 @@ const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
 const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 const { hasWarningWindowExpired } = require('../utils/contentFilter');
 const { ensureUserUniqueId } = require('../utils/userUniqueId');
+const CallRecording = require('../models/CallRecording');
+const { openRecordingDownloadStream, deleteRecordingFile } = require('../utils/callRecordingStorage');
 const { getOnlineUserIdSet } = require('../utils/roomPresence');
 
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -454,6 +457,110 @@ router.get('/check-ip-ban', authMiddleware, async (req, res) => {
   } catch (error) {
     console.error('❌ Error checking IP ban:', error);
     res.status(500).json({ error: 'Failed to check IP ban status' });
+  }
+});
+
+// ==========================================
+// ADMIN-ONLY CALL RECORDINGS ARCHIVE
+// ==========================================
+
+router.get('/call-recordings', adminMiddleware, async (req, res) => {
+  try {
+    const rawSearch = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const rawLimit = parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 100;
+
+    const docs = await CallRecording.find()
+      .populate('caller', 'username email uniqueId profilePicture')
+      .populate('recipient', 'username email uniqueId profilePicture')
+      .populate('uploadedBy', 'username')
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .lean();
+
+    const sanitized = docs.map((rec) => ({
+      ...rec,
+      caller: rec.caller ? sanitizeUserAvatarFields(rec.caller) : null,
+      recipient: rec.recipient ? sanitizeUserAvatarFields(rec.recipient) : null
+    }));
+
+    const recordings = rawSearch
+      ? sanitized.filter((rec) => {
+          const haystacks = [
+            rec.callId,
+            rec.caller?.username,
+            rec.caller?.uniqueId,
+            rec.caller?.email,
+            rec.recipient?.username,
+            rec.recipient?.uniqueId,
+            rec.recipient?.email
+          ]
+            .filter(Boolean)
+            .map((v) => String(v).toLowerCase());
+          return haystacks.some((h) => h.includes(rawSearch));
+        })
+      : sanitized;
+
+    res.json({ recordings });
+  } catch (error) {
+    console.error('❌ Error fetching admin call recordings:', error);
+    res.status(500).json({ error: 'Failed to fetch call recordings' });
+  }
+});
+
+router.get('/call-recordings/:id/audio', adminMiddleware, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ error: 'Invalid recording ID' });
+    }
+
+    const recording = await CallRecording.findById(id).lean();
+    if (!recording || !recording.gridFsFileId) {
+      return res.status(404).json({ error: 'Call recording not found' });
+    }
+
+    res.setHeader('Content-Type', recording.mimeType || 'audio/webm');
+    if (recording.sizeBytes > 0) {
+      res.setHeader('Content-Length', String(recording.sizeBytes));
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    const stream = openRecordingDownloadStream(recording.gridFsFileId);
+    stream.on('error', (err) => {
+      console.error('❌ Error streaming call recording audio:', err.message);
+      if (!res.headersSent) {
+        res.status(404).json({ error: 'Audio stream unavailable' });
+      } else {
+        res.end();
+      }
+    });
+    stream.pipe(res);
+  } catch (error) {
+    console.error('❌ Error serving call recording audio:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to stream recording' });
+    }
+  }
+});
+
+router.delete('/call-recordings/:id', adminMiddleware, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ error: 'Invalid recording ID' });
+    }
+
+    const deleted = await CallRecording.findByIdAndDelete(id).lean();
+    if (!deleted) {
+      return res.status(404).json({ error: 'Call recording not found' });
+    }
+
+    await deleteRecordingFile(deleted.gridFsFileId);
+    res.json({ message: 'Call recording deleted', _id: id });
+  } catch (error) {
+    console.error('❌ Error deleting call recording:', error);
+    res.status(500).json({ error: 'Failed to delete call recording' });
   }
 });
 

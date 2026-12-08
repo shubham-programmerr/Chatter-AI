@@ -6,6 +6,14 @@ import axios from 'axios';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import ThemeToggleButton from '../components/Common/ThemeToggleButton';
 import { sanitizeAvatarUrl } from '../utils/avatar';
+import { formatCallTimer } from '../utils/ringtone';
+
+const formatRecordingSize = (bytes) => {
+  const num = Number(bytes) || 0;
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${Math.round(num / 1024)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+};
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -51,6 +59,12 @@ const Admin = () => {
   const [flaggedMessages, setFlaggedMessages] = useState([]);
   const [bannedIPs, setBannedIPs] = useState([]);
   const [moderationStats, setModerationStats] = useState({});
+  const [callRecordings, setCallRecordings] = useState([]);
+  const [recordingSearchQuery, setRecordingSearchQuery] = useState('');
+  const [recordingAudioUrls, setRecordingAudioUrls] = useState({});
+  const [loadingRecordingAudioId, setLoadingRecordingAudioId] = useState('');
+  const [recordingAudioError, setRecordingAudioError] = useState({});
+  const recordingObjectUrlsRef = useRef({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [previewUserDp, setPreviewUserDp] = useState(null);
@@ -62,6 +76,14 @@ const Admin = () => {
     return () => {
       clearInterval(timer);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      Object.values(recordingObjectUrlsRef.current).forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore object URL revoke error
+        }
+      });
+      recordingObjectUrlsRef.current = {};
     };
   }, []);
 
@@ -102,6 +124,68 @@ const Admin = () => {
       );
     });
   }, [users, userSearchQuery]);
+
+  const filteredRecordings = useMemo(() => {
+    const q = recordingSearchQuery.trim().toLowerCase();
+    if (!q) return callRecordings;
+    return callRecordings.filter((rec) => {
+      const fields = [
+        rec.callId,
+        rec.caller?.username,
+        rec.caller?.uniqueId,
+        rec.caller?.email,
+        rec.recipient?.username,
+        rec.recipient?.uniqueId,
+        rec.recipient?.email
+      ]
+        .filter(Boolean)
+        .map((v) => String(v).toLowerCase());
+      return fields.some((f) => f.includes(q));
+    });
+  }, [callRecordings, recordingSearchQuery]);
+
+  const handleLoadRecordingAudio = async (rec) => {
+    if (!rec?._id || recordingAudioUrls[rec._id]) return;
+    setLoadingRecordingAudioId(rec._id);
+    setRecordingAudioError((prev) => ({ ...prev, [rec._id]: '' }));
+    try {
+      const res = await axios.get(`${API_URL}/admin/call-recordings/${rec._id}/audio`, {
+        headers: { Authorization: `Bearer ${token}` },
+        responseType: 'blob'
+      });
+      const blobUrl = URL.createObjectURL(res.data);
+      recordingObjectUrlsRef.current[rec._id] = blobUrl;
+      setRecordingAudioUrls((prev) => ({ ...prev, [rec._id]: blobUrl }));
+    } catch (err) {
+      setRecordingAudioError((prev) => ({
+        ...prev,
+        [rec._id]: err.response?.data?.error || 'Failed to load recording audio'
+      }));
+    } finally {
+      setLoadingRecordingAudioId('');
+    }
+  };
+
+  const handleDeleteRecording = async (recordingId) => {
+    if (!window.confirm('Delete this call recording permanently?')) return;
+    try {
+      await axios.delete(`${API_URL}/admin/call-recordings/${recordingId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (recordingObjectUrlsRef.current[recordingId]) {
+        URL.revokeObjectURL(recordingObjectUrlsRef.current[recordingId]);
+        delete recordingObjectUrlsRef.current[recordingId];
+      }
+      setRecordingAudioUrls((prev) => {
+        const next = { ...prev };
+        delete next[recordingId];
+        return next;
+      });
+      setCallRecordings((prev) => prev.filter((r) => r._id !== recordingId));
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to delete call recording');
+    }
+  };
 
   const handleCopyUserUniqueId = async (uniqueId) => {
     if (!uniqueId) return;
@@ -146,7 +230,7 @@ const Admin = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [usersRes, roomsRes, statsRes, bannedRes, flaggedRes] = await Promise.all([
+      const [usersRes, roomsRes, statsRes, bannedRes, flaggedRes, recordingsRes] = await Promise.all([
         axios.get(`${API_URL}/admin/users`, {
           headers: { Authorization: `Bearer ${token}` }
         }),
@@ -161,7 +245,10 @@ const Admin = () => {
         }).catch(() => ({ data: [] })),
         axios.get(`${API_URL}/admin/moderation/flagged-messages?page=1&limit=50`, {
           headers: { Authorization: `Bearer ${token}` }
-        }).catch(() => ({ data: [] }))
+        }).catch(() => ({ data: [] })),
+        axios.get(`${API_URL}/admin/call-recordings?limit=100`, {
+          headers: { Authorization: `Bearer ${token}` }
+        }).catch(() => ({ data: { recordings: [] } }))
       ]);
 
       setUsers(usersRes.data);
@@ -169,6 +256,7 @@ const Admin = () => {
       setModerationStats(statsRes.data);
       setBannedIPs(bannedRes.data);
       setFlaggedMessages(flaggedRes.data.flaggedMessages || []);
+      setCallRecordings(recordingsRes.data?.recordings || []);
       setError('');
     } catch (err) {
       console.error('Failed to fetch data:', err);
@@ -411,6 +499,16 @@ const Admin = () => {
                 {moderationStats.totalFlaggedMessages}
               </span>
             )}
+          </button>
+          <button
+            onClick={() => setActiveTab('recordings')}
+            className={`px-6 py-3 rounded-lg font-semibold transition ${
+              activeTab === 'recordings'
+                ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md'
+                : 'bg-white dark:bg-slate-900 text-gray-700 dark:text-slate-200 border border-gray-200 dark:border-slate-700 hover:border-emerald-300 dark:hover:border-emerald-600'
+            }`}
+          >
+            🎙️ Call Recordings ({callRecordings.length})
           </button>
         </div>
 
@@ -916,6 +1014,131 @@ const Admin = () => {
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Admin-Only Call Recordings Archive Tab */}
+        {activeTab === 'recordings' && (
+          <div className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-800 rounded-2xl shadow-lg overflow-hidden">
+            <div className="px-4 sm:px-6 py-4 border-b border-gray-200 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap bg-gray-50/70 dark:bg-slate-900">
+              <div className="relative flex-1 min-w-[240px] max-w-md">
+                <input
+                  type="text"
+                  value={recordingSearchQuery}
+                  onChange={(e) => setRecordingSearchQuery(e.target.value)}
+                  placeholder="🔍 Search calls by username, Unique ID (CH-...), or Call ID"
+                  aria-label="Search call recordings"
+                  className="w-full pl-3.5 pr-9 py-2 rounded-xl border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 dark:focus:ring-emerald-500/40 transition"
+                />
+                {recordingSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setRecordingSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-slate-200 text-sm font-bold px-1"
+                    aria-label="Clear recording search"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm font-medium text-gray-500 dark:text-slate-400">
+                🛡️ Admin-only archive · {filteredRecordings.length} recording{filteredRecordings.length === 1 ? '' : 's'}
+              </p>
+            </div>
+
+            {filteredRecordings.length === 0 ? (
+              <div className="p-10 text-center text-gray-500 dark:text-slate-400 text-sm">
+                <p className="text-4xl mb-2">🎙️</p>
+                <p className="font-semibold text-gray-700 dark:text-slate-200">
+                  {recordingSearchQuery.trim() ? 'No matching call recordings' : 'No call recordings saved yet'}
+                </p>
+                <p className="text-xs mt-1">
+                  Completed disclosed 1v1 DM voice calls will appear here for admin review.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-gray-200 dark:divide-slate-800">
+                {filteredRecordings.map((rec) => {
+                  const audioUrl = recordingAudioUrls[rec._id];
+                  const isLoadingAudio = loadingRecordingAudioId === rec._id;
+                  const audioErr = recordingAudioError[rec._id];
+                  return (
+                    <div key={rec._id} className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/40 transition">
+                      <div className="flex items-start sm:items-center gap-3 min-w-0">
+                        <div className="flex -space-x-2 flex-shrink-0">
+                          <UserAvatar
+                            src={rec.caller?.profilePicture}
+                            alt={rec.caller?.username || 'Caller'}
+                            imgClassName="w-10 h-10 rounded-full object-cover border-2 border-white dark:border-slate-900 shadow"
+                            fallbackClassName="w-10 h-10 border-2 border-white dark:border-slate-900 shadow"
+                            clickableFallback={false}
+                          />
+                          <UserAvatar
+                            src={rec.recipient?.profilePicture}
+                            alt={rec.recipient?.username || 'Recipient'}
+                            imgClassName="w-10 h-10 rounded-full object-cover border-2 border-white dark:border-slate-900 shadow"
+                            fallbackClassName="w-10 h-10 border-2 border-white dark:border-slate-900 shadow"
+                            clickableFallback={false}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-gray-900 dark:text-slate-100 text-sm sm:text-base truncate">
+                            @{rec.caller?.username || 'Unknown'} ↔ @{rec.recipient?.username || 'Unknown'}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-gray-500 dark:text-slate-400">
+                            {rec.caller?.uniqueId && <span className="font-mono text-blue-600 dark:text-blue-400">{rec.caller.uniqueId}</span>}
+                            {rec.caller?.uniqueId && rec.recipient?.uniqueId && <span>·</span>}
+                            {rec.recipient?.uniqueId && <span className="font-mono text-blue-600 dark:text-blue-400">{rec.recipient.uniqueId}</span>}
+                            <span>·</span>
+                            <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                              ⏱ {formatCallTimer(rec.durationSec)}
+                            </span>
+                            <span>·</span>
+                            <span>{formatRecordingSize(rec.sizeBytes)}</span>
+                            <span>·</span>
+                            <span>{formatExactLastSeen(rec.createdAt)}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 flex-shrink-0">
+                        {audioUrl ? (
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <audio controls autoPlay src={audioUrl} className="h-9 max-w-[260px]" />
+                            <a
+                              href={audioUrl}
+                              download={`call-${rec.caller?.username || 'caller'}-${rec.recipient?.username || 'peer'}-${rec.callId}.${rec.mimeType?.includes('mp4') || rec.mimeType?.includes('m4a') ? 'm4a' : rec.mimeType?.includes('ogg') ? 'ogg' : 'webm'}`}
+                              className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 text-xs font-semibold transition"
+                            >
+                              ⬇ Download
+                            </a>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleLoadRecordingAudio(rec)}
+                            disabled={isLoadingAudio}
+                            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition"
+                          >
+                            {isLoadingAudio ? 'Loading...' : '▶ Play Recording'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRecording(rec._id)}
+                          className="px-3 py-2 rounded-lg bg-red-500 hover:bg-red-600 text-white text-xs font-semibold transition"
+                        >
+                          🗑️ Delete
+                        </button>
+                        {audioErr && (
+                          <span className="text-xs text-red-600 dark:text-red-400 w-full">{audioErr}</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

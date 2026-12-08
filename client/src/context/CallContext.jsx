@@ -6,6 +6,15 @@ import {
   startOutgoingRingback,
   unlockCallAudioPlayback
 } from '../utils/ringtone';
+import { createMixedCallRecorder } from '../utils/callRecorder';
+import { normalizeAudioMime } from '../utils/voiceUpload';
+
+const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(
+  'localhost',
+  typeof window !== 'undefined' && window.location.hostname !== 'localhost'
+    ? window.location.hostname
+    : 'localhost'
+);
 
 const CallContext = createContext(null);
 
@@ -98,8 +107,11 @@ export const CallProvider = ({ children }) => {
   const connectedAtRef = useRef(null);
   const timerIntervalRef = useRef(null);
   const noticeTimerRef = useRef(null);
+  const recorderRef = useRef(null);
+  const tokenRef = useRef(token);
 
   socketRef.current = socket;
+  tokenRef.current = token;
 
   const updateCallState = useCallback((nextState) => {
     const resolved = typeof nextState === 'function' ? nextState(callStateRef.current) : nextState;
@@ -147,8 +159,55 @@ export const CallProvider = ({ children }) => {
     }, 500);
   }, []);
 
+  const uploadRecordedAudio = useCallback(({ result, callId, dmRoomId, durationSec, authToken }) => {
+    if (!result?.blob || result.blob.size === 0 || !callId || !dmRoomId || !authToken) return;
+    const mimeType = normalizeAudioMime(result.mimeType || result.blob.type || 'audio/webm');
+    try {
+      fetch(`${API_URL}/calls/recordings`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': mimeType,
+          'x-recording-mime': mimeType,
+          'x-call-id': String(callId),
+          'x-dm-room-id': String(dmRoomId),
+          'x-call-duration': String(Math.max(0, Math.round(durationSec || 0)))
+        },
+        body: result.blob
+      }).catch(() => {});
+    } catch {
+      // Ignore background recording upload failures
+    }
+  }, []);
+
   const cleanupCallResources = useCallback(() => {
     stopActiveTone();
+
+    const activeSnapshot = callStateRef.current;
+    const wasConnectedCall = Boolean(connectedAtRef.current);
+    const computedDuration = wasConnectedCall
+      ? Math.max(0, Math.round((Date.now() - connectedAtRef.current) / 1000))
+      : 0;
+    const activeRecorder = recorderRef.current;
+    recorderRef.current = null;
+    const authTokenSnapshot = tokenRef.current;
+
+    if (activeRecorder) {
+      activeRecorder
+        .stopAndFinalize()
+        .then((recorded) => {
+          if (wasConnectedCall && recorded) {
+            uploadRecordedAudio({
+              result: recorded,
+              callId: activeSnapshot.callId,
+              dmRoomId: activeSnapshot.dmRoomId,
+              durationSec: computedDuration,
+              authToken: authTokenSnapshot
+            });
+          }
+        })
+        .catch(() => {});
+    }
 
     if (disconnectGraceTimerRef.current) {
       clearTimeout(disconnectGraceTimerRef.current);
@@ -207,7 +266,7 @@ export const CallProvider = ({ children }) => {
     setPeerMuted(false);
     setIsAudioBlocked(false);
     updateCallState(IDLE_CALL_STATE);
-  }, [stopActiveTone, updateCallState]);
+  }, [stopActiveTone, updateCallState, uploadRecordedAudio]);
 
   const acquireMicrophone = useCallback(async () => {
     if (
@@ -264,6 +323,9 @@ export const CallProvider = ({ children }) => {
     ({ callId, localStream }) => {
       const pc = new window.RTCPeerConnection({ iceServers: buildIceServers() });
       pcRef.current = pc;
+      if (!recorderRef.current) {
+        recorderRef.current = createMixedCallRecorder({ localStream });
+      }
 
       localStream.getTracks().forEach((track) => {
         pc.addTrack(track, localStream);
@@ -285,6 +347,7 @@ export const CallProvider = ({ children }) => {
             ? event.streams[0]
             : new window.MediaStream([event.track]);
         attachRemoteStream(stream);
+        recorderRef.current?.attachRemoteStream?.(stream);
       };
 
       const handleConnectivityState = () => {

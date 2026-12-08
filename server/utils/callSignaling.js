@@ -70,6 +70,17 @@ const fetchConnectedUserSockets = async (io, userId) => {
 const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS } = {}) => {
   const activeCalls = new Map();
   const userActiveCall = new Map();
+  const recentEndedCalls = new Map();
+  const RECENT_ENDED_TTL_MS = 10 * 60 * 1000;
+
+  const pruneRecentEndedCalls = () => {
+    const cutoff = Date.now() - RECENT_ENDED_TTL_MS;
+    for (const [key, entry] of recentEndedCalls.entries()) {
+      if (!entry || entry.endedAt < cutoff) {
+        recentEndedCalls.delete(key);
+      }
+    }
+  };
 
   const clearRingTimer = (call) => {
     if (call?.ringTimer) {
@@ -194,6 +205,16 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
 
     call.status = 'ended';
     releaseCallTracking(call);
+    pruneRecentEndedCalls();
+    recentEndedCalls.set(call.callId, {
+      callId: call.callId,
+      dmRoomId: call.dmRoomId,
+      callerId: call.callerId,
+      recipientId: call.recipientId,
+      durationSec,
+      status,
+      endedAt: Date.now()
+    });
 
     const endPayload = {
       callId: call.callId,
@@ -540,9 +561,33 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
     }
   };
 
+  const verifyCallParticipant = (callId, userId) => {
+    if (!callId || !userId) return null;
+    const uid = userId.toString();
+    const active = activeCalls.get(callId);
+    if (active && (active.callerId === uid || active.recipientId === uid)) {
+      return {
+        callId: active.callId,
+        dmRoomId: active.dmRoomId,
+        callerId: active.callerId,
+        recipientId: active.recipientId,
+        durationSec: active.connectedAt
+          ? Math.max(0, Math.round((Date.now() - active.connectedAt) / 1000))
+          : 0
+      };
+    }
+    pruneRecentEndedCalls();
+    const ended = recentEndedCalls.get(callId);
+    if (ended && (ended.callerId === uid || ended.recipientId === uid)) {
+      return ended;
+    }
+    return null;
+  };
+
   return {
     registerSocketHandlers,
     handleDisconnect,
+    verifyCallParticipant,
     getActiveCallCount: () => activeCalls.size
   };
 };

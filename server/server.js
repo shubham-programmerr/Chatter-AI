@@ -119,6 +119,9 @@ app.use('/api/rooms', require('./routes/rooms'));
 // Friends & 1v1 DM Routes
 app.use('/api/friends', require('./routes/friends'));
 
+// Call Recording Upload Route
+app.use('/api/calls', require('./routes/calls'));
+
 // Message Routes
 app.use('/api/messages', require('./routes/messages'));
 
