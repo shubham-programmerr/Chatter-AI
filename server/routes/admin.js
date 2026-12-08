@@ -10,12 +10,35 @@ const RoomInvite = require('../models/RoomInvite');
 const { invalidateIPBanCache } = require('../middleware/ipBanMiddleware');
 const { sanitizeUserAvatarFields } = require('../utils/avatarFilter');
 const { hasWarningWindowExpired } = require('../utils/contentFilter');
+const { ensureUserUniqueId } = require('../utils/userUniqueId');
 
-// Get all users
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Get all users (with optional search by username, email, uniqueId, or _id)
 router.get('/users', adminMiddleware, async (req, res) => {
   try {
     console.log('📋 Admin fetching all users');
-    const users = await User.find().select('-password').sort({ createdAt: -1 });
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    let filter = {};
+    if (rawQuery) {
+      const regex = new RegExp(escapeRegex(rawQuery), 'i');
+      const normalizedCompact = rawQuery.toUpperCase().replace(/[\s-]+/g, '');
+      const branches = [{ username: regex }, { email: regex }, { uniqueId: regex }];
+      if (normalizedCompact.length >= 4 && !rawQuery.includes('-')) {
+        const body = normalizedCompact.startsWith('CH') ? normalizedCompact.slice(2) : normalizedCompact;
+        if (body) {
+          branches.push({ uniqueId: new RegExp(escapeRegex(body), 'i') });
+        }
+      }
+      filter = { $or: branches };
+    }
+
+    const users = await User.find(filter).select('-password').sort({ createdAt: -1 });
+    for (const u of users) {
+      if (!u.uniqueId) {
+        await ensureUserUniqueId(User, u);
+      }
+    }
     console.log('✅ Total users:', users.length);
     res.json(users.map(sanitizeUserAvatarFields));
   } catch (error) {
@@ -29,9 +52,9 @@ router.get('/rooms', adminMiddleware, async (req, res) => {
   try {
     console.log('📋 Admin fetching all rooms');
     const rooms = await Room.find()
-      .populate('owner', 'username email')
-      .populate('users', 'username')
-      .populate('dmParticipants', 'username email')
+      .populate('owner', 'username email uniqueId')
+      .populate('users', 'username uniqueId')
+      .populate('dmParticipants', 'username email uniqueId')
       .sort({ createdAt: -1 });
     console.log('✅ Total rooms:', rooms.length);
     res.json(rooms);

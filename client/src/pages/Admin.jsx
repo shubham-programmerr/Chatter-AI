@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
@@ -13,6 +13,9 @@ const Admin = () => {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('users');
   const [users, setUsers] = useState([]);
+  const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [copiedUserUniqueId, setCopiedUserUniqueId] = useState('');
+  const copyTimerRef = useRef(null);
   const [rooms, setRooms] = useState([]);
   const [flaggedMessages, setFlaggedMessages] = useState([]);
   const [bannedIPs, setBannedIPs] = useState([]);
@@ -20,6 +23,46 @@ const Admin = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [previewUserDp, setPreviewUserDp] = useState(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearchQuery.trim().toLowerCase();
+    if (!q) return users;
+    const compactQ = q.replace(/[\s-]+/g, '');
+    return users.filter((u) => {
+      const uname = (u.username || '').toLowerCase();
+      const email = (u.email || '').toLowerCase();
+      const uniqueId = (u.uniqueId || '').toLowerCase();
+      const compactUniqueId = uniqueId.replace(/[\s-]+/g, '');
+      const rawId = (u._id || '').toString().toLowerCase();
+      return (
+        uname.includes(q) ||
+        email.includes(q) ||
+        uniqueId.includes(q) ||
+        (compactQ && compactUniqueId.includes(compactQ)) ||
+        rawId.includes(q)
+      );
+    });
+  }, [users, userSearchQuery]);
+
+  const handleCopyUserUniqueId = async (uniqueId) => {
+    if (!uniqueId) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(uniqueId);
+      }
+      setCopiedUserUniqueId(uniqueId);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedUserUniqueId(''), 1800);
+    } catch {
+      // Ignore clipboard failure gracefully
+    }
+  };
 
   // Redirect if not admin
   useEffect(() => {
@@ -321,11 +364,40 @@ const Admin = () => {
         {/* Users Tab */}
         {activeTab === 'users' && (
           <div className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-800 rounded-2xl shadow-lg overflow-hidden">
+            <div className="px-4 sm:px-6 py-4 border-b border-gray-200 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap bg-gray-50/70 dark:bg-slate-900">
+              <div className="relative flex-1 min-w-[240px] max-w-md">
+                <input
+                  type="text"
+                  value={userSearchQuery}
+                  onChange={(e) => setUserSearchQuery(e.target.value)}
+                  placeholder="🔍 Search by username, Unique ID (CH-...), or email"
+                  aria-label="Search users by username, Unique ID, or email"
+                  className="w-full pl-3.5 pr-9 py-2 rounded-xl border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-500/40 transition"
+                />
+                {userSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setUserSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-slate-200 text-sm font-bold px-1"
+                    title="Clear search"
+                    aria-label="Clear user search"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm font-medium text-gray-500 dark:text-slate-400">
+                {userSearchQuery.trim()
+                  ? `Showing ${filteredUsers.length} of ${users.length} users`
+                  : `${users.length} total user${users.length === 1 ? '' : 's'}`}
+              </p>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-gradient-to-r from-blue-50 to-purple-50 dark:from-slate-800 dark:to-slate-900 border-b border-gray-200 dark:border-slate-800">
                   <tr>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">User</th>
+                    <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Unique ID</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Email</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Status</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 dark:text-slate-200">Role</th>
@@ -334,7 +406,21 @@ const Admin = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-800">
-                  {users.map((u) => (
+                  {filteredUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-6 py-10 text-center text-sm text-gray-500 dark:text-slate-400">
+                        No users found matching &quot;{userSearchQuery}&quot;.{' '}
+                        <button
+                          type="button"
+                          onClick={() => setUserSearchQuery('')}
+                          className="text-blue-600 dark:text-blue-400 font-semibold hover:underline ml-1"
+                        >
+                          Clear search
+                        </button>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredUsers.map((u) => (
                     <tr key={u._id} className="hover:bg-gray-50 dark:hover:bg-slate-800/60 transition">
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
@@ -348,6 +434,7 @@ const Admin = () => {
                               setPreviewUserDp({
                                 username: u.username,
                                 email: u.email,
+                                uniqueId: u.uniqueId || '',
                                 isAdmin: Boolean(u.isAdmin),
                                 dpUrl
                               })
@@ -362,6 +449,7 @@ const Admin = () => {
                               setPreviewUserDp({
                                 username: u.username,
                                 email: u.email,
+                                uniqueId: u.uniqueId || '',
                                 isAdmin: Boolean(u.isAdmin),
                                 dpUrl: u.profilePicture || ''
                               })
@@ -372,6 +460,26 @@ const Admin = () => {
                             {u.username}
                           </button>
                         </div>
+                      </td>
+                      <td className="px-6 py-4">
+                        {u.uniqueId ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 select-all">
+                              {u.uniqueId}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyUserUniqueId(u.uniqueId)}
+                              className="text-xs px-1.5 py-1 rounded bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-600 dark:text-slate-300 transition"
+                              title={`Copy ${u.uniqueId}`}
+                              aria-label={`Copy ${u.username}'s Unique ID`}
+                            >
+                              {copiedUserUniqueId === u.uniqueId ? '✓' : '📋'}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-gray-400 dark:text-slate-500">—</span>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-gray-600 dark:text-slate-300 text-sm">{u.email}</td>
                       <td className="px-6 py-4">
@@ -427,7 +535,8 @@ const Admin = () => {
                         )}
                       </td>
                     </tr>
-                  ))}
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -752,6 +861,11 @@ const Admin = () => {
                 <p className="font-bold text-gray-800 dark:text-slate-100 truncate">
                   {previewUserDp.username} {previewUserDp.isAdmin ? '👑' : ''}
                 </p>
+                {previewUserDp.uniqueId && (
+                  <p className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400 mt-0.5">
+                    {previewUserDp.uniqueId}
+                  </p>
+                )}
                 {previewUserDp.email && (
                   <p className="text-xs text-gray-500 dark:text-slate-400 truncate">{previewUserDp.email}</p>
                 )}
