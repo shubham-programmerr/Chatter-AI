@@ -66,6 +66,7 @@ const DEFAULT_CALL_CONTEXT = {
   callState: IDLE_CALL_STATE,
   elapsedSec: 0,
   isMuted: false,
+  isSpeakerOn: false,
   peerMuted: false,
   isAudioBlocked: false,
   callNotice: '',
@@ -75,6 +76,7 @@ const DEFAULT_CALL_CONTEXT = {
   declineCall: () => {},
   endCall: () => {},
   toggleMute: () => {},
+  toggleSpeaker: async () => {},
   retryRemoteAudioPlayback: async () => {},
   dismissNotice: () => {}
 };
@@ -91,11 +93,13 @@ export const CallProvider = ({ children }) => {
   const [callState, setCallState] = useState(IDLE_CALL_STATE);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState(false);
   const [peerMuted, setPeerMuted] = useState(false);
   const [isAudioBlocked, setIsAudioBlocked] = useState(false);
   const [callNotice, setCallNotice] = useState('');
 
   const callStateRef = useRef(IDLE_CALL_STATE);
+  const isSpeakerOnRef = useRef(false);
   const socketRef = useRef(socket);
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
@@ -286,10 +290,51 @@ export const CallProvider = ({ children }) => {
 
     setElapsedSec(0);
     setIsMuted(false);
+    isSpeakerOnRef.current = false;
+    setIsSpeakerOn(false);
     setPeerMuted(false);
     setIsAudioBlocked(false);
     updateCallState(IDLE_CALL_STATE);
   }, [stopActiveTone, updateCallState, uploadRecordedAudio]);
+
+  const applyAudioOutputSink = useCallback(async (audioEl, preferSpeaker) => {
+    if (!audioEl || typeof audioEl.setSinkId !== 'function') {
+      return { routed: false, reason: 'unsupported' };
+    }
+    try {
+      let targetSinkId = '';
+      let matchedHardware = false;
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const outputs = (devices || []).filter((d) => d && d.kind === 'audiooutput' && d.deviceId);
+        const speakerDev = outputs.find((d) => /speaker|loud/i.test(d.label || ''));
+        const phoneDev =
+          outputs.find((d) => /earpiece|handset|receiver|phone/i.test(d.label || '')) ||
+          (speakerDev ? outputs.find((d) => d.deviceId === 'default' && d.deviceId !== speakerDev.deviceId) : null) ||
+          outputs.find((d) => d.deviceId === 'default');
+
+        if (preferSpeaker && speakerDev) {
+          targetSinkId = speakerDev.deviceId;
+          matchedHardware = true;
+        } else if (!preferSpeaker && phoneDev) {
+          targetSinkId = phoneDev.deviceId;
+          matchedHardware = Boolean(speakerDev || /earpiece|handset|receiver|phone/i.test(phoneDev.label || ''));
+        } else if (outputs.length > 1) {
+          const nonDefault = outputs.find((d) => d.deviceId !== 'default' && d.deviceId !== 'communications');
+          targetSinkId = preferSpeaker && nonDefault ? nonDefault.deviceId : 'default';
+          matchedHardware = Boolean(nonDefault);
+        }
+      }
+
+      if (targetSinkId) {
+        await audioEl.setSinkId(targetSinkId);
+        return { routed: matchedHardware, sinkId: targetSinkId };
+      }
+      return { routed: false, reason: 'single_sink' };
+    } catch (err) {
+      return { routed: false, reason: err?.name || 'error' };
+    }
+  }, []);
 
   const acquireMicrophone = useCallback(async () => {
     if (
@@ -319,13 +364,14 @@ export const CallProvider = ({ children }) => {
 
     audioEl.srcObject = stream;
     audioEl.muted = false;
+    applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
     const playPromise = audioEl.play();
     if (playPromise && typeof playPromise.then === 'function') {
       playPromise
         .then(() => setIsAudioBlocked(false))
         .catch(() => setIsAudioBlocked(true));
     }
-  }, []);
+  }, [applyAudioOutputSink]);
 
   const retryRemoteAudioPlayback = useCallback(async () => {
     await unlockCallAudioPlayback(remoteAudioRef.current);
@@ -334,13 +380,14 @@ export const CallProvider = ({ children }) => {
       try {
         audioEl.srcObject = remoteStreamRef.current;
         audioEl.muted = false;
+        await applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
         await audioEl.play();
         setIsAudioBlocked(false);
       } catch {
         setIsAudioBlocked(true);
       }
     }
-  }, []);
+  }, [applyAudioOutputSink]);
 
   const setupPeerConnection = useCallback(
     ({ callId, localStream }) => {
@@ -578,6 +625,24 @@ export const CallProvider = ({ children }) => {
     }
   }, [isMuted]);
 
+  const toggleSpeaker = useCallback(async () => {
+    const nextSpeaker = !isSpeakerOnRef.current;
+    isSpeakerOnRef.current = nextSpeaker;
+    setIsSpeakerOn(nextSpeaker);
+
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+
+    const result = await applyAudioOutputSink(audioEl, nextSpeaker);
+    if (!result?.routed && (result?.reason === 'unsupported' || result?.reason === 'single_sink')) {
+      showNotice(
+        nextSpeaker
+          ? 'Speaker selected (use your device audio menu if browser keeps earpiece).'
+          : 'Phone earpiece selected (use your device audio menu if browser keeps speaker).'
+      );
+    }
+  }, [applyAudioOutputSink, showNotice]);
+
   useEffect(() => {
     if (!socket) return undefined;
 
@@ -767,6 +832,7 @@ export const CallProvider = ({ children }) => {
       callState,
       elapsedSec,
       isMuted,
+      isSpeakerOn,
       peerMuted,
       isAudioBlocked,
       callNotice,
@@ -776,6 +842,7 @@ export const CallProvider = ({ children }) => {
       declineCall,
       endCall,
       toggleMute,
+      toggleSpeaker,
       retryRemoteAudioPlayback,
       dismissNotice
     }),
@@ -783,6 +850,7 @@ export const CallProvider = ({ children }) => {
       callState,
       elapsedSec,
       isMuted,
+      isSpeakerOn,
       peerMuted,
       isAudioBlocked,
       callNotice,
@@ -791,6 +859,7 @@ export const CallProvider = ({ children }) => {
       declineCall,
       endCall,
       toggleMute,
+      toggleSpeaker,
       retryRemoteAudioPlayback,
       dismissNotice
     ]
