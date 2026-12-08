@@ -1,74 +1,185 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import io from 'socket.io-client';
 
-const SOCKET_URL = (process.env.REACT_APP_SOCKET_URL || 'http://localhost:5000').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
+const SOCKET_URL = (process.env.REACT_APP_SOCKET_URL || 'http://localhost:5000').replace(
+  'localhost',
+  window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost'
+);
+
+const TEARDOWN_GRACE_MS = 1500;
+
+let sharedSocket = null;
+let sharedToken = null;
+let sharedConnected = false;
+let subscriberCount = 0;
+let teardownTimer = null;
+let wakeListenersAttached = false;
+const statusListeners = new Set();
+
+const notifyStatusListeners = () => {
+  statusListeners.forEach((listener) => {
+    try {
+      listener(sharedSocket, sharedConnected);
+    } catch {
+      // Ignore unmounted listener failures
+    }
+  });
+};
+
+const wakeReconnect = () => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (sharedSocket && sharedSocket.disconnected) {
+    sharedSocket.connect();
+  }
+};
+
+const attachGlobalWakeListeners = () => {
+  if (wakeListenersAttached || typeof window === 'undefined') return;
+  wakeListenersAttached = true;
+  window.addEventListener('online', wakeReconnect);
+  window.addEventListener('focus', wakeReconnect);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', wakeReconnect);
+  }
+};
+
+const detachGlobalWakeListeners = () => {
+  if (!wakeListenersAttached || typeof window === 'undefined') return;
+  wakeListenersAttached = false;
+  window.removeEventListener('online', wakeReconnect);
+  window.removeEventListener('focus', wakeReconnect);
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', wakeReconnect);
+  }
+};
+
+export const disconnectSharedSocket = () => {
+  if (teardownTimer) {
+    clearTimeout(teardownTimer);
+    teardownTimer = null;
+  }
+  detachGlobalWakeListeners();
+  if (sharedSocket) {
+    try {
+      sharedSocket.disconnect();
+    } catch {
+      // Ignore disconnect cleanup error
+    }
+    sharedSocket = null;
+  }
+  sharedToken = null;
+  sharedConnected = false;
+  notifyStatusListeners();
+};
+
+const ensureSharedSocket = (token) => {
+  if (!token) {
+    disconnectSharedSocket();
+    return null;
+  }
+
+  if (sharedSocket && sharedToken === token) {
+    return sharedSocket;
+  }
+
+  disconnectSharedSocket();
+
+  const newSocket = io(SOCKET_URL, {
+    transports: ['websocket', 'polling'],
+    reconnection: true,
+    reconnectionDelay: 500,
+    reconnectionDelayMax: 3000,
+    reconnectionAttempts: Infinity,
+    timeout: 15000,
+    auth: { token }
+  });
+
+  sharedSocket = newSocket;
+  sharedToken = token;
+  sharedConnected = Boolean(newSocket.connected);
+
+  newSocket.on('connect', () => {
+    if (sharedSocket !== newSocket) return;
+    console.log('✅ Socket connected:', newSocket.id);
+    sharedConnected = true;
+    notifyStatusListeners();
+  });
+
+  newSocket.on('disconnect', () => {
+    if (sharedSocket !== newSocket) return;
+    console.log('❌ Socket disconnected');
+    sharedConnected = false;
+    notifyStatusListeners();
+  });
+
+  newSocket.on('error', (error) => {
+    console.error('Socket error:', error);
+  });
+
+  newSocket.on('ipBanned', (payload) => {
+    console.warn('🚫 Socket notified IP ban:', payload);
+    window.dispatchEvent(new CustomEvent('chatterai:ip-banned', { detail: payload }));
+  });
+
+  attachGlobalWakeListeners();
+  return newSocket;
+};
 
 const useSocket = () => {
-  const [socket, setSocket] = useState(null);
-  const [isConnected, setIsConnected] = useState(false);
-  const socketRef = useRef(null);
+  const initialToken = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
+  const activeExisting =
+    initialToken && sharedSocket && sharedToken === initialToken ? sharedSocket : null;
+
+  const [socket, setSocket] = useState(() => activeExisting);
+  const [isConnected, setIsConnected] = useState(() =>
+    Boolean(activeExisting && sharedConnected)
+  );
+  const socketRef = useRef(activeExisting);
 
   useEffect(() => {
-    // SECURITY: Get token for authenticated socket connection
-    const token = localStorage.getItem('token');
-    
-    if (!token) {
-      console.log('⚠️ No token found, socket connection skipped');
-      return;
+    if (teardownTimer) {
+      clearTimeout(teardownTimer);
+      teardownTimer = null;
     }
 
-    // Create socket connection with JWT auth (WebSocket-first for low latency + resilient reconnects)
-    const newSocket = io(SOCKET_URL, {
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionDelay: 500,
-      reconnectionDelayMax: 3000,
-      reconnectionAttempts: Infinity,
-      timeout: 15000,
-      auth: {
-        token: token
-      }
-    });
+    subscriberCount += 1;
+    const token = localStorage.getItem('token');
 
-    newSocket.on('connect', () => {
-      console.log('✅ Socket connected:', newSocket.id);
-      setIsConnected(true);
-    });
-
-    newSocket.on('disconnect', () => {
-      console.log('❌ Socket disconnected');
+    if (!token) {
+      console.log('⚠️ No token found, socket connection skipped');
+      disconnectSharedSocket();
+      socketRef.current = null;
+      setSocket(null);
       setIsConnected(false);
-    });
+    } else {
+      const s = ensureSharedSocket(token);
+      socketRef.current = s;
+      setSocket(s);
+      setIsConnected(Boolean(s?.connected));
+    }
 
-    newSocket.on('error', (error) => {
-      console.error('Socket error:', error);
-    });
-
-    newSocket.on('ipBanned', (payload) => {
-      console.warn('🚫 Socket notified IP ban:', payload);
-      window.dispatchEvent(new CustomEvent('chatterai:ip-banned', { detail: payload }));
-    });
-
-    const wakeReconnect = () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (newSocket.disconnected) {
-        newSocket.connect();
-      }
+    const handleStatus = (nextSocket, nextConnected) => {
+      socketRef.current = nextSocket;
+      setSocket(nextSocket);
+      setIsConnected(Boolean(nextConnected));
     };
-
-    window.addEventListener('online', wakeReconnect);
-    window.addEventListener('focus', wakeReconnect);
-    document.addEventListener('visibilitychange', wakeReconnect);
-
-    socketRef.current = newSocket;
-    setSocket(newSocket);
+    statusListeners.add(handleStatus);
 
     return () => {
-      window.removeEventListener('online', wakeReconnect);
-      window.removeEventListener('focus', wakeReconnect);
-      document.removeEventListener('visibilitychange', wakeReconnect);
-      newSocket.disconnect();
+      statusListeners.delete(handleStatus);
+      subscriberCount = Math.max(0, subscriberCount - 1);
+      if (subscriberCount === 0) {
+        if (!localStorage.getItem('token')) {
+          disconnectSharedSocket();
+        } else {
+          teardownTimer = setTimeout(() => {
+            if (subscriberCount === 0) {
+              disconnectSharedSocket();
+            }
+          }, TEARDOWN_GRACE_MS);
+        }
+      }
     };
   }, []);
 
@@ -106,104 +217,42 @@ const useSocket = () => {
     socketRef.current?.emit('leaveRoom', { roomId, userId });
   }, []);
 
-  const onMessageReceived = useCallback((callback) => {
-    socketRef.current?.on('messageReceived', callback);
-    return () => socketRef.current?.off('messageReceived', callback);
+  const subscribeSocketEvent = useCallback((eventName, callback) => {
+    const target = socketRef.current;
+    if (!target || typeof callback !== 'function') return () => {};
+    target.on(eventName, callback);
+    return () => target.off(eventName, callback);
   }, []);
 
-  const onUserTyping = useCallback((callback) => {
-    socketRef.current?.on('userTyping', callback);
-    return () => socketRef.current?.off('userTyping', callback);
-  }, []);
-
-  const onUserStoppedTyping = useCallback((callback) => {
-    socketRef.current?.on('userStoppedTyping', callback);
-    return () => socketRef.current?.off('userStoppedTyping', callback);
-  }, []);
-
-  const onUserJoined = useCallback((callback) => {
-    socketRef.current?.on('userJoined', callback);
-    return () => socketRef.current?.off('userJoined', callback);
-  }, []);
-
-  const onUserLeft = useCallback((callback) => {
-    socketRef.current?.on('userLeft', callback);
-    return () => socketRef.current?.off('userLeft', callback);
-  }, []);
-
-  const onRoomUsersUpdated = useCallback((callback) => {
-    socketRef.current?.on('roomUsersUpdated', callback);
-    return () => socketRef.current?.off('roomUsersUpdated', callback);
-  }, []);
+  const onMessageReceived = useCallback((callback) => subscribeSocketEvent('messageReceived', callback), [subscribeSocketEvent]);
+  const onUserTyping = useCallback((callback) => subscribeSocketEvent('userTyping', callback), [subscribeSocketEvent]);
+  const onUserStoppedTyping = useCallback((callback) => subscribeSocketEvent('userStoppedTyping', callback), [subscribeSocketEvent]);
+  const onUserJoined = useCallback((callback) => subscribeSocketEvent('userJoined', callback), [subscribeSocketEvent]);
+  const onUserLeft = useCallback((callback) => subscribeSocketEvent('userLeft', callback), [subscribeSocketEvent]);
+  const onRoomUsersUpdated = useCallback((callback) => subscribeSocketEvent('roomUsersUpdated', callback), [subscribeSocketEvent]);
 
   const reactToMessage = useCallback((roomId, messageId, emoji, userId) => {
     socketRef.current?.emit('reactToMessage', { roomId, messageId, emoji, userId });
   }, []);
 
-  const onMessageReactionUpdated = useCallback((callback) => {
-    socketRef.current?.on('messageReactionUpdated', callback);
-    return () => socketRef.current?.off('messageReactionUpdated', callback);
-  }, []);
+  const onMessageReactionUpdated = useCallback((callback) => subscribeSocketEvent('messageReactionUpdated', callback), [subscribeSocketEvent]);
 
   const markMessagesSeen = useCallback((roomId, messageIds) => {
     if (!roomId || !Array.isArray(messageIds) || messageIds.length === 0) return;
     socketRef.current?.emit('markMessagesSeen', { roomId, messageIds });
   }, []);
 
-  const onMessagesSeen = useCallback((callback) => {
-    socketRef.current?.on('messagesSeen', callback);
-    return () => socketRef.current?.off('messagesSeen', callback);
-  }, []);
-
-  const onMessageDeleted = useCallback((callback) => {
-    socketRef.current?.on('messageDeleted', callback);
-    return () => socketRef.current?.off('messageDeleted', callback);
-  }, []);
-
-  const onMessageEdited = useCallback((callback) => {
-    socketRef.current?.on('messageEdited', callback);
-    return () => socketRef.current?.off('messageEdited', callback);
-  }, []);
-
-  const onRoomPinnedMessageUpdated = useCallback((callback) => {
-    socketRef.current?.on('roomPinnedMessageUpdated', callback);
-    return () => socketRef.current?.off('roomPinnedMessageUpdated', callback);
-  }, []);
-
-  const onFriendshipUpdated = useCallback((callback) => {
-    socketRef.current?.on('friendshipUpdated', callback);
-    return () => socketRef.current?.off('friendshipUpdated', callback);
-  }, []);
-
-  const onDmFriendshipStatusChanged = useCallback((callback) => {
-    socketRef.current?.on('dmFriendshipStatusChanged', callback);
-    return () => socketRef.current?.off('dmFriendshipStatusChanged', callback);
-  }, []);
-
-  const onDmActivityUpdated = useCallback((callback) => {
-    socketRef.current?.on('dmActivityUpdated', callback);
-    return () => socketRef.current?.off('dmActivityUpdated', callback);
-  }, []);
-
-  const onRoomInviteReceived = useCallback((callback) => {
-    socketRef.current?.on('roomInviteReceived', callback);
-    return () => socketRef.current?.off('roomInviteReceived', callback);
-  }, []);
-
-  const onRoomInviteUpdated = useCallback((callback) => {
-    socketRef.current?.on('roomInviteUpdated', callback);
-    return () => socketRef.current?.off('roomInviteUpdated', callback);
-  }, []);
-
-  const onRoomMemberCountUpdated = useCallback((callback) => {
-    socketRef.current?.on('roomMemberCountUpdated', callback);
-    return () => socketRef.current?.off('roomMemberCountUpdated', callback);
-  }, []);
-
-  const onUserPresenceChanged = useCallback((callback) => {
-    socketRef.current?.on('userPresenceChanged', callback);
-    return () => socketRef.current?.off('userPresenceChanged', callback);
-  }, []);
+  const onMessagesSeen = useCallback((callback) => subscribeSocketEvent('messagesSeen', callback), [subscribeSocketEvent]);
+  const onMessageDeleted = useCallback((callback) => subscribeSocketEvent('messageDeleted', callback), [subscribeSocketEvent]);
+  const onMessageEdited = useCallback((callback) => subscribeSocketEvent('messageEdited', callback), [subscribeSocketEvent]);
+  const onRoomPinnedMessageUpdated = useCallback((callback) => subscribeSocketEvent('roomPinnedMessageUpdated', callback), [subscribeSocketEvent]);
+  const onFriendshipUpdated = useCallback((callback) => subscribeSocketEvent('friendshipUpdated', callback), [subscribeSocketEvent]);
+  const onDmFriendshipStatusChanged = useCallback((callback) => subscribeSocketEvent('dmFriendshipStatusChanged', callback), [subscribeSocketEvent]);
+  const onDmActivityUpdated = useCallback((callback) => subscribeSocketEvent('dmActivityUpdated', callback), [subscribeSocketEvent]);
+  const onRoomInviteReceived = useCallback((callback) => subscribeSocketEvent('roomInviteReceived', callback), [subscribeSocketEvent]);
+  const onRoomInviteUpdated = useCallback((callback) => subscribeSocketEvent('roomInviteUpdated', callback), [subscribeSocketEvent]);
+  const onRoomMemberCountUpdated = useCallback((callback) => subscribeSocketEvent('roomMemberCountUpdated', callback), [subscribeSocketEvent]);
+  const onUserPresenceChanged = useCallback((callback) => subscribeSocketEvent('userPresenceChanged', callback), [subscribeSocketEvent]);
 
   return {
     socket,

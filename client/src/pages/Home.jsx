@@ -9,7 +9,13 @@ import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import RoomPasswordModal from '../components/Common/RoomPasswordModal';
 import ThemeToggleButton from '../components/Common/ThemeToggleButton';
 import FriendsDmPanel from '../components/Home/FriendsDmPanel';
-import { getCachedHomeRooms, setCachedHomeRooms, prefetchRoomBootstrap } from '../utils/roomCache';
+import {
+  getCachedHomeRooms,
+  setCachedHomeRooms,
+  getCachedFriendsOverview,
+  setCachedFriendsOverview,
+  prefetchRoomBootstrap
+} from '../utils/roomCache';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
@@ -79,20 +85,28 @@ const Home = () => {
   const [totalRooms, setTotalRooms] = useState(0);
   const [isLoadingRooms, setIsLoadingRooms] = useState(true);
 
-  const fetchFriendsOverview = useCallback(async ({ silent = false } = {}) => {
-    if (!token) return;
-    if (!silent) {
-      setLoadingFriends(true);
-    }
-    try {
-      const res = await axios.get(`${API_URL}/friends/overview`, {
-        headers: { Authorization: `Bearer ${token}` }
+  const warmDmThread = useCallback(
+    (dmRoomId) => {
+      if (!dmRoomId || !token) return;
+      prefetchRoomBootstrap({
+        roomId: dmRoomId,
+        token,
+        userId: user?._id,
+        apiUrl: API_URL,
+        prefetch: true
       });
-      const dmThreads = res.data?.dmThreads || [];
+    },
+    [token, user?._id]
+  );
+
+  const applyFriendsOverviewData = useCallback(
+    (overview, { warmTopThreads = false } = {}) => {
+      if (!overview) return;
+      const dmThreads = overview.dmThreads || [];
       setFriendsData({
-        friends: res.data?.friends || [],
-        incomingRequests: res.data?.incomingRequests || [],
-        outgoingRequests: res.data?.outgoingRequests || [],
+        friends: overview.friends || [],
+        incomingRequests: overview.incomingRequests || [],
+        outgoingRequests: overview.outgoingRequests || [],
         dmThreads
       });
       const nextUnreadCounts = {};
@@ -102,16 +116,45 @@ const Home = () => {
         }
       });
       setUnreadDmCounts(nextUnreadCounts);
-      setFriendBannerError('');
-    } catch (err) {
-      console.error('Failed to fetch friends overview:', err);
-      if (!silent) {
-        setFriendBannerError(err.response?.data?.error || 'Failed to load friends and DMs');
+      if (warmTopThreads) {
+        dmThreads.slice(0, 3).forEach((t) => {
+          if (t?.roomId) warmDmThread(t.roomId);
+        });
       }
-    } finally {
-      setLoadingFriends(false);
-    }
-  }, [token]);
+    },
+    [warmDmThread]
+  );
+
+  const fetchFriendsOverview = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!token) return;
+      if (!silent) {
+        setLoadingFriends(true);
+      }
+      try {
+        const res = await axios.get(`${API_URL}/friends/overview`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const payload = {
+          friends: res.data?.friends || [],
+          incomingRequests: res.data?.incomingRequests || [],
+          outgoingRequests: res.data?.outgoingRequests || [],
+          dmThreads: res.data?.dmThreads || []
+        };
+        applyFriendsOverviewData(payload, { warmTopThreads: true });
+        setCachedFriendsOverview(user?._id, payload);
+        setFriendBannerError('');
+      } catch (err) {
+        console.error('Failed to fetch friends overview:', err);
+        if (!silent) {
+          setFriendBannerError(err.response?.data?.error || 'Failed to load friends and DMs');
+        }
+      } finally {
+        setLoadingFriends(false);
+      }
+    },
+    [token, user?._id, applyFriendsOverviewData]
+  );
 
   useEffect(() => {
     if (!loading && !token) {
@@ -127,9 +170,16 @@ const Home = () => {
 
   useEffect(() => {
     if (token) {
-      fetchFriendsOverview();
+      const cachedOverview = getCachedFriendsOverview(user?._id);
+      if (cachedOverview) {
+        applyFriendsOverviewData(cachedOverview, { warmTopThreads: true });
+        setLoadingFriends(false);
+        fetchFriendsOverview({ silent: true });
+      } else {
+        fetchFriendsOverview();
+      }
     }
-  }, [token, fetchFriendsOverview]);
+  }, [token, user?._id, applyFriendsOverviewData, fetchFriendsOverview]);
 
   useEffect(() => {
     if (!token) return undefined;
@@ -256,7 +306,7 @@ const Home = () => {
   };
 
   const handleOpenDmRoom = useCallback(
-    (roomId) => {
+    (roomId, threadOrPeer = null) => {
       if (!roomId) return;
       const rid = String(roomId);
       setUnreadDmCounts((prev) => {
@@ -265,9 +315,39 @@ const Home = () => {
         delete next[rid];
         return next;
       });
-      navigate(`/chat/${roomId}`);
+      setFriendsData((prev) => {
+        const updatedThreads = prev.dmThreads.map((t) =>
+          String(t.roomId) === rid ? { ...t, unreadCount: 0 } : t
+        );
+        const nextState = { ...prev, dmThreads: updatedThreads };
+        if (user?._id) setCachedFriendsOverview(user._id, nextState);
+        return nextState;
+      });
+      const matchedThread =
+        (threadOrPeer && threadOrPeer.peerUser ? threadOrPeer : null) ||
+        friendsData.dmThreads.find((t) => String(t.roomId) === rid);
+      const peerFallback = matchedThread?.peerUser || (threadOrPeer?._id ? threadOrPeer : null);
+      const preloadedDmRoom = peerFallback
+        ? {
+            _id: rid,
+            name: 'Direct Message',
+            isDM: true,
+            isPrivate: true,
+            isPersonal: false,
+            users: [],
+            dmMeta: {
+              isDM: true,
+              areFriends: matchedThread ? Boolean(matchedThread.areFriends) : true,
+              canSend: matchedThread ? Boolean(matchedThread.areFriends) : true,
+              isReadOnly: matchedThread ? Boolean(matchedThread.isReadOnly) : false,
+              isModeratorView: false,
+              peerUser: peerFallback
+            }
+          }
+        : null;
+      navigate(`/chat/${roomId}`, preloadedDmRoom ? { state: { preloadedRoom: preloadedDmRoom } } : undefined);
     },
-    [navigate]
+    [navigate, friendsData.dmThreads, user?._id]
   );
 
   const totalUnreadDmMessages = Object.values(unreadDmCounts).reduce(
@@ -275,9 +355,11 @@ const Home = () => {
     0
   );
 
-  const handleOpenDmWithFriend = async (friendUserId, knownDmRoomId = null) => {
+  const handleOpenDmWithFriend = async (friendUserId, knownDmRoomId = null, friendObj = null) => {
+    const peerHint =
+      friendObj || friendsData.friends.find((f) => String(f._id) === String(friendUserId)) || null;
     if (knownDmRoomId) {
-      handleOpenDmRoom(knownDmRoomId);
+      handleOpenDmRoom(knownDmRoomId, peerHint);
       return;
     }
     setBusyFriendActionId(friendUserId);
@@ -289,7 +371,7 @@ const Home = () => {
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (res.data?.roomId) {
-        handleOpenDmRoom(res.data.roomId);
+        handleOpenDmRoom(res.data.roomId, res.data?.dmMeta?.peerUser || peerHint);
       }
     } catch (err) {
       setFriendBannerError(err.response?.data?.error || 'Only friends can open 1v1 DMs');
@@ -868,6 +950,7 @@ const Home = () => {
                   onDeclineRequest={handleDeclineFriendRequest}
                   onOpenDmWithFriend={handleOpenDmWithFriend}
                   onOpenDmRoom={handleOpenDmRoom}
+                  onWarmDmRoom={warmDmThread}
                   onUnfriend={handleUnfriend}
                 />
               </div>

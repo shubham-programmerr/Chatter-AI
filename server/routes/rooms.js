@@ -11,6 +11,7 @@ const { checkRoomAccess, canCreatePersonalRoom, filterVisibleUsers, getAdminIdSe
 const { evaluateDmRoomPermission, buildDmMetaForViewer } = require('../utils/friendship');
 const {
   getMergedRoomUsers,
+  mergeRoomUsersWithLivePresence,
   getLiveRoomsUsersMap,
   filterAndPruneStaleRoomUsers,
   markPendingRoomJoin,
@@ -51,8 +52,10 @@ const serializeRoomWithLivePresence = async (req, roomDoc) => {
   const io = req.app.get('io');
   if (io && roomData?._id) {
     const rid = roomData._id.toString();
-    const { cleanedDbUsers } = await filterAndPruneStaleRoomUsers(Room, io, rid, roomDoc?.users);
-    roomData.users = await getMergedRoomUsers(io, rid, cleanedDbUsers);
+    const { cleanedDbUsers, liveMap } = await filterAndPruneStaleRoomUsers(Room, io, rid, roomDoc?.users);
+    roomData.users = liveMap
+      ? mergeRoomUsersWithLivePresence(cleanedDbUsers, liveMap)
+      : await getMergedRoomUsers(io, rid, cleanedDbUsers);
   }
   return roomData;
 };
@@ -234,6 +237,7 @@ router.get('/:id/bootstrap', authMiddleware, async (req, res) => {
       return res.status(403).json(buildRoomAccessDeniedPayload(room));
     }
 
+    const isPrefetch = req.query.prefetch === '1';
     const io = req.app.get('io');
     const [roomData, dmMeta, msgPayload] = await Promise.all([
       serializeRoomWithLivePresence(req, room),
@@ -246,7 +250,7 @@ router.get('/:id/bootstrap', authMiddleware, async (req, res) => {
         before: req.query.before,
         isAdmin: permission.isAdmin
       }),
-      room.isDM && !permission.isAdmin
+      room.isDM && !permission.isAdmin && !isPrefetch
         ? markDmRoomMessagesSeen({
             io,
             roomId: req.params.id,

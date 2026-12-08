@@ -169,7 +169,7 @@ const filterAndPruneStaleRoomUsers = async (
     ).catch(() => {});
   }
 
-  return { cleanedDbUsers, staleIds };
+  return { cleanedDbUsers, staleIds, liveMap };
 };
 
 /**
@@ -232,6 +232,18 @@ const emitRoomPresence = async (io, roomId, dbUsers = [], options = {}) => {
   return visibleUsers;
 };
 
+const getOnlineUserIdSet = async (io) => {
+  const onlineIds = new Set();
+  if (!io || typeof io.fetchSockets !== 'function') return onlineIds;
+  const sockets = await io.fetchSockets();
+  for (const s of sockets) {
+    if (isStealthSocket(s)) continue;
+    const uid = getSocketUserId(s);
+    if (uid) onlineIds.add(uid);
+  }
+  return onlineIds;
+};
+
 /**
  * Return true if userId still has any non-stealth socket inside roomId (or anywhere on io if roomId is omitted).
  */
@@ -257,5 +269,6 @@ module.exports = {
   mergeRoomUsersWithLivePresence,
   getMergedRoomUsers,
   emitRoomPresence,
+  getOnlineUserIdSet,
   hasActiveUserSocket
 };

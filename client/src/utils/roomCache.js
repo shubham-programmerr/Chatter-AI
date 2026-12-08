@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 const ROOM_LIST_PREFIX = 'chatterai_rooms_cache_v2_';
+const FRIENDS_OVERVIEW_PREFIX = 'chatterai_friends_cache_v1_';
 const CHAT_STATE_PREFIX = 'chatterai_chat_cache_v1_';
 const MAX_CHAT_CACHE_JSON_CHARS = 1500000;
 const PREFETCH_FRESH_MS = 15000;
@@ -46,6 +47,19 @@ export const getCachedHomeRooms = (userId, page = 1) => {
 export const setCachedHomeRooms = (userId, page = 1, payload) => {
   if (!userId || !payload) return;
   safeWriteJson(`${ROOM_LIST_PREFIX}${userId}_p${page}`, {
+    ...payload,
+    cachedAt: Date.now()
+  });
+};
+
+export const getCachedFriendsOverview = (userId) => {
+  if (!userId) return null;
+  return safeReadJson(`${FRIENDS_OVERVIEW_PREFIX}${userId}`);
+};
+
+export const setCachedFriendsOverview = (userId, payload) => {
+  if (!userId || !payload) return;
+  safeWriteJson(`${FRIENDS_OVERVIEW_PREFIX}${userId}`, {
     ...payload,
     cachedAt: Date.now()
   });
@@ -115,7 +129,12 @@ export const clearAllRoomSessionCache = () => {
     const keysToRemove = [];
     for (let i = 0; i < sessionStorage.length; i += 1) {
       const k = sessionStorage.key(i);
-      if (k && (k.startsWith('chatterai_rooms_cache_') || k.startsWith(CHAT_STATE_PREFIX))) {
+      if (
+        k &&
+        (k.startsWith('chatterai_rooms_cache_') ||
+          k.startsWith(FRIENDS_OVERVIEW_PREFIX) ||
+          k.startsWith(CHAT_STATE_PREFIX))
+      ) {
         keysToRemove.push(k);
       }
     }
@@ -125,7 +144,7 @@ export const clearAllRoomSessionCache = () => {
   }
 };
 
-export const fetchRoomBootstrapDeduplicated = ({ roomId, token, userId, apiUrl }) => {
+export const fetchRoomBootstrapDeduplicated = ({ roomId, token, userId, apiUrl, prefetch = false }) => {
   if (!roomId || !token || !apiUrl) {
     return Promise.reject(new Error('Missing bootstrap parameters'));
   }
@@ -135,8 +154,9 @@ export const fetchRoomBootstrapDeduplicated = ({ roomId, token, userId, apiUrl }
     return existing;
   }
 
+  const query = prefetch ? '?limit=30&prefetch=1' : '?limit=30';
   const reqPromise = axios
-    .get(`${apiUrl}/rooms/${roomId}/bootstrap?limit=30`, {
+    .get(`${apiUrl}/rooms/${roomId}/bootstrap${query}`, {
       headers: { Authorization: `Bearer ${token}` }
     })
     .then((response) => {
@@ -168,7 +188,7 @@ export const fetchRoomBootstrapDeduplicated = ({ roomId, token, userId, apiUrl }
   return reqPromise;
 };
 
-export const prefetchRoomBootstrap = ({ roomId, token, userId, apiUrl }) => {
+export const prefetchRoomBootstrap = ({ roomId, token, userId, apiUrl, prefetch = true }) => {
   if (!roomId || !token || !apiUrl) return;
   const key = `${userId || 'anon'}:${roomId}`;
   if (inflightBootstraps.has(key)) return;
@@ -178,5 +198,5 @@ export const prefetchRoomBootstrap = ({ roomId, token, userId, apiUrl }) => {
     return;
   }
 
-  fetchRoomBootstrapDeduplicated({ roomId, token, userId, apiUrl }).catch(() => {});
+  fetchRoomBootstrapDeduplicated({ roomId, token, userId, apiUrl, prefetch }).catch(() => {});
 };

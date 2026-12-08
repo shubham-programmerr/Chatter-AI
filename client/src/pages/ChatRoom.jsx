@@ -19,6 +19,7 @@ import { isBotTriggerMessage } from '../utils/mentions';
 import { buildOptimisticReplySnapshot } from '../utils/replyPreview';
 import {
   getCachedChatState,
+  setCachedChatState,
   clearCachedChatState,
   fetchRoomBootstrapDeduplicated,
   hydrateCompactMessages
@@ -264,6 +265,19 @@ const ChatRoom = () => {
 
     fetchData();
   }, [fetchData, roomId, user?._id]);
+
+  // Keep session cache warm with latest live messages/metadata so re-opening DMs/rooms renders in 0ms
+  useEffect(() => {
+    if (!user?._id || !roomId || !room?._id || String(room._id) !== String(roomId)) return;
+    if (loading || syncingInitialMessages) return;
+    const settled = messages.filter((m) => m && m._id && !String(m._id).startsWith('tmp-'));
+    setCachedChatState(user._id, roomId, {
+      room,
+      messages: settled,
+      profiles: initialProfilesRef.current,
+      hasMore: hasMoreOlder
+    });
+  }, [user?._id, roomId, room, messages, hasMoreOlder, loading, syncingInitialMessages]);
 
   const handleLoadOlderMessages = useCallback(async () => {
     if (!roomId || !token || loadingOlder || !hasMoreOlder || messages.length === 0) return;

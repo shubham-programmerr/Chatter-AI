@@ -3,6 +3,7 @@ import axios from 'axios';
 import jwtDecode from 'jwt-decode';
 import { sanitizeUserAvatar } from '../utils/avatar';
 import { clearAllRoomSessionCache } from '../utils/roomCache';
+import { disconnectSharedSocket } from '../hooks/useSocket';
 
 const AuthContext = createContext();
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
@@ -67,6 +68,7 @@ export const AuthProvider = ({ children }) => {
     setToken(null);
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    disconnectSharedSocket();
     clearAllRoomSessionCache();
   }, []);
 

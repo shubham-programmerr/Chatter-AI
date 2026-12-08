@@ -11,6 +11,7 @@ const { checkRoomAccess } = require('../utils/roomAccess');
 const { sanitizeProfilePicture } = require('../utils/avatarFilter');
 const {
   getLiveRoomUsersMap,
+  getOnlineUserIdSet,
   hasActiveUserSocket,
   hasPendingRoomJoin,
   filterAndPruneStaleRoomUsers
@@ -58,7 +59,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
     const uid = req.userId.toString();
     const io = req.app.get('io');
 
-    const [relationDocs, dmRooms] = await Promise.all([
+    const [relationDocs, dmRooms, onlineUserIds] = await Promise.all([
       FriendRequest.find({
         $or: [{ requester: req.userId }, { recipient: req.userId }]
       })
@@ -74,7 +75,8 @@ router.get('/overview', authMiddleware, async (req, res) => {
         .select('dmKey dmParticipants updatedAt createdAt')
         .populate('dmParticipants', SUMMARY_FIELDS)
         .sort({ updatedAt: -1 })
-        .lean()
+        .lean(),
+      io ? getOnlineUserIdSet(io) : Promise.resolve(null)
     ]);
 
     const dmRoomIds = dmRooms.map((r) => r._id).filter(Boolean);
@@ -140,7 +142,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
       const isRequester = reqUser._id.toString() === uid;
       const otherRaw = isRequester ? recUser : reqUser;
       const otherId = otherRaw._id.toString();
-      const otherSummary = await formatDmUserSummary(io, otherRaw);
+      const otherSummary = await formatDmUserSummary(io, otherRaw, onlineUserIds);
 
       if (rel.status === 'accepted') {
         activeFriendIds.add(otherId);
@@ -186,7 +188,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
 
       dmThreads.push({
         roomId: rid,
-        peerUser: await formatDmUserSummary(io, peerRaw),
+        peerUser: await formatDmUserSummary(io, peerRaw, onlineUserIds),
         areFriends,
         isReadOnly: !areFriends,
         unreadCount: unreadCountByRoomId.get(rid) || 0,
@@ -562,7 +564,7 @@ router.get('/invitable/:roomId', authMiddleware, async (req, res) => {
     }
 
     const uid = req.userId.toString();
-    const [friendDocs, pendingInvites, inRoomIds] = await Promise.all([
+    const [friendDocs, pendingInvites, inRoomIds, onlineUserIds] = await Promise.all([
       FriendRequest.find({
         status: 'accepted',
         $or: [{ requester: req.userId }, { recipient: req.userId }]
@@ -577,7 +579,8 @@ router.get('/invitable/:roomId', authMiddleware, async (req, res) => {
       })
         .select('recipient _id')
         .lean(),
-      collectCurrentRoomMemberIds({ io, room: perm.room })
+      collectCurrentRoomMemberIds({ io, room: perm.room }),
+      io ? getOnlineUserIdSet(io) : Promise.resolve(null)
     ]);
 
     const pendingByRecipient = new Map();
@@ -591,7 +594,7 @@ router.get('/invitable/:roomId', authMiddleware, async (req, res) => {
         rel.requester?._id?.toString() === uid ? rel.recipient : rel.requester;
       const fid = otherRaw?._id?.toString?.();
       if (!fid || inRoomIds.has(fid)) continue;
-      const summary = await formatDmUserSummary(io, otherRaw);
+      const summary = await formatDmUserSummary(io, otherRaw, onlineUserIds);
       invitable.push({
         ...summary,
         alreadyInvited: pendingByRecipient.has(fid),

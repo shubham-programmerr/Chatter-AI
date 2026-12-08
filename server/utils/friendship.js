@@ -5,7 +5,7 @@ const User = require('../models/User');
 const Message = require('../models/Message');
 const { checkRoomAccess } = require('./roomAccess');
 const { sanitizeUserAvatarFields } = require('./avatarFilter');
-const { hasActiveUserSocket } = require('./roomPresence');
+const { hasActiveUserSocket, getOnlineUserIdSet } = require('./roomPresence');
 
 const USER_SUMMARY_FIELDS = 'username profilePicture isOnline isAdmin lastSeen updatedAt';
 
@@ -244,13 +244,15 @@ const findOrCreateDmRoom = async ({ userIdA, userIdB }) => {
   }
 };
 
-const formatDmUserSummary = async (io, userDoc) => {
+const formatDmUserSummary = async (io, userDoc, precomputedOnlineIds = null) => {
   if (!userDoc) return null;
   const cleaned = sanitizeUserAvatarFields(userDoc);
   const uid = cleaned._id?.toString?.() || '';
   const liveOnline =
     uid && io && !userDoc.isAdmin
-      ? await hasActiveUserSocket(io, uid, null)
+      ? precomputedOnlineIds instanceof Set
+        ? precomputedOnlineIds.has(uid)
+        : await hasActiveUserSocket(io, uid, null)
       : Boolean(cleaned.isOnline && !userDoc.isAdmin);
   const lastSeen = userDoc.isAdmin ? null : (cleaned.lastSeen || cleaned.updatedAt || null);
   delete cleaned.isAdmin;
@@ -273,17 +275,22 @@ const buildDmMetaForViewer = async ({ io, room, viewerId, permission }) => {
     : [];
 
   let userDocs = [];
-  if (
+  const needUsersFetch = !(
     Array.isArray(room.dmParticipants) &&
     room.dmParticipants.length > 0 &&
     room.dmParticipants.every((p) => p && typeof p === 'object' && p.username)
-  ) {
-    userDocs = room.dmParticipants;
-  } else if (participantIds.length > 0) {
-    userDocs = await User.find({ _id: { $in: participantIds } }).select(USER_SUMMARY_FIELDS).lean();
-  }
+  );
 
-  const summaries = await Promise.all(userDocs.map((u) => formatDmUserSummary(io, u)));
+  const [fetchedUsers, onlineIds] = await Promise.all([
+    needUsersFetch && participantIds.length > 0
+      ? User.find({ _id: { $in: participantIds } }).select(USER_SUMMARY_FIELDS).lean()
+      : Promise.resolve(null),
+    io ? getOnlineUserIdSet(io) : Promise.resolve(null)
+  ]);
+
+  userDocs = fetchedUsers || (needUsersFetch ? [] : room.dmParticipants);
+
+  const summaries = await Promise.all(userDocs.map((u) => formatDmUserSummary(io, u, onlineIds)));
   const viewerStr = viewerId?.toString?.() || '';
   const peerUser = summaries.find((u) => u && u._id?.toString?.() !== viewerStr) || summaries[0] || null;
 

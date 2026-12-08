@@ -44,6 +44,7 @@ const FriendsDmPanel = ({
   onDeclineRequest,
   onOpenDmWithFriend,
   onOpenDmRoom,
+  onWarmDmRoom,
   onUnfriend
 }) => {
   const [subView, setSubView] = useState('dms');
@@ -200,7 +201,10 @@ const FriendsDmPanel = ({
                 <button
                   key={thread.roomId}
                   type="button"
-                  onClick={() => onOpenDmRoom?.(thread.roomId)}
+                  onPointerEnter={() => onWarmDmRoom?.(thread.roomId)}
+                  onTouchStart={() => onWarmDmRoom?.(thread.roomId)}
+                  onFocus={() => onWarmDmRoom?.(thread.roomId)}
+                  onClick={() => onOpenDmRoom?.(thread.roomId, thread)}
                   onContextMenu={(e) => e.preventDefault()}
                   style={noSelectStyle}
                   aria-label={`Open 1v1 DM with @${peer.username || 'User'}${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
@@ -366,7 +370,10 @@ const FriendsDmPanel = ({
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => onOpenDmWithFriend?.(friendId, friend.dmRoomId)}
+                          onPointerEnter={() => friend.dmRoomId && onWarmDmRoom?.(friend.dmRoomId)}
+                          onTouchStart={() => friend.dmRoomId && onWarmDmRoom?.(friend.dmRoomId)}
+                          onFocus={() => friend.dmRoomId && onWarmDmRoom?.(friend.dmRoomId)}
+                          onClick={() => onOpenDmWithFriend?.(friendId, friend.dmRoomId, friend)}
                           className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white text-xs md:text-sm font-semibold shadow-sm hover:shadow transition disabled:opacity-50"
                         >
                           💬 Message
