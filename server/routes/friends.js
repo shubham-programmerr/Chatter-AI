@@ -9,7 +9,12 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const { checkRoomAccess } = require('../utils/roomAccess');
 const { sanitizeProfilePicture } = require('../utils/avatarFilter');
-const { getLiveRoomUsersMap, hasActiveUserSocket } = require('../utils/roomPresence');
+const {
+  getLiveRoomUsersMap,
+  hasActiveUserSocket,
+  hasPendingRoomJoin,
+  filterAndPruneStaleRoomUsers
+} = require('../utils/roomPresence');
 const {
   buildSortedPairKey,
   areUsersFriends,
@@ -516,18 +521,30 @@ const evaluateRoomInvitePermission = async ({ io, roomId, userId }) => {
   return { ok: true, room, user };
 };
 
-// Collect IDs of users currently inside or already granted access to roomId
+// Collect IDs of users currently active inside this specific room (live sockets + recent /join grace)
 const collectCurrentRoomMemberIds = async ({ io, room }) => {
   const memberIds = new Set();
-  if (room.owner) memberIds.add(room.owner.toString());
-  (room.users || []).forEach((u) => memberIds.add((u._id || u).toString()));
-  (room.invitedUsers || []).forEach((u) => memberIds.add((u._id || u).toString()));
-  if (io && room._id) {
-    const liveMap = await getLiveRoomUsersMap(io, room._id.toString());
+  const rid = room?._id?.toString?.() || '';
+  if (!rid) return memberIds;
+
+  if (io) {
+    const [liveMap] = await Promise.all([
+      getLiveRoomUsersMap(io, rid),
+      filterAndPruneStaleRoomUsers(Room, io, rid, room.users || []).catch(() => {})
+    ]);
     for (const uid of liveMap.keys()) {
       memberIds.add(uid);
     }
+    (room.users || []).forEach((u) => {
+      const uid = (u?._id || u)?.toString?.() || '';
+      if (uid && hasPendingRoomJoin(rid, uid)) {
+        memberIds.add(uid);
+      }
+    });
+    return memberIds;
   }
+
+  (room.users || []).forEach((u) => memberIds.add((u._id || u).toString()));
   return memberIds;
 };
 
