@@ -6,7 +6,7 @@ import {
   startOutgoingRingback,
   unlockCallAudioPlayback
 } from '../utils/ringtone';
-import { createMixedCallRecorder } from '../utils/callRecorder';
+import { createMixedCallRecorder, unlockCallMixAudioContext } from '../utils/callRecorder';
 import { normalizeAudioMime } from '../utils/voiceUpload';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(
@@ -192,7 +192,73 @@ export const CallProvider = ({ children }) => {
     recorderRef.current = null;
     const authTokenSnapshot = tokenRef.current;
 
+    if (disconnectGraceTimerRef.current) {
+      clearTimeout(disconnectGraceTimerRef.current);
+      disconnectGraceTimerRef.current = null;
+    }
+
+    if (timerIntervalRef.current) {
+      clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    connectedAtRef.current = null;
+    pendingIceRef.current = [];
+
+    const oldPc = pcRef.current;
+    pcRef.current = null;
+    const oldLocalStream = localStreamRef.current;
+    localStreamRef.current = null;
+    const oldRemoteStream = remoteStreamRef.current;
+    remoteStreamRef.current = null;
+
+    if (remoteAudioRef.current) {
+      try {
+        remoteAudioRef.current.pause();
+        remoteAudioRef.current.srcObject = null;
+      } catch {
+        // Ignore audio element reset error
+      }
+    }
+
+    const releaseMediaHandles = () => {
+      if (oldPc) {
+        try {
+          oldPc.onicecandidate = null;
+          oldPc.ontrack = null;
+          oldPc.onconnectionstatechange = null;
+          oldPc.oniceconnectionstatechange = null;
+          oldPc.close();
+        } catch {
+          // Ignore RTCPeerConnection close errors
+        }
+      }
+
+      if (oldLocalStream) {
+        try {
+          oldLocalStream.getTracks().forEach((track) => track.stop());
+        } catch {
+          // Ignore track stop errors
+        }
+      }
+
+      if (oldRemoteStream) {
+        try {
+          oldRemoteStream.getTracks().forEach((track) => track.stop());
+        } catch {
+          // Ignore track stop errors
+        }
+      }
+    };
+
     if (activeRecorder) {
+      let finalized = false;
+      const safetyReleaseTimer = setTimeout(() => {
+        if (!finalized) {
+          finalized = true;
+          releaseMediaHandles();
+        }
+      }, 1500);
+
       activeRecorder
         .stopAndFinalize()
         .then((recorded) => {
@@ -206,59 +272,16 @@ export const CallProvider = ({ children }) => {
             });
           }
         })
-        .catch(() => {});
-    }
-
-    if (disconnectGraceTimerRef.current) {
-      clearTimeout(disconnectGraceTimerRef.current);
-      disconnectGraceTimerRef.current = null;
-    }
-
-    if (timerIntervalRef.current) {
-      clearInterval(timerIntervalRef.current);
-      timerIntervalRef.current = null;
-    }
-    connectedAtRef.current = null;
-    pendingIceRef.current = [];
-
-    if (pcRef.current) {
-      try {
-        pcRef.current.onicecandidate = null;
-        pcRef.current.ontrack = null;
-        pcRef.current.onconnectionstatechange = null;
-        pcRef.current.oniceconnectionstatechange = null;
-        pcRef.current.close();
-      } catch {
-        // Ignore RTCPeerConnection close errors
-      }
-      pcRef.current = null;
-    }
-
-    if (localStreamRef.current) {
-      try {
-        localStreamRef.current.getTracks().forEach((track) => track.stop());
-      } catch {
-        // Ignore track stop errors
-      }
-      localStreamRef.current = null;
-    }
-
-    if (remoteStreamRef.current) {
-      try {
-        remoteStreamRef.current.getTracks().forEach((track) => track.stop());
-      } catch {
-        // Ignore track stop errors
-      }
-      remoteStreamRef.current = null;
-    }
-
-    if (remoteAudioRef.current) {
-      try {
-        remoteAudioRef.current.pause();
-        remoteAudioRef.current.srcObject = null;
-      } catch {
-        // Ignore audio element reset error
-      }
+        .catch(() => {})
+        .finally(() => {
+          clearTimeout(safetyReleaseTimer);
+          if (!finalized) {
+            finalized = true;
+            releaseMediaHandles();
+          }
+        });
+    } else {
+      releaseMediaHandles();
     }
 
     setElapsedSec(0);
@@ -428,6 +451,7 @@ export const CallProvider = ({ children }) => {
 
       dismissNotice();
       await unlockCallAudioPlayback(remoteAudioRef.current);
+      await unlockCallMixAudioContext();
 
       let micStream;
       try {
@@ -479,6 +503,7 @@ export const CallProvider = ({ children }) => {
     stopActiveTone();
     dismissNotice();
     await unlockCallAudioPlayback(remoteAudioRef.current);
+    await unlockCallMixAudioContext();
 
     let micStream;
     try {

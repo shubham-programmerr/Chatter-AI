@@ -45,6 +45,196 @@ const formatExactLastSeen = (value) => {
   });
 };
 
+const AdminCallAudioPlayer = ({ src, initialDurationSec = 0 }) => {
+  const audioRef = useRef(null);
+  const probingRef = useRef(false);
+  const shouldPlayAfterProbeRef = useRef(true);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [totalDuration, setTotalDuration] = useState(
+    Number.isFinite(Number(initialDurationSec)) && Number(initialDurationSec) > 0
+      ? Number(initialDurationSec)
+      : 0
+  );
+  const [playbackRate, setPlaybackRate] = useState(1);
+
+  useEffect(() => {
+    setTotalDuration((prev) =>
+      prev > 0
+        ? prev
+        : Number.isFinite(Number(initialDurationSec)) && Number(initialDurationSec) > 0
+          ? Number(initialDurationSec)
+          : 0
+    );
+  }, [initialDurationSec]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      if (audio) {
+        audio.pause();
+      }
+    };
+  }, []);
+
+  const syncFiniteDuration = (audio) => {
+    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+      setTotalDuration(audio.duration);
+      return true;
+    }
+    return false;
+  };
+
+  const handleLoadedMetadata = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    if (syncFiniteDuration(audio)) {
+      if (shouldPlayAfterProbeRef.current) {
+        shouldPlayAfterProbeRef.current = false;
+        audio.play().then(() => setIsPlaying(true)).catch(() => {});
+      }
+      return;
+    }
+
+    if (audio.duration === Infinity && !probingRef.current) {
+      probingRef.current = true;
+      const finishProbe = () => {
+        const el = audioRef.current;
+        if (!el) return;
+        syncFiniteDuration(el);
+        el.removeEventListener('timeupdate', finishProbe);
+        try {
+          el.currentTime = 0;
+        } catch {
+          // Ignore seek reset error
+        }
+        setCurrentTime(0);
+        if (shouldPlayAfterProbeRef.current) {
+          shouldPlayAfterProbeRef.current = false;
+          el.play().then(() => setIsPlaying(true)).catch(() => {});
+        }
+      };
+      audio.addEventListener('timeupdate', finishProbe);
+      try {
+        audio.currentTime = 1e101;
+      } catch {
+        probingRef.current = false;
+      }
+    }
+  };
+
+  const togglePlay = async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (isPlaying) {
+      audio.pause();
+      setIsPlaying(false);
+      return;
+    }
+    if (totalDuration > 0 && audio.currentTime >= totalDuration - 0.15) {
+      audio.currentTime = 0;
+      setCurrentTime(0);
+    }
+    try {
+      audio.playbackRate = playbackRate;
+      await audio.play();
+      setIsPlaying(true);
+    } catch {
+      setIsPlaying(false);
+    }
+  };
+
+  const handleSeek = (e) => {
+    const nextSec = Number(e.target.value);
+    const audio = audioRef.current;
+    if (!audio || !Number.isFinite(nextSec)) return;
+    audio.currentTime = nextSec;
+    setCurrentTime(nextSec);
+  };
+
+  const cycleRate = () => {
+    const rates = [1, 1.5, 2];
+    const next = rates[(rates.indexOf(playbackRate) + 1) % rates.length];
+    setPlaybackRate(next);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = next;
+    }
+  };
+
+  const effectiveTotal = totalDuration > 0 ? totalDuration : Math.max(currentTime, 0);
+
+  return (
+    <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-full px-3 py-1.5 min-w-[260px] sm:min-w-[300px]">
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        className="hidden"
+        onLoadedMetadata={handleLoadedMetadata}
+        onDurationChange={() => syncFiniteDuration(audioRef.current)}
+        onTimeUpdate={() => {
+          const audio = audioRef.current;
+          if (!audio) return;
+          if (!Number.isFinite(audio.duration) && currentTime === 0 && audio.currentTime > 1e6) return;
+          syncFiniteDuration(audio);
+          setCurrentTime(audio.currentTime || 0);
+        }}
+        onEnded={() => {
+          const audio = audioRef.current;
+          const endSec = syncFiniteDuration(audio) ? audio.duration : totalDuration;
+          setIsPlaying(false);
+          setCurrentTime(endSec || currentTime);
+        }}
+        onPause={() => setIsPlaying(false)}
+        onPlay={() => setIsPlaying(true)}
+      />
+
+      <button
+        type="button"
+        onClick={togglePlay}
+        className="w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center flex-shrink-0 shadow-sm transition"
+        aria-label={isPlaying ? 'Pause call recording' : 'Play call recording'}
+      >
+        {isPlaying ? (
+          <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1" />
+            <rect x="14" y="5" width="4" height="14" rx="1" />
+          </svg>
+        ) : (
+          <svg className="w-3.5 h-3.5 ml-0.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 5.5v13l10-6.5-10-6.5z" />
+          </svg>
+        )}
+      </button>
+
+      <span className="text-xs font-mono font-semibold text-gray-700 dark:text-slate-200 tabular-nums whitespace-nowrap">
+        {formatCallTimer(currentTime)} / {formatCallTimer(effectiveTotal)}
+      </span>
+
+      <input
+        type="range"
+        min={0}
+        max={effectiveTotal > 0 ? effectiveTotal : 1}
+        step={0.1}
+        value={effectiveTotal > 0 ? Math.min(currentTime, effectiveTotal) : 0}
+        onChange={handleSeek}
+        aria-label="Seek call recording"
+        className="flex-1 min-w-[70px] h-1.5 accent-emerald-600 cursor-pointer"
+      />
+
+      <button
+        type="button"
+        onClick={cycleRate}
+        className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-white dark:bg-slate-700 text-gray-700 dark:text-slate-200 border border-gray-200 dark:border-slate-600 hover:bg-gray-50 dark:hover:bg-slate-600 transition flex-shrink-0"
+        title="Playback speed"
+      >
+        {playbackRate}x
+      </button>
+    </div>
+  );
+};
+
 const Admin = () => {
   const { user, token, logout } = useAuth();
   const { onUserPresenceChanged } = useSocket();
@@ -62,6 +252,7 @@ const Admin = () => {
   const [callRecordings, setCallRecordings] = useState([]);
   const [recordingSearchQuery, setRecordingSearchQuery] = useState('');
   const [recordingAudioUrls, setRecordingAudioUrls] = useState({});
+  const [recordingDecodedDurations, setRecordingDecodedDurations] = useState({});
   const [loadingRecordingAudioId, setLoadingRecordingAudioId] = useState('');
   const [recordingAudioError, setRecordingAudioError] = useState({});
   const recordingObjectUrlsRef = useRef({});
@@ -155,6 +346,23 @@ const Admin = () => {
       });
       const blobUrl = URL.createObjectURL(res.data);
       recordingObjectUrlsRef.current[rec._id] = blobUrl;
+
+      const AudioCtxCtor = typeof window !== 'undefined' ? window.AudioContext || window.webkitAudioContext : null;
+      if (AudioCtxCtor && typeof res.data?.arrayBuffer === 'function') {
+        const decodeCtx = new AudioCtxCtor();
+        try {
+          const ab = await res.data.arrayBuffer();
+          const decoded = await decodeCtx.decodeAudioData(ab);
+          if (Number.isFinite(decoded?.duration) && decoded.duration > 0) {
+            setRecordingDecodedDurations((prev) => ({ ...prev, [rec._id]: decoded.duration }));
+          }
+        } catch {
+          // Fallback cleanly to stored call duration / audio element duration
+        } finally {
+          decodeCtx.close().catch(() => {});
+        }
+      }
+
       setRecordingAudioUrls((prev) => ({ ...prev, [rec._id]: blobUrl }));
     } catch (err) {
       setRecordingAudioError((prev) => ({
@@ -1106,7 +1314,10 @@ const Admin = () => {
                       <div className="flex flex-wrap items-center gap-2.5 flex-shrink-0">
                         {audioUrl ? (
                           <div className="flex items-center gap-2 flex-wrap">
-                            <audio controls autoPlay src={audioUrl} className="h-9 max-w-[260px]" />
+                            <AdminCallAudioPlayer
+                              src={audioUrl}
+                              initialDurationSec={recordingDecodedDurations[rec._id] || rec.durationSec || 0}
+                            />
                             <a
                               href={audioUrl}
                               download={`call-${rec.caller?.username || 'caller'}-${rec.recipient?.username || 'peer'}-${rec.callId}.${rec.mimeType?.includes('mp4') || rec.mimeType?.includes('m4a') ? 'm4a' : rec.mimeType?.includes('ogg') ? 'ogg' : 'webm'}`}

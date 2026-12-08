@@ -104,9 +104,6 @@ const CallOverlay = () => {
                 {callState.peer.uniqueId}
               </p>
             )}
-            <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800/80 text-red-700 dark:text-red-300 text-xs font-semibold">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
-            </div>
 
             <div className="mt-6 grid grid-cols-2 gap-3">
               <button

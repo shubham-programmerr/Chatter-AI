@@ -1,5 +1,32 @@
 import { getSupportedAudioMimeType, normalizeAudioMime } from './voiceUpload';
 
+let sharedMixAudioCtx = null;
+
+const getOrCreateMixAudioContext = () => {
+  if (typeof window === 'undefined') return null;
+  const AudioCtxCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtxCtor) return null;
+  if (!sharedMixAudioCtx || sharedMixAudioCtx.state === 'closed') {
+    sharedMixAudioCtx = new AudioCtxCtor();
+  }
+  return sharedMixAudioCtx;
+};
+
+/**
+ * Unlock the shared AudioContext during a user click gesture so MediaRecorder captures
+ * both sides cleanly even if WebRTC connects several seconds later.
+ */
+export const unlockCallMixAudioContext = async () => {
+  try {
+    const ctx = getOrCreateMixAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+  } catch {
+    // Ignore restricted autoplay errors before user gesture
+  }
+};
+
 /**
  * Mix local microphone and remote peer WebRTC streams via Web Audio API (muted locally to prevent echo)
  * and record both sides cleanly into an audio Blob when supported by the browser.
@@ -24,9 +51,8 @@ export const createMixedCallRecorder = ({ localStream } = {}) => {
   let actualMime = normalizeAudioMime(preferredMime || 'audio/webm');
 
   try {
-    const AudioCtxCtor = window.AudioContext || window.webkitAudioContext;
-    if (AudioCtxCtor) {
-      audioCtx = new AudioCtxCtor();
+    audioCtx = getOrCreateMixAudioContext();
+    if (audioCtx) {
       if (audioCtx.state === 'suspended') {
         audioCtx.resume().catch(() => {});
       }
@@ -65,14 +91,16 @@ export const createMixedCallRecorder = ({ localStream } = {}) => {
       }
     };
 
-    recorder.start(2000);
+    recorder.start(250);
   };
 
   try {
     startMediaRecorder();
   } catch {
-    if (audioCtx && audioCtx.state !== 'closed') {
-      audioCtx.close().catch(() => {});
+    try {
+      localSource?.disconnect();
+    } catch {
+      // Ignore cleanup error
     }
     return null;
   }
@@ -109,12 +137,13 @@ export const createMixedCallRecorder = ({ localStream } = {}) => {
     } catch {
       // Ignore cleanup error
     }
-    if (audioCtx && audioCtx.state !== 'closed') {
-      audioCtx.close().catch(() => {});
+    try {
+      destinationNode?.disconnect();
+    } catch {
+      // Ignore cleanup error
     }
     localSource = null;
     remoteSource = null;
-    audioCtx = null;
     destinationNode = null;
   };
 
@@ -145,6 +174,9 @@ export const createMixedCallRecorder = ({ localStream } = {}) => {
       target.addEventListener('error', finish, { once: true });
 
       try {
+        if (typeof target.requestData === 'function' && target.state === 'recording') {
+          target.requestData();
+        }
         target.stop();
       } catch {
         finish();
