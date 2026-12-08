@@ -3,8 +3,24 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
 const { sanitizeProfilePicture } = require('../utils/avatarFilter');
+const { allocateUniqueUserId, ensureUserUniqueId } = require('../utils/userUniqueId');
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+
+const createUserWithUniqueId = async (fields) => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const uniqueId = await allocateUniqueUserId(User);
+    try {
+      return await User.create({ ...fields, uniqueId });
+    } catch (err) {
+      if (err?.code === 11000 && (err?.keyPattern?.uniqueId || String(err?.message || '').includes('uniqueId'))) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('Could not assign unique ID during user creation');
+};
 
 // Register a new user
 const register = async (req, res) => {
@@ -42,7 +58,7 @@ const register = async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, salt);
 
     // 3. Create the user
-    const user = await User.create({
+    const user = await createUserWithUniqueId({
       username,
       email,
       password: hashedPassword
@@ -57,6 +73,7 @@ const register = async (req, res) => {
       _id: user._id,
       username: user.username,
       email: user.email,
+      uniqueId: user.uniqueId || null,
       isAdmin: user.isAdmin,
       avatar: '',
       profilePicture: sanitizeProfilePicture(user.profilePicture),
@@ -95,6 +112,8 @@ const login = async (req, res) => {
       return res.status(400).json({ message: 'Invalid credentials' });
     }
 
+    await ensureUserUniqueId(User, user);
+
     // 3. Generate new token
     const token = jwt.sign({ userId: user._id }, process.env.JWT_SECRET, {
       expiresIn: '24h'
@@ -104,6 +123,7 @@ const login = async (req, res) => {
       _id: user._id,
       username: user.username,
       email: user.email,
+      uniqueId: user.uniqueId || null,
       isAdmin: user.isAdmin,
       avatar: '',
       profilePicture: sanitizeProfilePicture(user.profilePicture),
@@ -152,7 +172,7 @@ const googleLogin = async (req, res) => {
         counter++;
       }
 
-      user = await User.create({
+      user = await createUserWithUniqueId({
         username,
         email,
         googleId
@@ -161,9 +181,13 @@ const googleLogin = async (req, res) => {
       // Link Google ID to existing user (only if not already linked)
       console.log('🔗 Linking Google ID to existing user:', email);
       user.googleId = googleId;
+      if (!user.uniqueId) {
+        user.uniqueId = await allocateUniqueUserId(User);
+      }
       await user.save();
     } else {
       console.log('✅ Google user found, logging in:', email);
+      await ensureUserUniqueId(User, user);
     }
 
     // Generate JWT token
@@ -175,6 +199,7 @@ const googleLogin = async (req, res) => {
       _id: user._id,
       username: user.username,
       email: user.email,
+      uniqueId: user.uniqueId || null,
       avatar: '',
       profilePicture: sanitizeProfilePicture(user.profilePicture),
       isAdmin: user.isAdmin,

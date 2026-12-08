@@ -451,7 +451,7 @@ const FriendsDmPanel = ({
                                 @{reqItem.user?.username || 'User'}
                               </p>
                               <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
-                                {reqItem.room?.name ? `Met in #${reqItem.room.name}` : 'From shared room'}
+                                {reqItem.room?.name ? `Met in #${reqItem.room.name}` : 'Added via Unique ID'}
                               </p>
                             </div>
                           </div>
@@ -504,7 +504,7 @@ const FriendsDmPanel = ({
                                 @{reqItem.user?.username || 'User'}
                               </p>
                               <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
-                                {reqItem.room?.name ? `Sent from #${reqItem.room.name}` : 'Pending approval'}
+                                {reqItem.room?.name ? `Sent from #${reqItem.room.name}` : 'Sent via Unique ID'}
                               </p>
                             </div>
                           </div>

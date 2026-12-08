@@ -3,6 +3,7 @@ const router = express.Router();
 const authMiddleware = require('../middleware/authMiddleware');
 const User = require('../models/User');
 const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
+const { ensureUserUniqueId } = require('../utils/userUniqueId');
 
 // Get user profile
 router.get('/', authMiddleware, async (req, res) => {
@@ -14,6 +15,7 @@ router.get('/', authMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
+    await ensureUserUniqueId(User, user);
     console.log('✅ Profile fetched:', user.username);
     res.json(sanitizeUserAvatarFields(user));
   } catch (error) {
@@ -60,6 +62,10 @@ router.put('/', authMiddleware, async (req, res) => {
       user.profilePicture = sanitizeProfilePicture(profilePicture);
     } else if (user.profilePicture) {
       user.profilePicture = sanitizeProfilePicture(user.profilePicture);
+    }
+
+    if (!user.uniqueId) {
+      await ensureUserUniqueId(User, user);
     }
 
     await user.save();

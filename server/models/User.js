@@ -40,6 +40,13 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  uniqueId: {
+    type: String,
+    unique: true,
+    sparse: true,
+    uppercase: true,
+    trim: true
+  },
   phone: {
     type: String,
     default: ''

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
@@ -33,7 +33,7 @@ const compressImageToDataUrl = (file, maxSize = 400, quality = 0.8) =>
   });
 
 const Profile = () => {
-  const { token, logout, updateUser } = useAuth();
+  const { user, token, logout, updateUser } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -41,6 +41,15 @@ const Profile = () => {
   const [success, setSuccess] = useState('');
   const [profilePic, setProfilePic] = useState(null);
   const [previewPic, setPreviewPic] = useState('');
+  const [myUniqueId, setMyUniqueId] = useState(() => user?.uniqueId || '');
+  const [copiedId, setCopiedId] = useState(false);
+  const [friendIdQuery, setFriendIdQuery] = useState('');
+  const [searchingFriend, setSearchingFriend] = useState(false);
+  const [friendSearchError, setFriendSearchError] = useState('');
+  const [friendSearchResult, setFriendSearchResult] = useState(null);
+  const [friendActionBusy, setFriendActionBusy] = useState(false);
+  const [friendActionMessage, setFriendActionMessage] = useState('');
+  const copyTimerRef = useRef(null);
   const [formData, setFormData] = useState({
     username: '',
     email: '',
@@ -51,6 +60,9 @@ const Profile = () => {
   // Fetch profile data on mount
   useEffect(() => {
     fetchProfile();
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -59,7 +71,13 @@ const Profile = () => {
       const res = await axios.get(`${API_URL}/profile`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      
+
+      const resolvedUniqueId = res.data.uniqueId || '';
+      setMyUniqueId(resolvedUniqueId);
+      if (resolvedUniqueId && resolvedUniqueId !== user?.uniqueId) {
+        updateUser({ uniqueId: resolvedUniqueId });
+      }
+
       setFormData({
         username: res.data.username,
         email: res.data.email,
@@ -73,6 +91,165 @@ const Profile = () => {
       console.error('Failed to fetch profile:', err);
       setError('Failed to load profile');
       setLoading(false);
+    }
+  };
+
+  const handleCopyUniqueId = async () => {
+    if (!myUniqueId) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(myUniqueId);
+      } else {
+        const tmp = document.createElement('textarea');
+        tmp.value = myUniqueId;
+        tmp.setAttribute('readonly', '');
+        tmp.style.position = 'absolute';
+        tmp.style.left = '-9999px';
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+      }
+      setCopiedId(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      setFriendSearchError('Unable to copy automatically — please copy your ID manually.');
+    }
+  };
+
+  const handleSearchByUniqueId = async (e) => {
+    e.preventDefault();
+    const trimmed = friendIdQuery.trim();
+    if (!trimmed) {
+      setFriendSearchError('Enter a Unique ID (e.g. CH-7K9P2M).');
+      setFriendSearchResult(null);
+      return;
+    }
+
+    setSearchingFriend(true);
+    setFriendSearchError('');
+    setFriendActionMessage('');
+    try {
+      const res = await axios.get(`${API_URL}/friends/search`, {
+        params: { uniqueId: trimmed },
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setFriendSearchResult(res.data);
+    } catch (err) {
+      setFriendSearchResult(null);
+      setFriendSearchError(err.response?.data?.error || 'Could not find a user with that Unique ID.');
+    } finally {
+      setSearchingFriend(false);
+    }
+  };
+
+  const handleSendFriendRequestById = async () => {
+    const targetUniqueId = friendSearchResult?.user?.uniqueId;
+    if (!targetUniqueId || friendActionBusy) return;
+
+    setFriendActionBusy(true);
+    setFriendSearchError('');
+    setFriendActionMessage('');
+    try {
+      const res = await axios.post(
+        `${API_URL}/friends/request`,
+        { uniqueId: targetUniqueId },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const nextStatus = res.data?.status || 'outgoing';
+      setFriendSearchResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              relationship: {
+                ...prev.relationship,
+                status: nextStatus,
+                requestId: res.data?.requestId || prev.relationship?.requestId || null,
+                dmRoomId: res.data?.dmRoomId || prev.relationship?.dmRoomId || null
+              }
+            }
+          : prev
+      );
+      setFriendActionMessage(res.data?.message || 'Friend request sent!');
+    } catch (err) {
+      setFriendSearchError(err.response?.data?.error || 'Failed to send friend request.');
+    } finally {
+      setFriendActionBusy(false);
+    }
+  };
+
+  const handleRespondToFoundRequest = async (action) => {
+    const requestId = friendSearchResult?.relationship?.requestId;
+    if (!requestId || friendActionBusy) return;
+
+    setFriendActionBusy(true);
+    setFriendSearchError('');
+    setFriendActionMessage('');
+    try {
+      const res = await axios.post(
+        `${API_URL}/friends/requests/${requestId}/${action}`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setFriendSearchResult((prev) => {
+        if (!prev) return prev;
+        if (action === 'accept') {
+          return {
+            ...prev,
+            relationship: {
+              status: 'friends',
+              requestId,
+              dmRoomId: res.data?.dmRoomId || prev.relationship?.dmRoomId || null
+            }
+          };
+        }
+        return {
+          ...prev,
+          relationship: {
+            status: 'none',
+            requestId: null,
+            dmRoomId: null
+          }
+        };
+      });
+      setFriendActionMessage(
+        action === 'accept'
+          ? `You are now friends with @${friendSearchResult.user.username}!`
+          : 'Friend request removed.'
+      );
+    } catch (err) {
+      setFriendSearchError(err.response?.data?.error || 'Failed to update friend request.');
+    } finally {
+      setFriendActionBusy(false);
+    }
+  };
+
+  const handleOpenDmFromSearch = async () => {
+    const targetUser = friendSearchResult?.user;
+    if (!targetUser?._id || friendActionBusy) return;
+
+    const existingDmId = friendSearchResult?.relationship?.dmRoomId;
+    if (existingDmId) {
+      navigate(`/chat/${existingDmId}`);
+      return;
+    }
+
+    setFriendActionBusy(true);
+    setFriendSearchError('');
+    try {
+      const res = await axios.post(
+        `${API_URL}/friends/dm/${targetUser._id}`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.data?.roomId) {
+        navigate(`/chat/${res.data.roomId}`);
+      }
+    } catch (err) {
+      setFriendSearchError(err.response?.data?.error || 'Failed to open direct message.');
+    } finally {
+      setFriendActionBusy(false);
     }
   };
 
@@ -184,21 +361,21 @@ const Profile = () => {
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
       {/* Header */}
       <header className="bg-white dark:bg-slate-900 shadow-lg border-b border-gray-200 dark:border-slate-800">
-        <div className="max-w-4xl mx-auto px-6 py-6 flex justify-between items-center gap-3">
-          <div className="flex items-center gap-3">
-            <div className="text-3xl">👤</div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 flex justify-between items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="text-2xl sm:text-3xl flex-shrink-0">👤</div>
+            <div className="min-w-0">
+              <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate">
                 My Profile
               </h1>
-              <p className="text-xs text-gray-500 dark:text-slate-400 font-medium">Edit your account information</p>
+              <p className="text-xs text-gray-500 dark:text-slate-400 font-medium hidden sm:block">Manage your Unique ID, friends & account info</p>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
-            <ThemeToggleButton className="px-3 py-2" showLabelOnDesktop />
+          <div className="flex items-center gap-2 sm:gap-2.5 flex-shrink-0">
+            <ThemeToggleButton className="px-2.5 sm:px-3 py-2" showLabelOnDesktop />
             <button
               onClick={() => navigate('/')}
-              className="bg-gray-500 hover:bg-gray-600 dark:bg-slate-700 dark:hover:bg-slate-600 text-white px-5 py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg"
+              className="bg-gray-500 hover:bg-gray-600 dark:bg-slate-700 dark:hover:bg-slate-600 text-white px-4 sm:px-5 py-2 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm sm:text-base"
             >
               ← Back
             </button>
@@ -207,7 +384,186 @@ const Profile = () => {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-4xl mx-auto px-6 py-12">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
+        {/* Unique ID & Find Friend by ID Section */}
+        <section className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl shadow-lg p-5 sm:p-8 space-y-5">
+          <div className="flex items-center justify-between gap-4 flex-wrap pb-5 border-b border-gray-200 dark:border-slate-800">
+            <div>
+              <h2 className="text-lg sm:text-xl font-bold text-gray-800 dark:text-slate-100 flex items-center gap-2">
+                <span>🆔</span>
+                <span>Your Unique ID</span>
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 dark:text-slate-400 mt-1">
+                Share this permanent ID so friends can find and add you directly.
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span
+                data-testid="my-unique-id"
+                className="font-mono text-base sm:text-lg font-bold tracking-wider px-3.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 select-all"
+              >
+                {myUniqueId || 'Generating...'}
+              </span>
+              <button
+                type="button"
+                disabled={!myUniqueId}
+                onClick={handleCopyUniqueId}
+                className={`px-4 py-2 rounded-xl text-sm font-semibold transition shadow-sm disabled:opacity-50 ${
+                  copiedId
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 border border-gray-200 dark:border-slate-700'
+                }`}
+              >
+                {copiedId ? '✓ Copied!' : '📋 Copy ID'}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-base sm:text-lg font-bold text-gray-800 dark:text-slate-100 mb-2 flex items-center gap-2">
+              <span>🔍</span>
+              <span>Add Friend by Unique ID</span>
+            </h3>
+            <form onSubmit={handleSearchByUniqueId} className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                value={friendIdQuery}
+                onChange={(e) => {
+                  setFriendIdQuery(e.target.value.toUpperCase());
+                  setFriendSearchError('');
+                  setFriendActionMessage('');
+                }}
+                maxLength={16}
+                placeholder="Enter friend ID (e.g. CH-7K9P2M)"
+                aria-label="Search user by Unique ID"
+                className="flex-1 px-4 py-2.5 border border-gray-300 dark:border-slate-700 rounded-xl bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 font-mono uppercase tracking-wider focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-500/40 transition"
+              />
+              <button
+                type="submit"
+                disabled={searchingFriend}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white text-sm font-semibold shadow-sm hover:shadow transition disabled:opacity-50 flex-shrink-0"
+              >
+                {searchingFriend ? 'Searching...' : '🔍 Search'}
+              </button>
+            </form>
+
+            {friendSearchError && (
+              <div className="mt-3 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm">
+                {friendSearchError}
+              </div>
+            )}
+
+            {friendActionMessage && (
+              <div className="mt-3 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium">
+                {friendActionMessage}
+              </div>
+            )}
+
+            {friendSearchResult?.user && (
+              <div className="mt-4 p-4 rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800/70 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="relative flex-shrink-0">
+                    <UserAvatar
+                      src={friendSearchResult.user.profilePicture}
+                      alt={friendSearchResult.user.username}
+                      imgClassName="w-11 h-11 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-sm"
+                      fallbackClassName="w-11 h-11 border-2 border-white dark:border-slate-700 shadow-sm"
+                    />
+                    <span
+                      className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-slate-900 ${
+                        friendSearchResult.user.isOnline ? 'bg-green-500' : 'bg-gray-400 dark:bg-slate-600'
+                      }`}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="font-bold text-gray-800 dark:text-slate-100 text-sm sm:text-base truncate">
+                        @{friendSearchResult.user.username}
+                      </p>
+                      <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
+                        {friendSearchResult.user.uniqueId}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
+                      {friendSearchResult.user.isOnline ? '● Online' : 'Offline'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  {friendSearchResult.relationship?.status === 'self' && (
+                    <span className="px-3 py-1.5 rounded-xl bg-gray-200 dark:bg-slate-700 text-gray-600 dark:text-slate-300 text-xs font-semibold">
+                      This is you
+                    </span>
+                  )}
+                  {friendSearchResult.relationship?.status === 'none' && (
+                    <button
+                      type="button"
+                      disabled={friendActionBusy}
+                      onClick={handleSendFriendRequestById}
+                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition disabled:opacity-50"
+                    >
+                      {friendActionBusy ? 'Sending...' : '➕ Add Friend'}
+                    </button>
+                  )}
+                  {friendSearchResult.relationship?.status === 'outgoing' && (
+                    <>
+                      <span className="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 text-xs font-semibold">
+                        ⏳ Request Sent
+                      </span>
+                      {friendSearchResult.relationship?.requestId && (
+                        <button
+                          type="button"
+                          disabled={friendActionBusy}
+                          onClick={() => handleRespondToFoundRequest('decline')}
+                          className="px-3 py-1.5 rounded-xl bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 text-gray-700 dark:text-slate-200 text-xs font-semibold transition disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {friendSearchResult.relationship?.status === 'incoming' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={friendActionBusy}
+                        onClick={() => handleRespondToFoundRequest('accept')}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition disabled:opacity-50"
+                      >
+                        {friendActionBusy ? '...' : '✓ Accept Request'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={friendActionBusy}
+                        onClick={() => handleRespondToFoundRequest('decline')}
+                        className="px-3 py-2 rounded-xl bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 text-gray-700 dark:text-slate-200 text-xs font-semibold transition disabled:opacity-50"
+                      >
+                        Decline
+                      </button>
+                    </>
+                  )}
+                  {friendSearchResult.relationship?.status === 'friends' && (
+                    <>
+                      <span className="px-3 py-1.5 rounded-xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                        ✓ Friends
+                      </span>
+                      <button
+                        type="button"
+                        disabled={friendActionBusy}
+                        onClick={handleOpenDmFromSearch}
+                        className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition disabled:opacity-50"
+                      >
+                        💬 Message
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
         {error && (
           <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-3 rounded-lg mb-6">
             {error}

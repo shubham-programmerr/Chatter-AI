@@ -7,7 +7,7 @@ const { checkRoomAccess } = require('./roomAccess');
 const { sanitizeUserAvatarFields } = require('./avatarFilter');
 const { hasActiveUserSocket, getOnlineUserIdSet } = require('./roomPresence');
 
-const USER_SUMMARY_FIELDS = 'username profilePicture isOnline isAdmin lastSeen updatedAt';
+const USER_SUMMARY_FIELDS = 'username profilePicture uniqueId isOnline isAdmin lastSeen updatedAt';
 
 const isValidId = (value) => Boolean(value && mongoose.Types.ObjectId.isValid(value.toString()));
 
@@ -257,10 +257,12 @@ const formatDmUserSummary = async (io, userDoc, precomputedOnlineIds = null) => 
         : await hasActiveUserSocket(io, uid, null)
       : Boolean(cleaned.isOnline && !userDoc.isAdmin);
   const lastSeen = userDoc.isAdmin ? null : (cleaned.lastSeen || cleaned.updatedAt || null);
-  delete cleaned.isAdmin;
-  delete cleaned.updatedAt;
   return {
-    ...cleaned,
+    _id: cleaned._id,
+    username: cleaned.username || 'User',
+    avatar: '',
+    profilePicture: cleaned.profilePicture || '',
+    ...(cleaned.uniqueId ? { uniqueId: cleaned.uniqueId } : {}),
     isOnline: liveOnline,
     lastSeen
   };

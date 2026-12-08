@@ -153,6 +153,7 @@ const connectDB = async () => {
 
     const userModel = require('./models/User');
     const Room = require('./models/Room');
+    const { backfillMissingUniqueIds } = require('./utils/userUniqueId');
 
     // Clear stale live presence left behind by previous server shutdowns/crashes (0 sockets exist at boot)
     try {
@@ -164,6 +165,14 @@ const connectDB = async () => {
     } catch (cleanupErr) {
       console.log('ℹ️ Presence cleanup note:', cleanupErr.message);
     }
+
+    backfillMissingUniqueIds(userModel)
+      .then((count) => {
+        if (count > 0) console.log(`🆔 Backfilled unique IDs for ${count} existing user(s)`);
+      })
+      .catch((err) => {
+        console.log('ℹ️ Unique ID backfill note:', err.message);
+      });
 
     // Fix: Drop the old unique googleId index if it exists
     const collection = userModel.collection;

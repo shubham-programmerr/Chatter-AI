@@ -1,5 +1,6 @@
 const express = require('express');
 const mongoose = require('mongoose');
+const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const authMiddleware = require('../middleware/authMiddleware');
 const FriendRequest = require('../models/FriendRequest');
@@ -9,6 +10,7 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const { checkRoomAccess } = require('../utils/roomAccess');
 const { sanitizeProfilePicture } = require('../utils/avatarFilter');
+const { normalizeUniqueId } = require('../utils/userUniqueId');
 const {
   getLiveRoomUsersMap,
   getOnlineUserIdSet,
@@ -18,6 +20,7 @@ const {
 } = require('../utils/roomPresence');
 const {
   buildSortedPairKey,
+  getFriendPairRelation,
   areUsersFriends,
   verifySharedRoomEligibility,
   findOrCreateDmRoom,
@@ -25,7 +28,15 @@ const {
   emitFriendshipUpdate
 } = require('../utils/friendship');
 
-const SUMMARY_FIELDS = 'username profilePicture isOnline isAdmin lastSeen updatedAt';
+const SUMMARY_FIELDS = 'username profilePicture uniqueId isOnline isAdmin lastSeen updatedAt';
+
+const friendSearchLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many ID searches. Please wait a minute and try again.' }
+});
 
 const formatLastMessagePreview = (msg) => {
   if (!msg) return null;
@@ -329,23 +340,94 @@ router.get('/room-statuses/:roomId', authMiddleware, async (req, res) => {
   }
 });
 
-// Send a friend request strictly from inside a shared non-DM room
-router.post('/request', authMiddleware, async (req, res) => {
+// Exact lookup of a single user by their Unique ID (no directory/prefix browsing)
+router.get('/search', authMiddleware, friendSearchLimiter, async (req, res) => {
   try {
-    const { recipientId, roomId } = req.body || {};
-    const io = req.app.get('io');
-
-    const eligibility = await verifySharedRoomEligibility({
-      io,
-      roomId,
-      requesterId: req.userId,
-      recipientId
-    });
-    if (!eligibility.ok) {
-      return res.status(eligibility.status).json({ error: eligibility.error });
+    const normalized = normalizeUniqueId(req.query.uniqueId || req.query.q);
+    if (!normalized) {
+      return res.status(400).json({ error: 'Enter a valid Unique ID (e.g. CH-7K9P2M).' });
     }
 
-    const pairKey = buildSortedPairKey(req.userId, recipientId);
+    const targetUser = await User.findOne({ uniqueId: normalized }).select(SUMMARY_FIELDS).lean();
+    if (!targetUser) {
+      return res.status(404).json({ error: 'No user found with that Unique ID.' });
+    }
+
+    const io = req.app.get('io');
+    const isSelf = targetUser._id.toString() === req.userId.toString();
+    const summary = await formatDmUserSummary(io, targetUser);
+
+    if (isSelf) {
+      return res.json({
+        user: summary,
+        isSelf: true,
+        relationship: { status: 'self', requestId: null, dmRoomId: null }
+      });
+    }
+
+    const relation = await getFriendPairRelation(req.userId, targetUser._id);
+    let dmRoomId = null;
+    if (relation.status === 'friends' && relation.pairKey) {
+      const dmRoom = await Room.findOne({ dmKey: relation.pairKey }).select('_id').lean();
+      dmRoomId = dmRoom?._id ? dmRoom._id.toString() : null;
+    }
+
+    res.json({
+      user: summary,
+      isSelf: false,
+      relationship: {
+        status: relation.status,
+        requestId: relation.requestId,
+        dmRoomId
+      }
+    });
+  } catch (error) {
+    console.error('❌ Search user by uniqueId error:', error);
+    res.status(500).json({ error: 'Failed to search user' });
+  }
+});
+
+// Send a friend request either from a shared non-DM room OR directly via exact Unique ID
+router.post('/request', authMiddleware, async (req, res) => {
+  try {
+    const { recipientId, roomId, uniqueId } = req.body || {};
+    const io = req.app.get('io');
+
+    let targetRecipientId = recipientId;
+    let sharedRoomRef = roomId || null;
+    let recipientUsername = 'User';
+
+    if (!roomId && uniqueId) {
+      const normalized = normalizeUniqueId(uniqueId);
+      if (!normalized) {
+        return res.status(400).json({ error: 'Enter a valid Unique ID (e.g. CH-7K9P2M).' });
+      }
+      const targetUser = await User.findOne({ uniqueId: normalized }).select('username uniqueId').lean();
+      if (!targetUser) {
+        return res.status(404).json({ error: 'No user found with that Unique ID.' });
+      }
+      targetRecipientId = targetUser._id.toString();
+      if (targetRecipientId === req.userId.toString()) {
+        return res.status(400).json({ error: 'You cannot send a friend request to yourself.' });
+      }
+      sharedRoomRef = null;
+      recipientUsername = targetUser.username || 'User';
+    } else {
+      const eligibility = await verifySharedRoomEligibility({
+        io,
+        roomId,
+        requesterId: req.userId,
+        recipientId
+      });
+      if (!eligibility.ok) {
+        return res.status(eligibility.status).json({ error: eligibility.error });
+      }
+      targetRecipientId = recipientId;
+      sharedRoomRef = roomId;
+      recipientUsername = eligibility.recipientUser?.username || 'User';
+    }
+
+    const pairKey = buildSortedPairKey(req.userId, targetRecipientId);
     const existing = await FriendRequest.findOne({ pairKey });
 
     if (existing) {
@@ -368,16 +450,16 @@ router.post('/request', authMiddleware, async (req, res) => {
       // Recipient already sent an incoming request -> mutually accept immediately
       existing.status = 'accepted';
       existing.acceptedAt = new Date();
-      if (!existing.sharedRoom) {
-        existing.sharedRoom = roomId;
+      if (!existing.sharedRoom && sharedRoomRef) {
+        existing.sharedRoom = sharedRoomRef;
       }
       await existing.save();
 
-      const dmRoom = await findOrCreateDmRoom({ userIdA: req.userId, userIdB: recipientId });
+      const dmRoom = await findOrCreateDmRoom({ userIdA: req.userId, userIdB: targetRecipientId });
       await emitFriendshipUpdate({
         io,
-        userIds: [req.userId, recipientId],
-        targetUserId: recipientId,
+        userIds: [req.userId, targetRecipientId],
+        targetUserId: targetRecipientId,
         reason: 'accepted',
         areFriends: true
       });
@@ -395,10 +477,10 @@ router.post('/request', authMiddleware, async (req, res) => {
     try {
       created = await FriendRequest.create({
         requester: req.userId,
-        recipient: recipientId,
+        recipient: targetRecipientId,
         pairKey,
         status: 'pending',
-        sharedRoom: roomId
+        sharedRoom: sharedRoomRef
       });
     } catch (dupErr) {
       if (dupErr?.code === 11000) {
@@ -413,7 +495,7 @@ router.post('/request', authMiddleware, async (req, res) => {
 
     await emitFriendshipUpdate({
       io,
-      userIds: [req.userId, recipientId],
+      userIds: [req.userId, targetRecipientId],
       targetUserId: req.userId,
       reason: 'request_sent'
     });
@@ -421,7 +503,7 @@ router.post('/request', authMiddleware, async (req, res) => {
     res.status(201).json({
       status: 'outgoing',
       requestId: created._id.toString(),
-      message: `Friend request sent to ${eligibility.recipientUser.username}`
+      message: `Friend request sent to ${recipientUsername}`
     });
   } catch (error) {
     console.error('❌ Send friend request error:', error);
