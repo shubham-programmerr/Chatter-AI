@@ -35,21 +35,29 @@ const compressImageToDataUrl = (file, maxSize = 400, quality = 0.8) =>
 const Profile = () => {
   const { user, token, logout, updateUser } = useAuth();
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !user?.username);
+  const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [profilePic, setProfilePic] = useState(null);
-  const [previewPic, setPreviewPic] = useState('');
+  const [previewPic, setPreviewPic] = useState(() => sanitizeAvatarUrl(user?.profilePicture) || '');
   const [myUniqueId, setMyUniqueId] = useState(() => user?.uniqueId || '');
   const [copiedId, setCopiedId] = useState(false);
   const copyTimerRef = useRef(null);
-  const [formData, setFormData] = useState({
-    username: '',
-    email: '',
+  const [savedSnapshot, setSavedSnapshot] = useState(() => ({
+    username: user?.username || '',
+    email: user?.email || '',
+    phone: '',
+    dob: '',
+    profilePicture: sanitizeAvatarUrl(user?.profilePicture) || ''
+  }));
+  const [formData, setFormData] = useState(() => ({
+    username: user?.username || '',
+    email: user?.email || '',
     phone: '',
     dob: ''
-  });
+  }));
 
   // Fetch profile data on mount
   useEffect(() => {
@@ -72,14 +80,16 @@ const Profile = () => {
         updateUser({ uniqueId: resolvedUniqueId });
       }
 
-      setFormData({
-        username: res.data.username,
-        email: res.data.email,
+      const cleanDp = sanitizeAvatarUrl(res.data.profilePicture) || '';
+      const loadedForm = {
+        username: res.data.username || '',
+        email: res.data.email || '',
         phone: res.data.phone || '',
         dob: res.data.dob ? res.data.dob.split('T')[0] : ''
-      });
-      
-      setPreviewPic(sanitizeAvatarUrl(res.data.profilePicture) || '');
+      };
+      setFormData(loadedForm);
+      setSavedSnapshot({ ...loadedForm, profilePicture: cleanDp });
+      setPreviewPic(cleanDp);
       setLoading(false);
     } catch (err) {
       console.error('Failed to fetch profile:', err);
@@ -184,6 +194,20 @@ const Profile = () => {
       );
 
       const cleanDp = sanitizeAvatarUrl(res.data.profilePicture) || '';
+      const nextSaved = {
+        username: res.data.username || '',
+        email: res.data.email || '',
+        phone: res.data.phone || '',
+        dob: res.data.dob ? res.data.dob.split('T')[0] : '',
+        profilePicture: cleanDp
+      };
+      setSavedSnapshot(nextSaved);
+      setFormData({
+        username: nextSaved.username,
+        email: nextSaved.email,
+        phone: nextSaved.phone,
+        dob: nextSaved.dob
+      });
       updateUser({
         username: res.data.username,
         email: res.data.email,
@@ -194,6 +218,7 @@ const Profile = () => {
       setSuccess('Profile updated successfully! 🎉');
       console.log('✅ Profile updated:', res.data);
       setProfilePic(null);
+      setIsEditing(false);
     } catch (err) {
       const errorMsg = err.response?.data?.error || err.message || 'Failed to update profile';
       setError(errorMsg);
@@ -227,7 +252,9 @@ const Profile = () => {
               <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate">
                 My Profile
               </h1>
-              <p className="text-xs text-gray-500 dark:text-slate-400 font-medium hidden sm:block">Manage your Unique ID, friends & account info</p>
+              <p className="text-xs text-gray-500 dark:text-slate-400 font-medium hidden sm:block">
+                {isEditing ? 'Edit your account details' : 'Your account card & Unique ID'}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-2.5 flex-shrink-0">
@@ -256,7 +283,71 @@ const Profile = () => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-800 rounded-2xl shadow-lg p-8">
+        {!isEditing ? (
+          <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl shadow-lg overflow-hidden max-w-2xl mx-auto">
+            <div className="h-24 sm:h-28 bg-gradient-to-r from-blue-500 via-indigo-500 to-purple-600" />
+            <div className="px-6 sm:px-8 pb-8 -mt-14 sm:-mt-16 flex flex-col items-center text-center">
+              <UserAvatar
+                src={previewPic}
+                alt={formData.username || 'Profile'}
+                imgClassName="w-28 h-28 sm:w-32 sm:h-32 rounded-full object-cover border-4 border-white dark:border-slate-900 shadow-lg bg-white dark:bg-slate-800"
+                fallbackClassName="w-28 h-28 sm:w-32 sm:h-32 border-4 border-white dark:border-slate-900 shadow-lg"
+                iconClassName="w-14 h-14 sm:w-16 sm:h-16"
+              />
+
+              <h2 className="mt-4 text-2xl sm:text-3xl font-bold text-gray-900 dark:text-slate-100 break-all">
+                {formData.username || 'User'}
+              </h2>
+
+              <div className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800">
+                <span className="text-xs font-semibold text-gray-500 dark:text-slate-400">ID:</span>
+                <span
+                  data-testid="my-unique-id"
+                  className="font-mono text-sm sm:text-base font-bold tracking-wider text-blue-700 dark:text-blue-300"
+                >
+                  {myUniqueId || 'Generating...'}
+                </span>
+                <button
+                  type="button"
+                  disabled={!myUniqueId}
+                  onClick={handleCopyUniqueId}
+                  className={`ml-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition disabled:opacity-50 ${
+                    copiedId
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 border border-gray-200 dark:border-slate-700 shadow-sm'
+                  }`}
+                >
+                  {copiedId ? '✓ Copied!' : '📋 Copy'}
+                </button>
+              </div>
+
+              <div className="mt-8 w-full pt-6 border-t border-gray-200 dark:border-slate-800 flex items-center justify-center gap-3 sm:gap-4 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setSuccess('');
+                    setIsEditing(true);
+                  }}
+                  className="bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white px-7 py-2.5 rounded-xl transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-sm sm:text-base"
+                >
+                  ✏️ Edit Profile
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    navigate('/login');
+                  }}
+                  className="bg-red-500 hover:bg-red-600 text-white px-6 py-2.5 rounded-xl transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-sm sm:text-base"
+                >
+                  🚪 Logout
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+        <form onSubmit={handleSubmit} className="bg-white dark:bg-slate-900 border border-transparent dark:border-slate-800 rounded-2xl shadow-lg p-6 sm:p-8">
           {/* Profile Picture Section */}
           <div className="mb-8 pb-8 border-b border-gray-200 dark:border-slate-800">
             <h2 className="text-xl font-bold text-gray-800 dark:text-slate-100 mb-6">Profile Picture</h2>
@@ -373,26 +464,35 @@ const Profile = () => {
           </div>
 
           {/* Action Buttons */}
-          <div className="flex gap-4 justify-between items-center pt-8 border-t border-gray-200 dark:border-slate-800">
+          <div className="flex gap-3 sm:gap-4 justify-between items-center pt-8 border-t border-gray-200 dark:border-slate-800 flex-wrap">
             <button
               type="button"
               onClick={() => {
-                logout();
-                navigate('/login');
+                setFormData({
+                  username: savedSnapshot.username,
+                  email: savedSnapshot.email,
+                  phone: savedSnapshot.phone,
+                  dob: savedSnapshot.dob
+                });
+                setPreviewPic(savedSnapshot.profilePicture);
+                setProfilePic(null);
+                setError('');
+                setIsEditing(false);
               }}
-              className="bg-red-500 hover:bg-red-600 text-white px-8 py-3 rounded-lg transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95"
+              className="bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 px-6 sm:px-8 py-3 rounded-lg transition font-semibold"
             >
-              🚪 Logout
+              Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 disabled:opacity-50 text-white px-8 py-3 rounded-lg transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95"
+              className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 disabled:opacity-50 text-white px-6 sm:px-8 py-3 rounded-lg transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95"
             >
               {saving ? '💾 Saving...' : '✅ Save Changes'}
             </button>
           </div>
         </form>
+        )}
       </main>
     </div>
   );
