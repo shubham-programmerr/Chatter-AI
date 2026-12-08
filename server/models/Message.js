@@ -30,6 +30,32 @@ const roomInviteSnapshotSchema = new mongoose.Schema({
   }
 }, { _id: false });
 
+const callInfoSchema = new mongoose.Schema({
+  callId: {
+    type: String,
+    default: ''
+  },
+  status: {
+    type: String,
+    enum: ['', 'completed', 'missed', 'declined', 'canceled', 'failed'],
+    default: ''
+  },
+  durationSec: {
+    type: Number,
+    default: 0
+  },
+  callerId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
+  recipientId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  }
+}, { _id: false });
+
 const messageSchema = new mongoose.Schema({
   room: {
     type: mongoose.Schema.Types.ObjectId,
@@ -99,6 +125,15 @@ const messageSchema = new mongoose.Schema({
   },
   roomInvite: {
     type: roomInviteSnapshotSchema,
+    default: undefined
+  },
+  messageType: {
+    type: String,
+    enum: ['text', 'call'],
+    default: 'text'
+  },
+  callInfo: {
+    type: callInfoSchema,
     default: undefined
   },
   replyTo: {

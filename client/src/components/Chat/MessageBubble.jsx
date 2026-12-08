@@ -3,6 +3,7 @@ import { UserAvatar } from '../Common/DemoPersonAvatar';
 import { splitMessageWithMentions } from '../../utils/mentions';
 import { QUICK_REACTION_EMOJIS, recordRecentEmoji } from '../../utils/emojiCatalog';
 import { formatReplyPreviewData } from '../../utils/replyPreview';
+import { formatCallTimer } from '../../utils/ringtone';
 import VoiceMessagePlayer from './VoiceMessagePlayer';
 
 const LONG_PRESS_DELAY_MS = 450;
@@ -1170,6 +1171,43 @@ const MessageBubble = ({
       createdAt: message.createdAt,
       canDelete
     });
+
+  if (message.messageType === 'call' || message.callInfo?.status) {
+    const callStatus = message.callInfo?.status || 'missed';
+    const durationSec = Number(message.callInfo?.durationSec) || 0;
+    const isCompleted = callStatus === 'completed';
+    const isMissedOrFailed = callStatus === 'missed' || callStatus === 'declined' || callStatus === 'failed';
+    const labelText = isCompleted
+      ? `Voice call · ${formatCallTimer(durationSec)}`
+      : callStatus === 'declined'
+        ? 'Call declined'
+        : callStatus === 'canceled'
+          ? 'Call canceled'
+          : callStatus === 'failed'
+            ? 'Call failed'
+            : 'Missed voice call';
+
+    return (
+      <div
+        data-message-id={message._id}
+        className={`relative flex justify-center my-2 ${rowHighlightClass} animate-fadeIn select-none`}
+      >
+        <div
+          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border shadow-sm ${
+            isCompleted
+              ? 'bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
+              : isMissedOrFailed
+                ? 'bg-red-50/90 dark:bg-red-950/40 text-red-600 dark:text-red-300 border-red-200 dark:border-red-800/70'
+                : 'bg-gray-100/90 dark:bg-slate-800/80 text-gray-600 dark:text-slate-300 border-gray-200 dark:border-slate-700'
+          }`}
+        >
+          <span aria-hidden="true">{isMissedOrFailed ? '📵' : '📞'}</span>
+          <span>{labelText}</span>
+          <span className="text-[11px] opacity-70 font-normal">{formatTime(message.createdAt)}</span>
+        </div>
+      </div>
+    );
+  }
 
   if (isBot) {
     return (

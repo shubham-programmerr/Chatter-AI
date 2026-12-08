@@ -126,8 +126,13 @@ const ensureSharedSocket = (token) => {
   return newSocket;
 };
 
-const useSocket = () => {
-  const initialToken = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
+const useSocket = (explicitToken) => {
+  const initialToken =
+    explicitToken !== undefined
+      ? explicitToken
+      : typeof localStorage !== 'undefined'
+        ? localStorage.getItem('token')
+        : null;
   const activeExisting =
     initialToken && sharedSocket && sharedToken === initialToken ? sharedSocket : null;
 
@@ -143,21 +148,29 @@ const useSocket = () => {
       teardownTimer = null;
     }
 
-    subscriberCount += 1;
-    const token = localStorage.getItem('token');
+    const token =
+      explicitToken !== undefined
+        ? explicitToken
+        : typeof localStorage !== 'undefined'
+          ? localStorage.getItem('token')
+          : null;
 
     if (!token) {
       console.log('⚠️ No token found, socket connection skipped');
-      disconnectSharedSocket();
+      if (explicitToken !== undefined || (typeof localStorage !== 'undefined' && !localStorage.getItem('token'))) {
+        disconnectSharedSocket();
+      }
       socketRef.current = null;
       setSocket(null);
       setIsConnected(false);
-    } else {
-      const s = ensureSharedSocket(token);
-      socketRef.current = s;
-      setSocket(s);
-      setIsConnected(Boolean(s?.connected));
+      return undefined;
     }
+
+    subscriberCount += 1;
+    const s = ensureSharedSocket(token);
+    socketRef.current = s;
+    setSocket(s);
+    setIsConnected(Boolean(s?.connected));
 
     const handleStatus = (nextSocket, nextConnected) => {
       socketRef.current = nextSocket;
@@ -181,7 +194,7 @@ const useSocket = () => {
         }
       }
     };
-  }, []);
+  }, [explicitToken]);
 
   const joinRoom = useCallback((roomId, userId, onAck) => {
     console.log('📤 Emitting joinRoom:', { roomId, userId });

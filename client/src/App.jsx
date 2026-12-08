@@ -1,8 +1,10 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { CallProvider } from './context/CallContext';
 import { ThemeProvider } from './context/ThemeContext';
 import ErrorBoundary from './components/ErrorBoundary';
+import CallOverlay from './components/Call/CallOverlay';
 
 // Pages
 import Login from './components/Auth/Login';
@@ -63,7 +65,9 @@ function App() {
       <ThemeProvider>
         <Router>
           <AuthProvider>
-            <Routes>
+            <CallProvider>
+              <CallOverlay />
+              <Routes>
               {/* Auth Routes */}
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
@@ -108,7 +112,8 @@ function App() {
 
               {/* Catch all */}
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+              </Routes>
+            </CallProvider>
           </AuthProvider>
         </Router>
       </ThemeProvider>

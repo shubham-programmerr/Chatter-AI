@@ -61,6 +61,8 @@ const formatLastMessagePreview = (msg) => {
       : msg.content || '',
     hasPhoto,
     hasAudio,
+    messageType: msg.messageType || 'text',
+    ...(msg.callInfo ? { callInfo: msg.callInfo } : {}),
     fileUrl: '',
     audioUrl: '',
     isDeleted: false,
@@ -135,6 +137,8 @@ router.get('/overview', authMiddleware, async (req, res) => {
               $project: {
                 room: 1,
                 content: 1,
+                messageType: 1,
+                callInfo: 1,
                 isDeleted: 1,
                 sender: 1,
                 senderUsername: 1,

@@ -2,6 +2,7 @@ export const CONSECUTIVE_GROUP_WINDOW_MS = 30 * 1000;
 
 export const getMessageSenderKey = (msg) => {
   if (!msg) return '';
+  if (msg.messageType === 'call' || msg.callInfo?.status) return '';
   if (msg.isBot) return `bot:${msg.senderUsername || 'Rivo'}`;
   if (msg.senderUsername === 'System') return 'system';
   if (msg.sender?._id) return `user:${String(msg.sender._id)}`;

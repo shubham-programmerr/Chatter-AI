@@ -22,6 +22,9 @@ const socketHandler = (io) => {
   const { validateChatAudioUrl, sanitizeAudioDuration } = require('../utils/audioValidator');
   const { resolveValidatedReplySnapshot } = require('../utils/replyHelper');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
+  const { createCallSignalingManager } = require('../utils/callSignaling');
+
+  const callSignaling = createCallSignalingManager(io);
 
   const USER_CACHE_TTL_MS = 30 * 1000;
   const ROOM_USER_FIELDS = 'username avatar profilePicture isOnline isAdmin';
@@ -226,6 +229,7 @@ const socketHandler = (io) => {
     if (socket.data.authenticatedUserId) {
       socket.join(`user:${socket.data.authenticatedUserId}`);
     }
+    callSignaling.registerSocketHandlers(socket);
 
     // Enforce IP ban immediately after listeners attach and warm user cache
     const connectedIP = socket.data.clientIP;
@@ -803,6 +807,7 @@ const socketHandler = (io) => {
       console.log(`❌ User disconnected: ${socket.id}`);
       
       try {
+        await callSignaling.handleDisconnect(socket);
         const userId = socket.data?.userId || socket.data?.authenticatedUserId;
         const roomId = socket.data?.roomId;
 

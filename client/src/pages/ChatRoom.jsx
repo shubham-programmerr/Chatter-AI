@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useCall } from '../context/CallContext';
 import useSocket from '../hooks/useSocket';
 import useVisualViewport from '../hooks/useVisualViewport';
 import ChatWindow from '../components/Chat/ChatWindow';
@@ -69,6 +70,7 @@ const formatLastSeenLabel = (lastSeenValue, nowMs = Date.now()) => {
 const ChatRoom = () => {
   const { roomId } = useParams();
   const { user, token } = useAuth();
+  const { callState, startCall, endCall } = useCall();
   const navigate = useNavigate();
   const location = useLocation();
   const viewport = useVisualViewport({ lockBodyScroll: true });
@@ -1135,6 +1137,28 @@ const ChatRoom = () => {
   const dmMeta = room?.dmMeta || null;
   const dmPeerUser = dmMeta?.peerUser || null;
   const isDmReadOnly = Boolean(isDmRoom && dmMeta && !dmMeta.canSend);
+  const canCallDmPeer = Boolean(
+    isDmRoom &&
+      !dmMeta?.isModeratorView &&
+      dmPeerUser?._id &&
+      dmMeta?.areFriends !== false &&
+      !isDmReadOnly
+  );
+  const isCallingThisPeer = Boolean(
+    isDmRoom &&
+      callState.status !== 'idle' &&
+      callState.dmRoomId &&
+      String(callState.dmRoomId) === String(roomId)
+  );
+
+  const handleStartDmVoiceCall = async () => {
+    if (!canCallDmPeer) return;
+    setFriendError('');
+    const result = await startCall({ dmRoomId: roomId, peer: dmPeerUser });
+    if (!result?.ok && result?.error) {
+      setFriendError(result.error);
+    }
+  };
 
   const handleSendMessage = (content = '', mediaOrFileUrl = '') => {
     if (isDmReadOnly) return;
@@ -1665,6 +1689,47 @@ const ChatRoom = () => {
             </div>
 
             <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0">
+              {isDmRoom && !dmMeta?.isModeratorView && (
+                isCallingThisPeer ? (
+                  <button
+                    type="button"
+                    onClick={() => endCall('ended')}
+                    className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-sm transition flex-shrink-0 animate-pulse"
+                    title="End active voice call"
+                    aria-label="End active voice call"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-white" aria-hidden="true" />
+                    <span>In call</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleStartDmVoiceCall}
+                    disabled={!canCallDmPeer || callState.status !== 'idle'}
+                    className={`flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full border transition flex-shrink-0 ${
+                      canCallDmPeer && callState.status === 'idle'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 shadow-sm active:scale-95 cursor-pointer'
+                        : 'bg-gray-100 dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-400 dark:text-slate-500 cursor-not-allowed opacity-60'
+                    }`}
+                    title={
+                      canCallDmPeer
+                        ? callState.status !== 'idle'
+                          ? 'Finish your active call first'
+                          : `Voice call @${dmPeerUser?.username || 'friend'}`
+                        : 'Voice calls are only enabled when you are friends'
+                    }
+                    aria-label={
+                      canCallDmPeer
+                        ? `Start voice call with ${dmPeerUser?.username || 'friend'}`
+                        : 'Voice call unavailable (friends only)'
+                    }
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+                    </svg>
+                  </button>
+                )
+              )}
               {!isDmRoom && (
                 <ThemeToggleButton className="w-9 h-9 md:w-auto md:px-2.5 flex-shrink-0" />
               )}
