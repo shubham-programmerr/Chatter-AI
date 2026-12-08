@@ -314,40 +314,70 @@ const Home = () => {
   ]);
 
   const handleAcceptFriendRequest = async (requestId) => {
-    if (!requestId) return;
+    if (!requestId) return null;
     setBusyFriendActionId(requestId);
     setFriendBannerError('');
     try {
-      await axios.post(
+      const res = await axios.post(
         `${API_URL}/friends/requests/${requestId}/accept`,
         {},
         { headers: { Authorization: `Bearer ${token}` } }
       );
       await fetchFriendsOverview({ silent: true });
+      return res.data;
     } catch (err) {
       setFriendBannerError(err.response?.data?.error || 'Failed to accept friend request');
+      throw err;
     } finally {
       setBusyFriendActionId('');
     }
   };
 
   const handleDeclineFriendRequest = async (requestId) => {
-    if (!requestId) return;
+    if (!requestId) return null;
     setBusyFriendActionId(requestId);
     setFriendBannerError('');
     try {
-      await axios.post(
+      const res = await axios.post(
         `${API_URL}/friends/requests/${requestId}/decline`,
         {},
         { headers: { Authorization: `Bearer ${token}` } }
       );
       await fetchFriendsOverview({ silent: true });
+      return res.data;
     } catch (err) {
       setFriendBannerError(err.response?.data?.error || 'Failed to update friend request');
+      throw err;
     } finally {
       setBusyFriendActionId('');
     }
   };
+
+  const handleSearchUserByUniqueId = useCallback(
+    async (uniqueIdQuery) => {
+      if (!token) throw new Error('Not authenticated');
+      const res = await axios.get(`${API_URL}/friends/search`, {
+        params: { uniqueId: uniqueIdQuery },
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      return res.data;
+    },
+    [token]
+  );
+
+  const handleSendFriendRequestByUniqueId = useCallback(
+    async (uniqueIdValue) => {
+      if (!token) throw new Error('Not authenticated');
+      const res = await axios.post(
+        `${API_URL}/friends/request`,
+        { uniqueId: uniqueIdValue },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      await fetchFriendsOverview({ silent: true });
+      return res.data;
+    },
+    [token, fetchFriendsOverview]
+  );
 
   const handleOpenDmRoom = useCallback(
     (roomId, threadOrPeer = null) => {
@@ -1011,6 +1041,8 @@ const Home = () => {
                   onPreferredViewHandled={() => setPreferredFriendsSubView(null)}
                   onAcceptRequest={handleAcceptFriendRequest}
                   onDeclineRequest={handleDeclineFriendRequest}
+                  onSearchByUniqueId={handleSearchUserByUniqueId}
+                  onSendRequestByUniqueId={handleSendFriendRequestByUniqueId}
                   onOpenDmWithFriend={handleOpenDmWithFriend}
                   onOpenDmRoom={handleOpenDmRoom}
                   onWarmDmRoom={warmDmThread}

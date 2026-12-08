@@ -44,15 +44,118 @@ const FriendsDmPanel = ({
   onPreferredViewHandled,
   onAcceptRequest,
   onDeclineRequest,
+  onSearchByUniqueId,
+  onSendRequestByUniqueId,
   onOpenDmWithFriend,
   onOpenDmRoom,
   onWarmDmRoom,
   onUnfriend
 }) => {
   const [subView, setSubView] = useState('dms');
+  const [requestsTab, setRequestsTab] = useState('received');
   const [confirmUnfriendId, setConfirmUnfriendId] = useState(null);
+  const [searchIdInput, setSearchIdInput] = useState('');
+  const [searchingUser, setSearchingUser] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [searchNotice, setSearchNotice] = useState('');
+  const [searchResult, setSearchResult] = useState(null);
+  const [searchActionBusy, setSearchActionBusy] = useState(false);
   const dmConversations = dmThreads.filter((t) => t && t.lastMessage);
   const totalRequestsCount = incomingRequests.length + outgoingRequests.length;
+
+  const handleSearchFriendSubmit = async (e) => {
+    e.preventDefault();
+    const trimmed = searchIdInput.trim();
+    if (!trimmed) {
+      setSearchError('Enter a Unique ID (e.g. CH-7K9P2M).');
+      setSearchResult(null);
+      return;
+    }
+    if (!onSearchByUniqueId) return;
+
+    setSearchingUser(true);
+    setSearchError('');
+    setSearchNotice('');
+    try {
+      const data = await onSearchByUniqueId(trimmed);
+      setSearchResult(data);
+    } catch (err) {
+      setSearchResult(null);
+      setSearchError(err.response?.data?.error || err.message || 'No user found with that Unique ID.');
+    } finally {
+      setSearchingUser(false);
+    }
+  };
+
+  const handleSendSearchRequest = async () => {
+    const targetUniqueId = searchResult?.user?.uniqueId;
+    if (!targetUniqueId || !onSendRequestByUniqueId || searchActionBusy) return;
+
+    setSearchActionBusy(true);
+    setSearchError('');
+    setSearchNotice('');
+    try {
+      const res = await onSendRequestByUniqueId(targetUniqueId);
+      setSearchResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              relationship: {
+                ...prev.relationship,
+                status: res?.status || 'outgoing',
+                requestId: res?.requestId || prev.relationship?.requestId || null,
+                dmRoomId: res?.dmRoomId || prev.relationship?.dmRoomId || null
+              }
+            }
+          : prev
+      );
+      setSearchNotice(res?.message || 'Friend request sent!');
+    } catch (err) {
+      setSearchError(err.response?.data?.error || err.message || 'Failed to send friend request.');
+    } finally {
+      setSearchActionBusy(false);
+    }
+  };
+
+  const handleSearchCardRespond = async (action) => {
+    const requestId = searchResult?.relationship?.requestId;
+    if (!requestId || searchActionBusy) return;
+    const handler = action === 'accept' ? onAcceptRequest : onDeclineRequest;
+    if (!handler) return;
+
+    setSearchActionBusy(true);
+    setSearchError('');
+    setSearchNotice('');
+    try {
+      const res = await handler(requestId);
+      setSearchResult((prev) => {
+        if (!prev) return prev;
+        if (action === 'accept') {
+          return {
+            ...prev,
+            relationship: {
+              status: 'friends',
+              requestId,
+              dmRoomId: res?.dmRoomId || prev.relationship?.dmRoomId || null
+            }
+          };
+        }
+        return {
+          ...prev,
+          relationship: { status: 'none', requestId: null, dmRoomId: null }
+        };
+      });
+      setSearchNotice(
+        action === 'accept'
+          ? `You are now friends with @${searchResult.user.username}!`
+          : 'Friend request removed.'
+      );
+    } catch (err) {
+      setSearchError(err.response?.data?.error || err.message || 'Failed to update friend request.');
+    } finally {
+      setSearchActionBusy(false);
+    }
+  };
 
   const getThreadUnreadCount = (thread) => {
     const rid = thread?.roomId ? String(thread.roomId) : '';
@@ -412,17 +515,201 @@ const FriendsDmPanel = ({
         )
       )}
 
-      {/* Sub-view 3: Dedicated Friend Requests */}
+      {/* Sub-view 3: Dedicated Friend Requests (Two tabs: Requests Received/Sent | Search Friend) */}
       {subView === 'requests' && (
         <div className="space-y-4">
-          {incomingRequests.length === 0 && outgoingRequests.length === 0 ? (
+          <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 p-1 shadow-sm border border-gray-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setRequestsTab('received')}
+              className={`px-3.5 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 ${
+                requestsTab === 'received'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span>📩</span>
+              <span>Requests Received</span>
+              <span
+                className={`text-[11px] px-1.5 py-0.5 rounded-full tabular-nums ${
+                  requestsTab === 'received'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300'
+                }`}
+              >
+                {totalRequestsCount}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRequestsTab('search')}
+              className={`px-3.5 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 ${
+                requestsTab === 'search'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span>🔍</span>
+              <span>Search Friend</span>
+            </button>
+          </div>
+
+          {requestsTab === 'search' ? (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-md p-4 sm:p-5 border border-gray-200 dark:border-slate-800 space-y-4">
+              <div>
+                <h4 className="text-sm sm:text-base font-bold text-gray-800 dark:text-slate-100">
+                  🔍 Search &amp; Add Friend by Unique ID
+                </h4>
+                <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
+                  Ask your friend for their Unique ID (shown after Username in Profile) and send a request directly.
+                </p>
+              </div>
+
+              <form onSubmit={handleSearchFriendSubmit} className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={searchIdInput}
+                  onChange={(e) => {
+                    setSearchIdInput(e.target.value.toUpperCase());
+                    setSearchError('');
+                    setSearchNotice('');
+                  }}
+                  maxLength={16}
+                  placeholder="Enter Unique ID (e.g. CH-7K9P2M)"
+                  aria-label="Search user by Unique ID"
+                  className="flex-1 px-4 py-2.5 border border-gray-300 dark:border-slate-700 rounded-xl bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 font-mono uppercase tracking-wider focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-500/40 transition text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={searchingUser}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition disabled:opacity-50 flex-shrink-0"
+                >
+                  {searchingUser ? 'Searching...' : '🔍 Search'}
+                </button>
+              </form>
+
+              {searchError && (
+                <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm">
+                  {searchError}
+                </div>
+              )}
+
+              {searchNotice && (
+                <div className="bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium">
+                  {searchNotice}
+                </div>
+              )}
+
+              {searchResult?.user && (
+                <div className="p-4 rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800/70 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="relative flex-shrink-0">
+                      <UserAvatar
+                        src={searchResult.user.profilePicture}
+                        alt={searchResult.user.username}
+                        imgClassName="w-11 h-11 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-sm"
+                        fallbackClassName="w-11 h-11 border-2 border-white dark:border-slate-700 shadow-sm"
+                      />
+                      <span
+                        className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-slate-900 ${
+                          searchResult.user.isOnline ? 'bg-green-500' : 'bg-gray-400 dark:bg-slate-600'
+                        }`}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-bold text-gray-800 dark:text-slate-100 text-sm sm:text-base truncate">
+                          @{searchResult.user.username}
+                        </p>
+                        <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
+                          {searchResult.user.uniqueId}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
+                        {searchResult.user.isOnline ? '● Online' : 'Offline'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {searchResult.relationship?.status === 'self' && (
+                      <span className="px-3 py-1.5 rounded-xl bg-gray-200 dark:bg-slate-700 text-gray-600 dark:text-slate-300 text-xs font-semibold">
+                        This is you
+                      </span>
+                    )}
+                    {searchResult.relationship?.status === 'none' && (
+                      <button
+                        type="button"
+                        disabled={searchActionBusy}
+                        onClick={handleSendSearchRequest}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition disabled:opacity-50"
+                      >
+                        {searchActionBusy ? 'Sending...' : '➕ Add Friend'}
+                      </button>
+                    )}
+                    {searchResult.relationship?.status === 'outgoing' && (
+                      <>
+                        <span className="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 text-xs font-semibold">
+                          ⏳ Request Sent
+                        </span>
+                        {searchResult.relationship?.requestId && (
+                          <button
+                            type="button"
+                            disabled={searchActionBusy}
+                            onClick={() => handleSearchCardRespond('decline')}
+                            className="px-3 py-1.5 rounded-xl bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 text-gray-700 dark:text-slate-200 text-xs font-semibold transition disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {searchResult.relationship?.status === 'incoming' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={searchActionBusy}
+                          onClick={() => handleSearchCardRespond('accept')}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition disabled:opacity-50"
+                        >
+                          {searchActionBusy ? '...' : '✓ Accept Request'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={searchActionBusy}
+                          onClick={() => handleSearchCardRespond('decline')}
+                          className="px-3 py-2 rounded-xl bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 text-gray-700 dark:text-slate-200 text-xs font-semibold transition disabled:opacity-50"
+                        >
+                          Decline
+                        </button>
+                      </>
+                    )}
+                    {searchResult.relationship?.status === 'friends' && (
+                      <>
+                        <span className="px-3 py-1.5 rounded-xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                          ✓ Friends
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onOpenDmWithFriend?.(searchResult.user._id, searchResult.relationship?.dmRoomId, searchResult.user)}
+                          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition"
+                        >
+                          💬 Message
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : incomingRequests.length === 0 && outgoingRequests.length === 0 ? (
             <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-md p-8 text-center border border-gray-200 dark:border-slate-800">
               <div className="text-4xl mb-2">📭</div>
               <p className="text-gray-700 dark:text-slate-200 font-semibold text-sm md:text-base">
                 No pending friend requests
               </p>
               <p className="text-gray-500 dark:text-slate-400 text-xs mt-1">
-                Join any shared chat room and tap someone&apos;s avatar or + in Online Users to send one.
+                Switch to Search Friend to add someone by Unique ID, or tap + inside a shared room.
               </p>
             </div>
           ) : (
