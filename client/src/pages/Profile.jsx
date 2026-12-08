@@ -285,43 +285,58 @@ const Profile = () => {
 
         {!isEditing ? (
           <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl shadow-lg overflow-hidden max-w-2xl mx-auto">
-            <div className="h-24 sm:h-28 bg-gradient-to-r from-blue-500 via-indigo-500 to-purple-600" />
-            <div className="px-6 sm:px-8 pb-8 -mt-14 sm:-mt-16 flex flex-col items-center text-center">
-              <UserAvatar
-                src={previewPic}
-                alt={formData.username || 'Profile'}
-                imgClassName="w-28 h-28 sm:w-32 sm:h-32 rounded-full object-cover border-4 border-white dark:border-slate-900 shadow-lg bg-white dark:bg-slate-800"
-                fallbackClassName="w-28 h-28 sm:w-32 sm:h-32 border-4 border-white dark:border-slate-900 shadow-lg"
-                iconClassName="w-14 h-14 sm:w-16 sm:h-16"
-              />
+            <div className="h-2 bg-gradient-to-r from-blue-500 via-indigo-500 to-purple-600" />
+            <div className="p-6 sm:p-8">
+              <div className="flex items-center gap-4 sm:gap-6">
+                <UserAvatar
+                  src={previewPic}
+                  alt={formData.username || 'Profile'}
+                  imgClassName="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-4 border-blue-100 dark:border-slate-700 shadow-md flex-shrink-0"
+                  fallbackClassName="w-20 h-20 sm:w-24 sm:h-24 border-4 border-blue-100 dark:border-slate-700 shadow-md flex-shrink-0"
+                  iconClassName="w-10 h-10 sm:w-12 sm:h-12"
+                />
 
-              <h2 className="mt-4 text-2xl sm:text-3xl font-bold text-gray-900 dark:text-slate-100 break-all">
-                {formData.username || 'User'}
-              </h2>
+                <div className="min-w-0 flex-1 text-left">
+                  <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-slate-100 truncate">
+                    {formData.username || 'User'}
+                  </h2>
 
-              <div className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800">
-                <span className="text-xs font-semibold text-gray-500 dark:text-slate-400">ID:</span>
-                <span
-                  data-testid="my-unique-id"
-                  className="font-mono text-sm sm:text-base font-bold tracking-wider text-blue-700 dark:text-blue-300"
-                >
-                  {myUniqueId || 'Generating...'}
-                </span>
-                <button
-                  type="button"
-                  disabled={!myUniqueId}
-                  onClick={handleCopyUniqueId}
-                  className={`ml-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition disabled:opacity-50 ${
-                    copiedId
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 border border-gray-200 dark:border-slate-700 shadow-sm'
-                  }`}
-                >
-                  {copiedId ? '✓ Copied!' : '📋 Copy'}
-                </button>
+                  <button
+                    type="button"
+                    data-testid="my-unique-id"
+                    disabled={!myUniqueId}
+                    onClick={handleCopyUniqueId}
+                    title={myUniqueId ? 'Click to copy Unique ID' : 'Generating ID...'}
+                    aria-label={myUniqueId ? `Copy Unique ID ${myUniqueId}` : 'Unique ID loading'}
+                    className={`mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm sm:text-base font-mono font-bold tracking-wider border transition cursor-pointer disabled:opacity-50 ${
+                      copiedId
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                        : 'bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                    }`}
+                  >
+                    {copiedId ? (
+                      <span>✓ Copied!</span>
+                    ) : (
+                      <>
+                        <span className="font-sans text-xs font-semibold text-gray-500 dark:text-slate-400">ID:</span>
+                        <span>{myUniqueId || 'Generating...'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
-              <div className="mt-8 w-full pt-6 border-t border-gray-200 dark:border-slate-800 flex items-center justify-center gap-3 sm:gap-4 flex-wrap">
+              <div className="mt-6 pt-6 border-t border-gray-200 dark:border-slate-800 flex items-center justify-between sm:justify-end gap-3 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    navigate('/login');
+                  }}
+                  className="bg-red-500 hover:bg-red-600 text-white px-6 py-2.5 rounded-xl transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-sm sm:text-base"
+                >
+                  🚪 Logout
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -332,16 +347,6 @@ const Profile = () => {
                   className="bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white px-7 py-2.5 rounded-xl transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-sm sm:text-base"
                 >
                   ✏️ Edit Profile
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    logout();
-                    navigate('/login');
-                  }}
-                  className="bg-red-500 hover:bg-red-600 text-white px-6 py-2.5 rounded-xl transition font-semibold shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95 text-sm sm:text-base"
-                >
-                  🚪 Logout
                 </button>
               </div>
             </div>
@@ -398,29 +403,23 @@ const Profile = () => {
                 />
               </div>
 
-              {/* Unique ID (read-only after Username) */}
+              {/* Unique ID (click directly to copy) */}
               <div>
                 <label className="block text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">Unique ID</label>
-                <div className="w-full px-4 py-2.5 border border-gray-300 dark:border-slate-700 rounded-lg bg-gray-50 dark:bg-slate-800/80 flex items-center justify-between gap-2">
-                  <span
-                    data-testid="my-unique-id"
-                    className="font-mono text-base font-bold tracking-wider text-blue-700 dark:text-blue-300 truncate"
-                  >
-                    {myUniqueId || 'Generating...'}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={!myUniqueId}
-                    onClick={handleCopyUniqueId}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition flex-shrink-0 disabled:opacity-50 ${
-                      copiedId
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-white dark:bg-slate-700 hover:bg-gray-100 dark:hover:bg-slate-600 text-gray-700 dark:text-slate-200 border border-gray-200 dark:border-slate-600 shadow-sm'
-                    }`}
-                  >
-                    {copiedId ? '✓ Copied!' : '📋 Copy'}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  data-testid="my-unique-id"
+                  disabled={!myUniqueId}
+                  onClick={handleCopyUniqueId}
+                  title={myUniqueId ? 'Click to copy Unique ID' : 'Generating ID...'}
+                  className={`w-full px-4 py-3 border rounded-lg text-left font-mono text-base font-bold tracking-wider transition cursor-pointer disabled:opacity-50 ${
+                    copiedId
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-gray-50 dark:bg-slate-800/80 hover:bg-blue-50 dark:hover:bg-slate-800 text-blue-700 dark:text-blue-300 border-gray-300 dark:border-slate-700'
+                  }`}
+                >
+                  {copiedId ? '✓ Copied!' : myUniqueId || 'Generating...'}
+                </button>
               </div>
 
               {/* Email */}
