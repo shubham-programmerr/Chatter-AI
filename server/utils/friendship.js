@@ -256,7 +256,7 @@ const formatDmUserSummary = async (io, userDoc, precomputedOnlineIds = null) => 
         ? precomputedOnlineIds.has(uid)
         : await hasActiveUserSocket(io, uid, null)
       : Boolean(cleaned.isOnline && !userDoc.isAdmin);
-  const lastSeen = userDoc.isAdmin ? null : (cleaned.lastSeen || cleaned.updatedAt || null);
+  const lastSeen = userDoc.isAdmin ? null : (cleaned.lastSeen || null);
   return {
     _id: cleaned._id,
     username: cleaned.username || 'User',

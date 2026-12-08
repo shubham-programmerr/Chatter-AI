@@ -10,9 +10,9 @@ import { sanitizeAvatarUrl } from '../utils/avatar';
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
 
 const formatRelativeLastSeen = (value, nowMs = Date.now()) => {
-  if (!value) return 'Never';
+  if (!value) return 'Not recorded';
   const ts = new Date(value).getTime();
-  if (!Number.isFinite(ts) || ts <= 0) return 'Never';
+  if (!Number.isFinite(ts) || ts <= 0) return 'Not recorded';
   const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
   if (diffSec < 60) return 'Just now';
   const diffMin = Math.floor(diffSec / 60);
@@ -490,7 +490,7 @@ const Admin = () => {
                                 email: u.email,
                                 uniqueId: u.uniqueId || '',
                                 isOnline: Boolean(u.isOnline),
-                                lastSeen: u.lastSeen || u.updatedAt || u.createdAt || null,
+                                lastSeen: u.lastSeen || null,
                                 isAdmin: Boolean(u.isAdmin),
                                 dpUrl
                               })
@@ -507,7 +507,7 @@ const Admin = () => {
                                 email: u.email,
                                 uniqueId: u.uniqueId || '',
                                 isOnline: Boolean(u.isOnline),
-                                lastSeen: u.lastSeen || u.updatedAt || u.createdAt || null,
+                                lastSeen: u.lastSeen || null,
                                 isAdmin: Boolean(u.isAdmin),
                                 dpUrl: u.profilePicture || ''
                               })
@@ -551,7 +551,7 @@ const Admin = () => {
                           {u.isOnline ? '🟢 Online' : '⚫ Offline'}
                         </span>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap" title={formatExactLastSeen(u.lastSeen || u.updatedAt || u.createdAt)}>
+                      <td className="px-6 py-4 whitespace-nowrap" title={formatExactLastSeen(u.lastSeen)}>
                         {u.isOnline ? (
                           <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                             Active now
@@ -559,11 +559,11 @@ const Admin = () => {
                         ) : (
                           <div>
                             <p className="text-xs font-semibold text-gray-800 dark:text-slate-200">
-                              {formatRelativeLastSeen(u.lastSeen || u.updatedAt || u.createdAt, presenceNowMs)}
+                              {formatRelativeLastSeen(u.lastSeen, presenceNowMs)}
                             </p>
-                            {(u.lastSeen || u.updatedAt || u.createdAt) && (
+                            {u.lastSeen && (
                               <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">
-                                {formatExactLastSeen(u.lastSeen || u.updatedAt || u.createdAt)}
+                                {formatExactLastSeen(u.lastSeen)}
                               </p>
                             )}
                           </div>
@@ -948,7 +948,9 @@ const Admin = () => {
                 <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">
                   {previewUserDp.isOnline
                     ? '🟢 Online now'
-                    : `⚫ Last seen ${formatRelativeLastSeen(previewUserDp.lastSeen, presenceNowMs)}`}
+                    : previewUserDp.lastSeen
+                      ? `⚫ Last seen ${formatRelativeLastSeen(previewUserDp.lastSeen, presenceNowMs)}`
+                      : '⚫ Last seen not recorded'}
                 </p>
               </div>
               <button

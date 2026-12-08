@@ -45,6 +45,24 @@ router.get('/users', adminMiddleware, async (req, res) => {
         await ensureUserUniqueId(User, u);
       }
     }
+
+    const missingLastSeenIds = users
+      .filter((u) => !u.lastSeen && u._id)
+      .map((u) => u._id);
+
+    const lastActiveByUserId = new Map();
+    if (missingLastSeenIds.length > 0 && typeof Message.aggregate === 'function') {
+      const activityRows = await Message.aggregate([
+        { $match: { sender: { $in: missingLastSeenIds }, isBot: { $ne: true } } },
+        { $group: { _id: '$sender', lastActiveAt: { $max: '$createdAt' } } }
+      ]);
+      for (const row of activityRows || []) {
+        if (row?._id && row?.lastActiveAt) {
+          lastActiveByUserId.set(row._id.toString(), row.lastActiveAt);
+        }
+      }
+    }
+
     console.log('✅ Total users:', users.length);
     res.json(
       users.map((u) => {
@@ -54,10 +72,11 @@ router.get('/users', adminMiddleware, async (req, res) => {
           onlineUserIds instanceof Set && !sanitized.isAdmin
             ? onlineUserIds.has(uid)
             : Boolean(sanitized.isOnline);
+        const fallbackLastActive = uid ? lastActiveByUserId.get(uid) || null : null;
         return {
           ...sanitized,
           isOnline: liveOnline,
-          lastSeen: sanitized.lastSeen || sanitized.updatedAt || sanitized.createdAt || null
+          lastSeen: sanitized.lastSeen || fallbackLastActive || null
         };
       })
     );

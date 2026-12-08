@@ -89,7 +89,7 @@ const ensureUserUniqueId = async (UserModel, userDocOrPlain) => {
           ]
         },
         { $set: { uniqueId: candidate } },
-        { returnDocument: 'after' }
+        { returnDocument: 'after', timestamps: false }
       ).select('uniqueId').lean();
 
       if (updated?.uniqueId) {
