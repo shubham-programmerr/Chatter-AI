@@ -4,7 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 /**
  * Reusable Dark/Light theme toggle pill button synced with ThemeContext.
  */
-const ThemeToggleButton = ({ className = '', showLabelOnDesktop = false }) => {
+const ThemeToggleButton = ({ className = '', iconClassName = 'text-base', showLabelOnDesktop = false }) => {
   const { isDarkMode, toggleTheme } = useTheme();
 
   return (
@@ -20,7 +20,7 @@ const ThemeToggleButton = ({ className = '', showLabelOnDesktop = false }) => {
       aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
       aria-pressed={isDarkMode}
     >
-      <span className="text-base leading-none" aria-hidden="true">
+      <span className={`${iconClassName} leading-none`} aria-hidden="true">
         {isDarkMode ? '☀️' : '🌙'}
       </span>
       {showLabelOnDesktop && (

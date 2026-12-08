@@ -32,6 +32,8 @@ const formatLastMessagePreview = (msg) => {
   if (msg.isDeleted) {
     return {
       content: 'This message was deleted',
+      hasPhoto: false,
+      hasAudio: false,
       fileUrl: '',
       audioUrl: '',
       isDeleted: true,
@@ -40,17 +42,27 @@ const formatLastMessagePreview = (msg) => {
       createdAt: msg.createdAt
     };
   }
+  const hasPhoto = Boolean(msg.hasPhoto || msg.fileUrl);
+  const hasAudio = Boolean(msg.hasAudio || msg.audioUrl);
   return {
     content: msg.roomInvite?.roomName
       ? `📩 Invited to #${msg.roomInvite.roomName}`
       : msg.content || '',
-    fileUrl: msg.fileUrl || '',
-    audioUrl: msg.audioUrl || '',
+    hasPhoto,
+    hasAudio,
+    fileUrl: '',
+    audioUrl: '',
     isDeleted: false,
     senderId: msg.sender ? msg.sender.toString() : null,
     senderUsername: msg.senderUsername || 'User',
     createdAt: msg.createdAt
   };
+};
+
+const getRefIdString = (ref) => {
+  if (!ref) return '';
+  if (typeof ref === 'string') return ref;
+  return ref._id ? ref._id.toString() : ref.toString();
 };
 
 // Get user's friends, pending friend requests, and 1v1 DM threads
@@ -63,8 +75,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
       FriendRequest.find({
         $or: [{ requester: req.userId }, { recipient: req.userId }]
       })
-        .populate('requester', SUMMARY_FIELDS)
-        .populate('recipient', SUMMARY_FIELDS)
+        .select('requester recipient sharedRoom status acceptedAt updatedAt createdAt')
         .populate('sharedRoom', 'name')
         .sort({ updatedAt: -1 })
         .lean(),
@@ -73,59 +84,105 @@ router.get('/overview', authMiddleware, async (req, res) => {
         dmParticipants: req.userId
       })
         .select('dmKey dmParticipants updatedAt createdAt')
-        .populate('dmParticipants', SUMMARY_FIELDS)
         .sort({ updatedAt: -1 })
         .lean(),
       io ? getOnlineUserIdSet(io) : Promise.resolve(null)
     ]);
 
+    const peerIds = new Set();
+    for (const rel of relationDocs) {
+      const reqId = getRefIdString(rel.requester);
+      const recId = getRefIdString(rel.recipient);
+      if (!reqId || !recId) continue;
+      const otherId = reqId === uid ? recId : reqId;
+      if (otherId && otherId !== uid) peerIds.add(otherId);
+    }
+    for (const dmRoom of dmRooms) {
+      const peer = (dmRoom.dmParticipants || []).find((p) => {
+        const pid = getRefIdString(p);
+        return pid && pid !== uid;
+      });
+      const peerId = getRefIdString(peer);
+      if (peerId) peerIds.add(peerId);
+    }
+
     const dmRoomIds = dmRooms.map((r) => r._id).filter(Boolean);
+    const canAggregate = dmRoomIds.length > 0 && typeof Message.aggregate === 'function';
+    const reqUserFilterId = mongoose.Types.ObjectId.isValid(uid)
+      ? new mongoose.Types.ObjectId(uid)
+      : uid;
+
+    const [peerUsers, latestDocs, unreadDocs] = await Promise.all([
+      peerIds.size > 0
+        ? User.find({ _id: { $in: Array.from(peerIds) } }).select(SUMMARY_FIELDS).lean()
+        : Promise.resolve([]),
+      canAggregate
+        ? Message.aggregate([
+            { $match: { room: { $in: dmRoomIds } } },
+            { $sort: { createdAt: -1 } },
+            {
+              $project: {
+                room: 1,
+                content: 1,
+                isDeleted: 1,
+                sender: 1,
+                senderUsername: 1,
+                'roomInvite.roomName': 1,
+                createdAt: 1,
+                hasPhoto: { $ne: [{ $ifNull: ['$fileUrl', ''] }, ''] },
+                hasAudio: { $ne: [{ $ifNull: ['$audioUrl', ''] }, ''] }
+              }
+            },
+            { $group: { _id: '$room', lastMessage: { $first: '$$ROOT' } } }
+          ])
+        : Promise.resolve([]),
+      canAggregate
+        ? Message.aggregate([
+            {
+              $match: {
+                room: { $in: dmRoomIds },
+                isDeleted: { $ne: true },
+                isBot: { $ne: true },
+                sender: { $ne: reqUserFilterId },
+                'seenBy.user': { $ne: reqUserFilterId }
+              }
+            },
+            { $group: { _id: '$room', count: { $sum: 1 } } }
+          ]).catch(() => [])
+        : Promise.resolve([])
+    ]);
+
+    const peerSummaryById = new Map();
+    await Promise.all(
+      (peerUsers || []).map(async (u) => {
+        const pid = u?._id?.toString?.();
+        if (!pid) return;
+        peerSummaryById.set(pid, await formatDmUserSummary(io, u, onlineUserIds));
+      })
+    );
+
     const lastMessageByRoomId = new Map();
     const unreadCountByRoomId = new Map();
-
-    if (dmRoomIds.length > 0 && typeof Message.aggregate === 'function') {
-      const reqUserFilterId = mongoose.Types.ObjectId.isValid(uid)
-        ? new mongoose.Types.ObjectId(uid)
-        : uid;
-
-      const [latestDocs, unreadDocs] = await Promise.all([
-        Message.aggregate([
-          { $match: { room: { $in: dmRoomIds } } },
-          { $sort: { createdAt: -1 } },
-          { $group: { _id: '$room', lastMessage: { $first: '$$ROOT' } } }
-        ]),
-        Message.aggregate([
-          {
-            $match: {
-              room: { $in: dmRoomIds },
-              isDeleted: { $ne: true },
-              isBot: { $ne: true },
-              sender: { $ne: reqUserFilterId },
-              'seenBy.user': { $ne: reqUserFilterId }
-            }
-          },
-          { $group: { _id: '$room', count: { $sum: 1 } } }
-        ]).catch(() => [])
-      ]);
-
-      (latestDocs || []).forEach((entry) => {
-        if (entry?._id) {
-          lastMessageByRoomId.set(entry._id.toString(), formatLastMessagePreview(entry.lastMessage));
-        }
-      });
-
-      (unreadDocs || []).forEach((entry) => {
-        if (entry?._id && typeof entry.count === 'number') {
-          unreadCountByRoomId.set(entry._id.toString(), entry.count);
-        }
-      });
-    }
+    (latestDocs || []).forEach((entry) => {
+      if (entry?._id) {
+        lastMessageByRoomId.set(entry._id.toString(), formatLastMessagePreview(entry.lastMessage));
+      }
+    });
+    (unreadDocs || []).forEach((entry) => {
+      if (entry?._id && typeof entry.count === 'number') {
+        unreadCountByRoomId.set(entry._id.toString(), entry.count);
+      }
+    });
 
     const dmRoomByPeerId = new Map();
     dmRooms.forEach((r) => {
-      const peer = (r.dmParticipants || []).find((p) => p && p._id?.toString() !== uid);
-      if (peer?._id) {
-        dmRoomByPeerId.set(peer._id.toString(), r);
+      const peer = (r.dmParticipants || []).find((p) => {
+        const pid = getRefIdString(p);
+        return pid && pid !== uid;
+      });
+      const pid = getRefIdString(peer);
+      if (pid) {
+        dmRoomByPeerId.set(pid, r);
       }
     });
 
@@ -135,14 +192,14 @@ router.get('/overview', authMiddleware, async (req, res) => {
     const outgoingRequests = [];
 
     for (const rel of relationDocs) {
-      const reqUser = rel.requester;
-      const recUser = rel.recipient;
-      if (!reqUser?._id || !recUser?._id) continue;
+      const reqId = getRefIdString(rel.requester);
+      const recId = getRefIdString(rel.recipient);
+      if (!reqId || !recId) continue;
 
-      const isRequester = reqUser._id.toString() === uid;
-      const otherRaw = isRequester ? recUser : reqUser;
-      const otherId = otherRaw._id.toString();
-      const otherSummary = await formatDmUserSummary(io, otherRaw, onlineUserIds);
+      const isRequester = reqId === uid;
+      const otherId = isRequester ? recId : reqId;
+      const otherSummary = peerSummaryById.get(otherId);
+      if (!otherSummary) continue;
 
       if (rel.status === 'accepted') {
         activeFriendIds.add(otherId);
@@ -177,9 +234,14 @@ router.get('/overview', authMiddleware, async (req, res) => {
     const dmThreads = [];
     for (const dmRoom of dmRooms) {
       const rid = dmRoom._id.toString();
-      const peerRaw = (dmRoom.dmParticipants || []).find((p) => p && p._id?.toString() !== uid);
-      if (!peerRaw?._id) continue;
-      const peerId = peerRaw._id.toString();
+      const peerRef = (dmRoom.dmParticipants || []).find((p) => {
+        const pid = getRefIdString(p);
+        return pid && pid !== uid;
+      });
+      const peerId = getRefIdString(peerRef);
+      if (!peerId) continue;
+      const peerSummary = peerSummaryById.get(peerId);
+      if (!peerSummary) continue;
       const areFriends = activeFriendIds.has(peerId);
       const lastMessage = lastMessageByRoomId.get(rid) || null;
 
@@ -188,7 +250,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
 
       dmThreads.push({
         roomId: rid,
-        peerUser: await formatDmUserSummary(io, peerRaw, onlineUserIds),
+        peerUser: peerSummary,
         areFriends,
         isReadOnly: !areFriends,
         unreadCount: unreadCountByRoomId.get(rid) || 0,

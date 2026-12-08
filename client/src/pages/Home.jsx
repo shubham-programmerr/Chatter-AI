@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import useSocket from '../hooks/useSocket';
@@ -14,6 +14,8 @@ import {
   setCachedHomeRooms,
   getCachedFriendsOverview,
   setCachedFriendsOverview,
+  fetchFriendsOverviewDeduplicated,
+  prefetchFriendsOverview,
   prefetchRoomBootstrap
 } from '../utils/roomCache';
 
@@ -51,7 +53,11 @@ const Home = () => {
   const [activeHomeTab, setActiveHomeTab] = useState(() =>
     location.search.includes('tab=friends') || location.state?.openTab === 'friends' ? 'friends' : 'rooms'
   );
-  const [rooms, setRooms] = useState([]);
+  const [initialCachedRooms] = useState(() => getCachedHomeRooms(user?._id, 1));
+  const [initialCachedFriends] = useState(() => getCachedFriendsOverview(user?._id));
+  const [rooms, setRooms] = useState(() =>
+    Array.isArray(initialCachedRooms?.rooms) ? initialCachedRooms.rooms : []
+  );
   const [roomName, setRoomName] = useState('');
   const [roomDescription, setRoomDescription] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
@@ -59,15 +65,32 @@ const Home = () => {
   const [roomPassword, setRoomPassword] = useState('');
   const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [passwordModal, setPasswordModal] = useState(null);
-  const [friendsData, setFriendsData] = useState({
-    friends: [],
-    incomingRequests: [],
-    outgoingRequests: [],
-    dmThreads: []
-  });
-  const [loadingFriends, setLoadingFriends] = useState(false);
+  const [friendsData, setFriendsData] = useState(() =>
+    initialCachedFriends
+      ? {
+          friends: initialCachedFriends.friends || [],
+          incomingRequests: initialCachedFriends.incomingRequests || [],
+          outgoingRequests: initialCachedFriends.outgoingRequests || [],
+          dmThreads: initialCachedFriends.dmThreads || []
+        }
+      : {
+          friends: [],
+          incomingRequests: [],
+          outgoingRequests: [],
+          dmThreads: []
+        }
+  );
+  const [loadingFriends, setLoadingFriends] = useState(() => !initialCachedFriends);
   const [busyFriendActionId, setBusyFriendActionId] = useState('');
-  const [unreadDmCounts, setUnreadDmCounts] = useState({});
+  const [unreadDmCounts, setUnreadDmCounts] = useState(() => {
+    const counts = {};
+    (initialCachedFriends?.dmThreads || []).forEach((t) => {
+      if (t?.roomId && typeof t.unreadCount === 'number' && t.unreadCount > 0) {
+        counts[String(t.roomId)] = t.unreadCount;
+      }
+    });
+    return counts;
+  });
   const [friendBannerError, setFriendBannerError] = useState('');
   const [preferredFriendsSubView, setPreferredFriendsSubView] = useState(null);
   const [roomInviteNotice, setRoomInviteNotice] = useState(null);
@@ -80,10 +103,16 @@ const Home = () => {
   }, [branding.appTitle, branding.isCustom]);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalRooms, setTotalRooms] = useState(0);
-  const [isLoadingRooms, setIsLoadingRooms] = useState(true);
+  const [currentPage, setCurrentPage] = useState(() => initialCachedRooms?.pagination?.page || 1);
+  const [totalPages, setTotalPages] = useState(() => initialCachedRooms?.pagination?.pages || 1);
+  const [totalRooms, setTotalRooms] = useState(
+    () => initialCachedRooms?.pagination?.total || initialCachedRooms?.rooms?.length || 0
+  );
+  const [isLoadingRooms, setIsLoadingRooms] = useState(
+    () => !(Array.isArray(initialCachedRooms?.rooms) && initialCachedRooms.rooms.length > 0)
+  );
+  const dmWarmTimerRef = useRef(null);
+  const roomWarmTimerRef = useRef(null);
 
   const warmDmThread = useCallback(
     (dmRoomId) => {
@@ -103,8 +132,9 @@ const Home = () => {
     (overview, { warmTopThreads = false } = {}) => {
       if (!overview) return;
       const dmThreads = overview.dmThreads || [];
+      const friendsList = overview.friends || [];
       setFriendsData({
-        friends: overview.friends || [],
+        friends: friendsList,
         incomingRequests: overview.incomingRequests || [],
         outgoingRequests: overview.outgoingRequests || [],
         dmThreads
@@ -117,9 +147,21 @@ const Home = () => {
       });
       setUnreadDmCounts(nextUnreadCounts);
       if (warmTopThreads) {
-        dmThreads.slice(0, 3).forEach((t) => {
-          if (t?.roomId) warmDmThread(t.roomId);
-        });
+        if (dmWarmTimerRef.current) clearTimeout(dmWarmTimerRef.current);
+        dmWarmTimerRef.current = setTimeout(() => {
+          const roomIdsToWarm = [];
+          dmThreads.slice(0, 2).forEach((t) => {
+            if (t?.roomId && !roomIdsToWarm.includes(String(t.roomId))) {
+              roomIdsToWarm.push(String(t.roomId));
+            }
+          });
+          friendsList.forEach((f) => {
+            if (roomIdsToWarm.length < 3 && f?.dmRoomId && !roomIdsToWarm.includes(String(f.dmRoomId))) {
+              roomIdsToWarm.push(String(f.dmRoomId));
+            }
+          });
+          roomIdsToWarm.forEach((rid) => warmDmThread(rid));
+        }, 160);
       }
     },
     [warmDmThread]
@@ -132,17 +174,12 @@ const Home = () => {
         setLoadingFriends(true);
       }
       try {
-        const res = await axios.get(`${API_URL}/friends/overview`, {
-          headers: { Authorization: `Bearer ${token}` }
+        const payload = await fetchFriendsOverviewDeduplicated({
+          token,
+          userId: user?._id,
+          apiUrl: API_URL
         });
-        const payload = {
-          friends: res.data?.friends || [],
-          incomingRequests: res.data?.incomingRequests || [],
-          outgoingRequests: res.data?.outgoingRequests || [],
-          dmThreads: res.data?.dmThreads || []
-        };
         applyFriendsOverviewData(payload, { warmTopThreads: true });
-        setCachedFriendsOverview(user?._id, payload);
         setFriendBannerError('');
       } catch (err) {
         console.error('Failed to fetch friends overview:', err);
@@ -155,6 +192,13 @@ const Home = () => {
     },
     [token, user?._id, applyFriendsOverviewData]
   );
+
+  useEffect(() => {
+    return () => {
+      if (dmWarmTimerRef.current) clearTimeout(dmWarmTimerRef.current);
+      if (roomWarmTimerRef.current) clearTimeout(roomWarmTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!loading && !token) {
@@ -172,7 +216,7 @@ const Home = () => {
     if (token) {
       const cachedOverview = getCachedFriendsOverview(user?._id);
       if (cachedOverview) {
-        applyFriendsOverviewData(cachedOverview, { warmTopThreads: true });
+        applyFriendsOverviewData(cachedOverview, { warmTopThreads: false });
         setLoadingFriends(false);
         fetchFriendsOverview({ silent: true });
       } else {
@@ -371,7 +415,16 @@ const Home = () => {
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (res.data?.roomId) {
-        handleOpenDmRoom(res.data.roomId, res.data?.dmMeta?.peerUser || peerHint);
+        const openedRoomId = String(res.data.roomId);
+        setFriendsData((prev) => {
+          const updatedFriends = prev.friends.map((f) =>
+            String(f._id) === String(friendUserId) ? { ...f, dmRoomId: openedRoomId } : f
+          );
+          const nextState = { ...prev, friends: updatedFriends };
+          if (user?._id) setCachedFriendsOverview(user._id, nextState);
+          return nextState;
+        });
+        handleOpenDmRoom(openedRoomId, res.data?.dmMeta?.peerUser || peerHint);
       }
     } catch (err) {
       setFriendBannerError(err.response?.data?.error || 'Only friends can open 1v1 DMs');
@@ -429,10 +482,13 @@ const Home = () => {
       setTotalRooms(pagination.total);
       setCachedHomeRooms(user?._id, pagination.page, { rooms: roomsData, pagination });
 
-      // Silently warm top accessible room so tapping Enter opens it instantly
+      // Silently warm top accessible room after initial render/overview settle
       const firstAccessible = roomsData.find((r) => !r.isPrivate || canEnterRoomDirectly(r));
       if (firstAccessible?._id && pagination.page === 1) {
-        warmRoom(firstAccessible);
+        if (roomWarmTimerRef.current) clearTimeout(roomWarmTimerRef.current);
+        roomWarmTimerRef.current = setTimeout(() => {
+          warmRoom(firstAccessible);
+        }, 200);
       }
     } catch (err) {
       console.error('Failed to fetch rooms', err);
@@ -606,23 +662,23 @@ const Home = () => {
       <header className="bg-white dark:bg-slate-900 shadow-lg border-b border-gray-200 dark:border-slate-800 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-3 md:px-6 py-3 md:py-6">
           <div className="flex justify-between items-center gap-2 md:gap-4">
-            <div className="flex items-center gap-1.5 md:gap-3 min-w-0">
-              <div className="text-xl md:text-3xl flex-shrink-0">💬</div>
+            <div className="flex items-center gap-2 md:gap-3 min-w-0">
+              <div className="text-2xl sm:text-3xl md:text-4xl flex-shrink-0">💬</div>
               <div className="min-w-0">
-                <h1 className="text-xl md:text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate">
+                <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent truncate leading-tight">
                   {branding.appTitle}
                 </h1>
-                <p className="text-xs text-gray-500 dark:text-slate-400 font-medium hidden md:block">{branding.subtitle}</p>
+                <p className="text-xs md:text-sm text-gray-500 dark:text-slate-400 font-medium hidden md:block">{branding.subtitle}</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 md:gap-4 lg:gap-6 flex-shrink-0">
+            <div className="flex items-center gap-2 md:gap-4 lg:gap-6 flex-shrink-0">
               <div className="flex items-center gap-2 md:gap-3">
                 <UserAvatar
                   src={user?.profilePicture}
                   alt={user?.username}
-                  imgClassName="w-8 h-8 md:w-10 md:h-10 rounded-full object-cover border-2 border-blue-200 dark:border-slate-700 shadow-sm cursor-pointer hover:scale-105 transition"
-                  fallbackClassName="w-8 h-8 md:w-10 md:h-10 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100 dark:border-slate-700"
+                  imgClassName="w-10 h-10 md:w-12 md:h-12 rounded-full object-cover border-2 border-blue-200 dark:border-slate-700 shadow-sm cursor-pointer hover:scale-105 transition"
+                  fallbackClassName="w-10 h-10 md:w-12 md:h-12 shadow-sm cursor-pointer hover:scale-105 transition border-2 border-blue-100 dark:border-slate-700"
                   buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 flex-shrink-0"
                   onClick={() => navigate('/profile')}
                   title={getCustomAvatarUrl(user) ? 'Your profile' : 'Add your profile picture'}
@@ -634,30 +690,34 @@ const Home = () => {
                   className="text-right hidden sm:block hover:opacity-80 transition cursor-pointer"
                   title="Open profile"
                 >
-                  <p className="text-xs md:text-sm text-gray-600 dark:text-slate-400">Welcome back</p>
-                  <p className="text-base md:text-lg font-bold text-gray-800 dark:text-slate-100 truncate">{user?.username}</p>
+                  <p className="text-sm text-gray-600 dark:text-slate-400">Welcome back</p>
+                  <p className="text-lg md:text-xl font-bold text-gray-800 dark:text-slate-100 truncate">{user?.username}</p>
                 </button>
               </div>
 
-              <ThemeToggleButton className="px-2.5 py-1.5 md:px-3 md:py-2" showLabelOnDesktop />
+              <ThemeToggleButton
+                className="h-10 min-w-[40px] px-2.5 md:h-auto md:min-w-0 md:px-3.5 md:py-2"
+                iconClassName="text-xl leading-none"
+                showLabelOnDesktop
+              />
 
               {user?.isAdmin && (
                 <button
                   onClick={() => navigate('/admin')}
-                  className="bg-purple-500 hover:bg-purple-600 text-white px-2.5 md:px-5 py-1.5 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base flex-shrink-0"
+                  className="bg-purple-500 hover:bg-purple-600 text-white h-10 min-w-[40px] md:h-auto md:min-w-0 px-3 md:px-5 py-2 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base inline-flex items-center justify-center flex-shrink-0"
                   title="Admin Panel"
                 >
-                  <span className="inline md:hidden">⚙️</span>
+                  <span className="inline md:hidden text-xl leading-none">⚙️</span>
                   <span className="hidden md:inline">⚙️ Admin</span>
                 </button>
               )}
 
               <button
                 onClick={handleLogout}
-                className="bg-red-500 hover:bg-red-600 text-white px-2.5 md:px-5 py-1.5 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base flex-shrink-0"
+                className="bg-red-500 hover:bg-red-600 text-white h-10 min-w-[40px] md:h-auto md:min-w-0 px-3 md:px-5 py-2 md:py-2.5 rounded-lg transition font-medium shadow-md hover:shadow-lg text-sm md:text-base inline-flex items-center justify-center flex-shrink-0"
                 title="Logout"
               >
-                <span className="inline md:hidden">🚪</span>
+                <span className="inline md:hidden text-xl leading-none">🚪</span>
                 <span className="hidden md:inline">🚪 Logout</span>
               </button>
             </div>
@@ -714,8 +774,8 @@ const Home = () => {
           <div className="lg:col-span-1">
             <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg p-6 md:p-8 lg:sticky lg:top-20 border border-gray-200 dark:border-slate-800">
               <div className="flex items-center gap-2 mb-6">
-                <div className="text-xl md:text-2xl">✨</div>
-                <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-slate-100">Create Room</h2>
+                <div className="text-2xl md:text-3xl">✨</div>
+                <h2 className="text-2xl md:text-3xl font-bold text-gray-800 dark:text-slate-100">Create Room</h2>
               </div>
 
               {error && (
@@ -760,7 +820,7 @@ const Home = () => {
                 )}
 
                 <div>
-                  <label className="block text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">
+                  <label className="block text-sm md:text-base font-semibold text-gray-700 dark:text-slate-200 mb-2">
                     Room Name
                   </label>
                   <input
@@ -768,20 +828,20 @@ const Home = () => {
                     value={roomName}
                     onChange={(e) => setRoomName(e.target.value)}
                     placeholder="e.g., General Discussion"
-                    className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 text-base md:text-sm"
+                    className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-4 py-2.5 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 text-base"
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">
+                  <label className="block text-sm md:text-base font-semibold text-gray-700 dark:text-slate-200 mb-2">
                     Description
                   </label>
                   <textarea
                     value={roomDescription}
                     onChange={(e) => setRoomDescription(e.target.value)}
                     placeholder="What's this room for?"
-                    className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-4 py-2 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition resize-none bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 text-base md:text-sm"
+                    className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-4 py-2.5 md:py-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition resize-none bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 text-base"
                     rows="3"
                   />
                 </div>
@@ -795,7 +855,7 @@ const Home = () => {
                       onChange={(e) => setIsPrivate(e.target.checked)}
                       className="w-5 h-5 cursor-pointer accent-purple-600"
                     />
-                    <label htmlFor="isPrivate" className="flex items-center gap-2 cursor-pointer text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200">
+                    <label htmlFor="isPrivate" className="flex items-center gap-2 cursor-pointer text-sm md:text-base font-semibold text-gray-700 dark:text-slate-200">
                       <span>🔒</span>
                       <span>Make this room private</span>
                     </label>
@@ -804,7 +864,7 @@ const Home = () => {
 
                 {isPrivate && !isPersonal && (
                   <div className="bg-gradient-to-r from-blue-50 to-cyan-50 dark:from-blue-950/50 dark:to-cyan-950/40 p-3 md:p-4 rounded-lg border border-blue-200 dark:border-blue-800">
-                    <label className="block text-xs md:text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2 flex items-center gap-2">
+                    <label className="block text-sm md:text-base font-semibold text-gray-700 dark:text-slate-200 mb-2 flex items-center gap-2">
                       <span>🔐</span>
                       <span>Room Password (Required)</span>
                     </label>
@@ -838,7 +898,7 @@ const Home = () => {
                   <button
                     type="submit"
                     disabled={isCreating}
-                    className={`w-full text-white font-semibold py-2 md:py-3 rounded-lg transition shadow-md hover:shadow-lg disabled:opacity-50 transform hover:scale-105 active:scale-95 text-sm md:text-base ${
+                    className={`w-full text-white font-semibold py-2.5 md:py-3 rounded-lg transition shadow-md hover:shadow-lg disabled:opacity-50 transform hover:scale-105 active:scale-95 text-base md:text-lg ${
                       isPersonal
                         ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'
                         : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700'
@@ -877,38 +937,41 @@ const Home = () => {
                       navigate('/', { replace: true });
                     }
                   }}
-                  className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 select-none ${
+                  className={`px-4 md:px-5 py-2.5 rounded-lg text-sm md:text-base font-bold transition flex items-center gap-2 select-none ${
                     activeHomeTab === 'rooms'
                       ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
                       : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <span>🌐</span>
+                  <span className="text-base md:text-lg">🌐</span>
                   <span>Rooms</span>
                   {totalRooms > 0 && (
-                    <span className={`text-[11px] px-1.5 py-0.5 rounded-full ${activeHomeTab === 'rooms' ? 'bg-white/20 text-white' : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300'}`}>
+                    <span className={`text-xs px-2 py-0.5 rounded-full ${activeHomeTab === 'rooms' ? 'bg-white/20 text-white' : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300'}`}>
                       {totalRooms}
                     </span>
                   )}
                 </button>
                 <button
                   type="button"
+                  onPointerEnter={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
+                  onTouchStart={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
+                  onFocus={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
                   onClick={() => {
                     setActiveHomeTab('friends');
                     if (!location.search.includes('tab=friends')) {
                       navigate('/?tab=friends', { replace: true });
                     }
                   }}
-                  className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 select-none ${
+                  className={`px-4 md:px-5 py-2.5 rounded-lg text-sm md:text-base font-bold transition flex items-center gap-2 select-none ${
                     activeHomeTab === 'friends'
                       ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
                       : 'text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <span>💬</span>
+                  <span className="text-base md:text-lg">💬</span>
                   <span>Friends & DMs</span>
                   {totalUnreadDmMessages > 0 && (
-                    <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-rose-500 text-white font-bold">
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-rose-500 text-white font-bold">
                       {totalUnreadDmMessages > 99 ? '99+' : totalUnreadDmMessages}
                     </span>
                   )}
@@ -1007,7 +1070,7 @@ const Home = () => {
                         <div className="flex items-start justify-between mb-3 gap-2">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="text-lg md:text-xl font-bold text-gray-800 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition truncate">
+                              <h3 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition truncate">
                                 #{room.name}
                               </h3>
                               {room.isPersonal ? (
@@ -1018,19 +1081,19 @@ const Home = () => {
                                 <span className="text-lg" title={room.passwordProtected ? 'Password-protected private room' : 'Private room'}>🔒</span>
                               ) : null}
                             </div>
-                            <p className="text-gray-500 dark:text-slate-400 text-xs md:text-sm mt-1 select-none">
+                            <p className="text-gray-500 dark:text-slate-400 text-sm md:text-base mt-1 select-none">
                               👤 <span className="font-semibold">{room.owner?.username || 'Unknown'}</span>
                             </p>
                             {room.description && (
-                              <p className="text-gray-600 dark:text-slate-300 mt-2 text-xs md:text-sm leading-relaxed line-clamp-2">{room.description}</p>
+                              <p className="text-gray-600 dark:text-slate-300 mt-2 text-sm md:text-base leading-relaxed line-clamp-2">{room.description}</p>
                             )}
                           </div>
                         </div>
                         <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-100 dark:border-slate-800 gap-2 flex-wrap">
                           <div className="flex items-center gap-2 md:gap-3 text-gray-600 dark:text-slate-400 flex-wrap">
                             <div className="flex items-center gap-2">
-                              <span className="text-lg">👥</span>
-                              <span className="text-xs md:text-sm font-medium">
+                              <span className="text-xl">👥</span>
+                              <span className="text-sm md:text-base font-medium">
                                 {memberCount} member{memberCount !== 1 ? 's' : ''}
                               </span>
                             </div>

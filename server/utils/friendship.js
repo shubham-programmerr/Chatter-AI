@@ -203,14 +203,16 @@ const findOrCreateDmRoom = async ({ userIdA, userIdB }) => {
     throw err;
   }
 
-  const friends = await areUsersFriends(userIdA, userIdB);
+  const [friends, existing] = await Promise.all([
+    areUsersFriends(userIdA, userIdB),
+    Room.findOne({ dmKey: pairKey }).select('_id isDM dmParticipants').lean()
+  ]);
   if (!friends) {
     const err = new Error('Only friends are allowed to DM. Send a friend request from a shared room first.');
     err.statusCode = 403;
     throw err;
   }
 
-  const existing = await Room.findOne({ dmKey: pairKey });
   if (existing) {
     return existing;
   }

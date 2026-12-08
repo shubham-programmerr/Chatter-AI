@@ -4,9 +4,11 @@ import { UserAvatar } from '../Common/DemoPersonAvatar';
 const formatShortPreview = (lastMessage) => {
   if (!lastMessage) return 'No messages yet';
   if (lastMessage.isDeleted) return '🚫 Message was deleted';
-  if (lastMessage.fileUrl && !lastMessage.content) return '📷 Shared a photo';
-  if (lastMessage.audioUrl && !lastMessage.content) return '🎤 Voice message';
-  const prefix = lastMessage.fileUrl ? '📷 ' : lastMessage.audioUrl ? '🎤 ' : '';
+  const hasPhoto = Boolean(lastMessage.hasPhoto || lastMessage.fileUrl);
+  const hasAudio = Boolean(lastMessage.hasAudio || lastMessage.audioUrl);
+  if (hasPhoto && !lastMessage.content) return '📷 Shared a photo';
+  if (hasAudio && !lastMessage.content) return '🎤 Voice message';
+  const prefix = hasPhoto ? '📷 ' : hasAudio ? '🎤 ' : '';
   return `${prefix}${lastMessage.content || ''}`;
 };
 
@@ -75,6 +77,17 @@ const FriendsDmPanel = ({
     }
   }, [preferredView, onPreferredViewHandled]);
 
+  useEffect(() => {
+    if (subView !== 'friends' || !onWarmDmRoom || friends.length === 0) return undefined;
+    const warmTimer = setTimeout(() => {
+      friends
+        .filter((f) => f?.dmRoomId)
+        .slice(0, 2)
+        .forEach((f) => onWarmDmRoom(f.dmRoomId));
+    }, 120);
+    return () => clearTimeout(warmTimer);
+  }, [subView, friends, onWarmDmRoom]);
+
   if (loading && friends.length === 0 && incomingRequests.length === 0 && dmThreads.length === 0) {
     return (
       <div className="space-y-3 md:space-y-4">
@@ -116,8 +129,8 @@ const FriendsDmPanel = ({
       {/* Compact Header with 3 Separate Small Symbols: DMs | Friends | Requests */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-gray-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-lg flex-shrink-0">{headerIcon}</span>
-          <h3 className="text-base md:text-lg font-bold text-gray-800 dark:text-slate-100 truncate">
+          <span className="text-xl flex-shrink-0">{headerIcon}</span>
+          <h3 className="text-lg md:text-xl font-bold text-gray-800 dark:text-slate-100 truncate">
             {headerTitle}
           </h3>
         </div>
@@ -127,7 +140,7 @@ const FriendsDmPanel = ({
           <button
             type="button"
             onClick={() => setSubView('dms')}
-            className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-xs font-bold border transition ${
+            className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-sm font-bold border transition ${
               subView === 'dms'
                 ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
                 : hasAnyUnreadDm
@@ -138,7 +151,7 @@ const FriendsDmPanel = ({
             aria-label={`Direct Messages (${dmConversations.length})`}
             aria-pressed={subView === 'dms'}
           >
-            <span className="text-sm leading-none" aria-hidden="true">💬</span>
+            <span className="text-base leading-none" aria-hidden="true">💬</span>
             <span className="tabular-nums leading-none">{dmConversations.length}</span>
           </button>
 
@@ -146,7 +159,7 @@ const FriendsDmPanel = ({
           <button
             type="button"
             onClick={() => setSubView('friends')}
-            className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-xs font-bold border transition ${
+            className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-sm font-bold border transition ${
               subView === 'friends'
                 ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                 : 'bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700'
@@ -155,7 +168,7 @@ const FriendsDmPanel = ({
             aria-label={`Friend List (${friends.length})`}
             aria-pressed={subView === 'friends'}
           >
-            <span className="text-sm leading-none" aria-hidden="true">👥</span>
+            <span className="text-base leading-none" aria-hidden="true">👥</span>
             <span className="tabular-nums leading-none">{friends.length}</span>
           </button>
 
@@ -163,7 +176,7 @@ const FriendsDmPanel = ({
           <button
             type="button"
             onClick={() => setSubView('requests')}
-            className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-xs font-bold border transition ${
+            className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl text-sm font-bold border transition ${
               subView === 'requests'
                 ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                 : incomingRequests.length > 0
@@ -176,7 +189,7 @@ const FriendsDmPanel = ({
             aria-label={`Friend Requests (${totalRequestsCount})`}
             aria-pressed={subView === 'requests'}
           >
-            <span className="text-sm leading-none" aria-hidden="true">📩</span>
+            <span className="text-base leading-none" aria-hidden="true">📩</span>
             <span className="tabular-nums leading-none">{totalRequestsCount}</span>
           </button>
         </div>
@@ -231,7 +244,7 @@ const FriendsDmPanel = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-bold text-gray-800 dark:text-slate-100 text-sm md:text-base truncate select-none">
+                        <p className="font-bold text-gray-800 dark:text-slate-100 text-base md:text-lg truncate select-none">
                           @{peer.username || 'User'}
                         </p>
                         {thread.isReadOnly ? (
@@ -305,6 +318,8 @@ const FriendsDmPanel = ({
               return (
                 <div
                   key={friendId}
+                  onPointerEnter={() => friend.dmRoomId && onWarmDmRoom?.(friend.dmRoomId)}
+                  onTouchStart={() => friend.dmRoomId && onWarmDmRoom?.(friend.dmRoomId)}
                   className="bg-white dark:bg-slate-900 rounded-2xl shadow-md hover:shadow-lg transition border border-gray-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 p-4 flex items-center justify-between gap-3 flex-wrap"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -324,7 +339,7 @@ const FriendsDmPanel = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-bold text-gray-800 dark:text-slate-100 text-sm md:text-base truncate">
+                        <p className="font-bold text-gray-800 dark:text-slate-100 text-base md:text-lg truncate">
                           @{friend.username}
                         </p>
                         <span

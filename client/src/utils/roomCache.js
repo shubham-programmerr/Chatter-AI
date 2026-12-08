@@ -5,8 +5,10 @@ const FRIENDS_OVERVIEW_PREFIX = 'chatterai_friends_cache_v1_';
 const CHAT_STATE_PREFIX = 'chatterai_chat_cache_v1_';
 const MAX_CHAT_CACHE_JSON_CHARS = 1500000;
 const PREFETCH_FRESH_MS = 15000;
+const FRIENDS_PREFETCH_FRESH_MS = 12000;
 
 const inflightBootstraps = new Map();
+const inflightFriendsOverviews = new Map();
 
 export const hydrateCompactMessages = (rawMessages = [], profiles = {}) =>
   rawMessages.map((msg) => {
@@ -124,6 +126,7 @@ export const clearCachedChatState = (userId, roomId) => {
 
 export const clearAllRoomSessionCache = () => {
   inflightBootstraps.clear();
+  inflightFriendsOverviews.clear();
   if (typeof sessionStorage === 'undefined') return;
   try {
     const keysToRemove = [];
@@ -199,4 +202,49 @@ export const prefetchRoomBootstrap = ({ roomId, token, userId, apiUrl, prefetch 
   }
 
   fetchRoomBootstrapDeduplicated({ roomId, token, userId, apiUrl, prefetch }).catch(() => {});
+};
+
+export const fetchFriendsOverviewDeduplicated = ({ token, userId, apiUrl }) => {
+  if (!token || !apiUrl) {
+    return Promise.reject(new Error('Missing friends overview parameters'));
+  }
+  const key = String(userId || 'anon');
+  const existing = inflightFriendsOverviews.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const reqPromise = axios
+    .get(`${apiUrl}/friends/overview`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    .then((res) => {
+      const payload = {
+        friends: res.data?.friends || [],
+        incomingRequests: res.data?.incomingRequests || [],
+        outgoingRequests: res.data?.outgoingRequests || [],
+        dmThreads: res.data?.dmThreads || []
+      };
+      setCachedFriendsOverview(userId, payload);
+      return payload;
+    })
+    .finally(() => {
+      inflightFriendsOverviews.delete(key);
+    });
+
+  inflightFriendsOverviews.set(key, reqPromise);
+  return reqPromise;
+};
+
+export const prefetchFriendsOverview = ({ token, userId, apiUrl }) => {
+  if (!token || !apiUrl) return;
+  const key = String(userId || 'anon');
+  if (inflightFriendsOverviews.has(key)) return;
+
+  const cached = getCachedFriendsOverview(userId);
+  if (cached?.cachedAt && Date.now() - cached.cachedAt < FRIENDS_PREFETCH_FRESH_MS) {
+    return;
+  }
+
+  fetchFriendsOverviewDeduplicated({ token, userId, apiUrl }).catch(() => {});
 };

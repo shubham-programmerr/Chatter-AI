@@ -22,7 +22,8 @@ import {
   setCachedChatState,
   clearCachedChatState,
   fetchRoomBootstrapDeduplicated,
-  hydrateCompactMessages
+  hydrateCompactMessages,
+  prefetchFriendsOverview
 } from '../utils/roomCache';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
@@ -1528,6 +1529,9 @@ const ChatRoom = () => {
             style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
           >
             <button
+              onPointerEnter={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
+              onTouchStart={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
+              onFocus={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
               onClick={() => navigate('/?tab=friends')}
               className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 md:px-4 py-2 rounded-lg transition font-semibold shadow-sm hover:shadow text-xs md:text-sm"
             >
@@ -1585,6 +1589,9 @@ const ChatRoom = () => {
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
+                    onPointerEnter={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
+                    onTouchStart={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
+                    onFocus={() => prefetchFriendsOverview({ token, userId: user?._id, apiUrl: API_URL })}
                     onClick={() => navigate('/?tab=friends')}
                     className="p-1.5 -ml-1.5 rounded-full text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-800 transition flex-shrink-0"
                     title="Back"

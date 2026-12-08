@@ -27,41 +27,41 @@ export const useAuth = () => {
   return context;
 };
 
-export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
-  const [token, setToken] = useState(() => {
+const readInitialAuthSession = () => {
+  try {
     const storedToken = localStorage.getItem('token');
-    return isTokenValid(storedToken) ? storedToken : null;
-  });
-  const [loading, setLoading] = useState(true);
+    const storedUser = localStorage.getItem('user');
+    if (storedToken && storedUser && isTokenValid(storedToken)) {
+      const sanitized = sanitizeUserAvatar(JSON.parse(storedUser));
+      return { token: storedToken, user: sanitized, needsNormalization: true };
+    }
+    return { token: null, user: null, needsCleanup: Boolean(storedToken || storedUser) };
+  } catch {
+    return { token: null, user: null, needsCleanup: true };
+  }
+};
+
+export const AuthProvider = ({ children }) => {
+  const [initialAuth] = useState(readInitialAuthSession);
+  const [user, setUser] = useState(initialAuth.user);
+  const [token, setToken] = useState(initialAuth.token);
+  const [loading] = useState(false);
   const [ipBanned, setIpBanned] = useState(false);
   const hasAlertedBanRef = useRef(false);
 
-  // Check if user is already logged in with a non-expired token
+  // Sync cleaned/invalidated initial session back to localStorage without extra re-renders
   useEffect(() => {
-    const storedToken = localStorage.getItem('token');
-    const storedUser = localStorage.getItem('user');
-
-    if (storedToken && storedUser && isTokenValid(storedToken)) {
+    if (initialAuth.needsNormalization && initialAuth.user) {
       try {
-        const sanitized = sanitizeUserAvatar(JSON.parse(storedUser));
-        setToken(storedToken);
-        setUser(sanitized);
-        localStorage.setItem('user', JSON.stringify(sanitized));
+        localStorage.setItem('user', JSON.stringify(initialAuth.user));
       } catch {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        setToken(null);
-        setUser(null);
+        // Ignore storage write errors
       }
-    } else if (storedToken || storedUser) {
+    } else if (initialAuth.needsCleanup) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      setToken(null);
-      setUser(null);
     }
-    setLoading(false);
-  }, []);
+  }, [initialAuth]);
 
   const logout = useCallback(() => {
     setUser(null);
