@@ -789,7 +789,12 @@ const Home = () => {
               >
                 <button
                   type="button"
-                  onClick={() => setActiveHomeTab('rooms')}
+                  onClick={() => {
+                    setActiveHomeTab('rooms');
+                    if (location.search.includes('tab=friends')) {
+                      navigate('/', { replace: true });
+                    }
+                  }}
                   className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 select-none ${
                     activeHomeTab === 'rooms'
                       ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'
@@ -806,7 +811,12 @@ const Home = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveHomeTab('friends')}
+                  onClick={() => {
+                    setActiveHomeTab('friends');
+                    if (!location.search.includes('tab=friends')) {
+                      navigate('/?tab=friends', { replace: true });
+                    }
+                  }}
                   className={`px-3.5 md:px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition flex items-center gap-1.5 select-none ${
                     activeHomeTab === 'friends'
                       ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-sm'

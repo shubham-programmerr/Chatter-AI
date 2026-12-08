@@ -1569,15 +1569,6 @@ const ChatRoom = () => {
             >
               {isDmRoom ? (
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => navigate('/?tab=friends')}
-                    className="px-2 py-1 rounded-lg bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 text-xs font-bold flex-shrink-0 transition"
-                    title="Back to Friends & DMs"
-                    aria-label="Back to Friends & DMs"
-                  >
-                    ← DMs
-                  </button>
                   <UserAvatar
                     src={dmPeerUser?.profilePicture}
                     alt={dmPeerUser?.username || 'Friend'}
@@ -1592,9 +1583,6 @@ const ChatRoom = () => {
                           ? `@${dmMeta.participants[0].username} ↔ @${dmMeta.participants[1].username}`
                           : `@${dmPeerUser?.username || 'Direct Message'}`}
                       </h1>
-                      <span className="text-[11px] font-semibold bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded-full">
-                        1v1 DM
-                      </span>
                       {isDmReadOnly && (
                         <span className="text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full">
                           🔒 Read-only
