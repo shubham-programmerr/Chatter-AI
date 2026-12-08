@@ -1209,6 +1209,28 @@ const MessageBubble = ({
     );
   }
 
+  if (message.messageType === 'system' || (!isBot && message.senderUsername === 'System')) {
+    const contentText = message.content || 'System notice';
+    const isKickNotice = contentText.toLowerCase().includes('kicked');
+    return (
+      <div
+        data-message-id={message._id}
+        className={`relative flex justify-center my-2 ${rowHighlightClass} animate-fadeIn select-none`}
+      >
+        <div
+          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border shadow-sm max-w-[92%] text-center flex-wrap justify-center ${
+            isKickNotice
+              ? 'bg-red-50/90 dark:bg-red-950/40 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800/70'
+              : 'bg-gray-100/90 dark:bg-slate-800/80 text-gray-700 dark:text-slate-300 border-gray-200 dark:border-slate-700'
+          }`}
+        >
+          <span>{contentText}</span>
+          <span className="text-[11px] opacity-70 font-normal">{formatTime(message.createdAt)}</span>
+        </div>
+      </div>
+    );
+  }
+
   if (isBot) {
     return (
       <div

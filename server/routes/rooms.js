@@ -864,13 +864,38 @@ router.post('/:id/kick', authMiddleware, async (req, res) => {
       await emitRoomPresence(io, rid, updatedRoom?.users || []);
     }
 
+    const systemKickText = requester?.isAdmin
+      ? `🚫 @${targetUser.username} was kicked from the room for ${ROOM_KICK_DURATION_HOURS} hours.`
+      : `🚫 @${targetUser.username} was kicked from the room by @${requester?.username || 'owner'} for ${ROOM_KICK_DURATION_HOURS} hours.`;
+
+    let kickMsgPayload = null;
+    try {
+      const kickMsgDoc = await Message.create({
+        room: rid,
+        sender: null,
+        senderUsername: 'System',
+        messageType: 'system',
+        content: systemKickText,
+        isBot: false
+      });
+      if (kickMsgDoc) {
+        kickMsgPayload = typeof kickMsgDoc.toObject === 'function' ? kickMsgDoc.toObject() : { ...kickMsgDoc };
+        if (io) {
+          io.to(rid.toString()).emit('messageReceived', kickMsgPayload);
+        }
+      }
+    } catch (msgErr) {
+      console.warn('⚠️ Failed to log kick notice to room chat:', msgErr.message);
+    }
+
     const activeKicks = getActiveKickedUsersList(updatedRoom);
     console.log(`🚫 Room kick: ${targetUser.username} (${targetUserId}) kicked from #${room.name} for ${ROOM_KICK_DURATION_HOURS}h`);
     res.json({
       ok: true,
       message: `@${targetUser.username} has been kicked for ${ROOM_KICK_DURATION_HOURS} hours.`,
       kickedUntil: expiresAt.toISOString(),
-      kickedUsers: activeKicks
+      kickedUsers: activeKicks,
+      ...(kickMsgPayload ? { kickMessage: kickMsgPayload } : {})
     });
   } catch (error) {
     console.error('❌ Kick room member error:', error);

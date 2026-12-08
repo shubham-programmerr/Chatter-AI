@@ -1317,6 +1317,12 @@ const ChatRoom = () => {
           ...(Array.isArray(res.data?.kickedUsers) ? { kickedUsers: res.data.kickedUsers } : {})
         };
       });
+      if (res.data?.kickMessage?._id) {
+        const noticeMsg = res.data.kickMessage;
+        setMessages((prev) =>
+          prev.some((m) => String(m?._id) === String(noticeMsg._id)) ? prev : [...prev, noticeMsg]
+        );
+      }
       setKickConfirmTarget(null);
       setPreviewProfile(null);
     } catch (err) {

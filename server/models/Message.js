@@ -129,7 +129,7 @@ const messageSchema = new mongoose.Schema({
   },
   messageType: {
     type: String,
-    enum: ['text', 'call'],
+    enum: ['text', 'call', 'system'],
     default: 'text'
   },
   callInfo: {
