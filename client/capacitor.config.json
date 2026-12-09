@@ -1,0 +1,8 @@
+{
+  "appId": "com.chatterai.app",
+  "appName": "ChatterAI",
+  "webDir": "build",
+  "server": {
+    "androidScheme": "https"
+  }
+}

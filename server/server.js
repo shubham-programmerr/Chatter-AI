@@ -15,17 +15,23 @@ dotenv.config();
 const app = express();
 // Trust first reverse proxy (Render/Cloudflare) so rate limiters and IPs use X-Forwarded-For accurately
 app.set('trust proxy', 1);
+// CORS configuration shared by Express and Socket.IO (including Capacitor mobile app origins)
+const allowedOrigins = [
+  'http://localhost:3000',
+  'http://localhost',
+  'https://localhost',
+  'capacitor://localhost',
+  'http://192.168.55.1:3000',
+  'https://chatbot-ai-client.onrender.com',
+  'https://chatter-ai-kozu.onrender.com',
+  'https://chatter-ai-jps9.onrender.com',  // New production frontend URL
+  /^http:\/\/192\.168\.\d+\.\d+:3000$/
+];
+
 const server = http.createServer(app);
 const io = socketIo(server, {
   cors: {
-    origin: [
-      'http://localhost:3000',
-      'http://192.168.55.1:3000',
-      'https://chatbot-ai-client.onrender.com',
-      'https://chatter-ai-kozu.onrender.com',
-      'https://chatter-ai-jps9.onrender.com',  // New production frontend URL
-      /^http:\/\/192\.168\.\d+\.\d+:3000$/
-    ],
+    origin: allowedOrigins,
     methods: ['GET', 'POST'],
     credentials: true
   },
@@ -77,16 +83,7 @@ const botLimiter = rateLimit({
   message: { error: 'Too many bot requests. Please wait a moment before trying again.' }
 });
 
-// CORS configuration
-const allowedOrigins = [
-  'http://localhost:3000',
-  'http://192.168.55.1:3000',
-  'https://chatbot-ai-client.onrender.com',
-  'https://chatter-ai-kozu.onrender.com',
-  'https://chatter-ai-jps9.onrender.com',  // New production frontend URL
-  /^http:\/\/192\.168\.\d+\.\d+:3000$/
-];
-
+// Express CORS configuration (uses shared allowedOrigins above)
 app.use(cors({
   origin: function(origin, callback) {
     // Allow requests with no origin (like mobile apps or server-to-server requests)

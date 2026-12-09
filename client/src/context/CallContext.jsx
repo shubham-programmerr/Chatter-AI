@@ -8,6 +8,12 @@ import {
 } from '../utils/ringtone';
 import { createMixedCallRecorder, unlockCallMixAudioContext } from '../utils/callRecorder';
 import { normalizeAudioMime } from '../utils/voiceUpload';
+import {
+  isNativeCallAudioSupported,
+  startNativeCallAudio,
+  setNativeSpeakerOn,
+  resetNativeCallAudio
+} from '../utils/nativeCallAudio';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(
   'localhost',
@@ -103,6 +109,8 @@ const getUnsupportedAudioNotice = () => {
   return 'No separate earpiece or headset output detected — connect earphones/Bluetooth or change output in your device settings.';
 };
 
+const getDefaultSpeakerOn = () => !isNativeCallAudioSupported();
+
 const DEFAULT_CALL_CONTEXT = {
   callState: IDLE_CALL_STATE,
   elapsedSec: 0,
@@ -135,15 +143,16 @@ export const CallProvider = ({ children }) => {
   const [callState, setCallState] = useState(IDLE_CALL_STATE);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
-  const [isSpeakerOn, setIsSpeakerOn] = useState(true);
-  const [canSwitchAudioOutput, setCanSwitchAudioOutput] = useState(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState(() => getDefaultSpeakerOn());
+  const [canSwitchAudioOutput, setCanSwitchAudioOutput] = useState(() => isNativeCallAudioSupported());
   const [peerMuted, setPeerMuted] = useState(false);
   const [isAudioBlocked, setIsAudioBlocked] = useState(false);
   const [callNotice, setCallNotice] = useState('');
 
   const callStateRef = useRef(IDLE_CALL_STATE);
-  const isSpeakerOnRef = useRef(true);
+  const isSpeakerOnRef = useRef(getDefaultSpeakerOn());
   const hasExplicitAudioChoiceRef = useRef(false);
+  const nativeRouteTimersRef = useRef([]);
   const socketRef = useRef(socket);
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
@@ -332,17 +341,46 @@ export const CallProvider = ({ children }) => {
       releaseMediaHandles();
     }
 
+    const defaultSpeaker = getDefaultSpeakerOn();
+    nativeRouteTimersRef.current.forEach((t) => clearTimeout(t));
+    nativeRouteTimersRef.current = [];
+    resetNativeCallAudio().catch(() => {});
+
     setElapsedSec(0);
     setIsMuted(false);
-    isSpeakerOnRef.current = true;
+    isSpeakerOnRef.current = defaultSpeaker;
     hasExplicitAudioChoiceRef.current = false;
-    setIsSpeakerOn(true);
+    setIsSpeakerOn(defaultSpeaker);
     setPeerMuted(false);
     setIsAudioBlocked(false);
     updateCallState(IDLE_CALL_STATE);
   }, [stopActiveTone, updateCallState, uploadRecordedAudio]);
 
+  const clearNativeRouteTimers = useCallback(() => {
+    nativeRouteTimersRef.current.forEach((t) => clearTimeout(t));
+    nativeRouteTimersRef.current = [];
+  }, []);
+
+  const enforceNativeRoute = useCallback(() => {
+    if (!isNativeCallAudioSupported()) return;
+    clearNativeRouteTimers();
+    setNativeSpeakerOn(isSpeakerOnRef.current).catch(() => {});
+    [350, 1100].forEach((delayMs) => {
+      const timerId = setTimeout(() => {
+        if (callStateRef.current.status !== 'idle') {
+          setNativeSpeakerOn(isSpeakerOnRef.current).catch(() => {});
+        }
+      }, delayMs);
+      nativeRouteTimersRef.current.push(timerId);
+    });
+  }, [clearNativeRouteTimers]);
+
   const detectAudioOutputSupport = useCallback(async () => {
+    if (isNativeCallAudioSupported()) {
+      setCanSwitchAudioOutput(true);
+      return true;
+    }
+
     const audioEl = remoteAudioRef.current;
     const hasSetSinkId = audioEl
       ? typeof audioEl.setSinkId === 'function'
@@ -451,6 +489,21 @@ export const CallProvider = ({ children }) => {
     return stream;
   }, [detectAudioOutputSupport]);
 
+  const syncAudioOutputRoute = useCallback(
+    async (audioEl) => {
+      if (isNativeCallAudioSupported()) {
+        enforceNativeRoute();
+        return;
+      }
+      if (hasExplicitAudioChoiceRef.current || !isSpeakerOnRef.current) {
+        await applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
+      } else {
+        detectAudioOutputSupport().catch(() => {});
+      }
+    },
+    [applyAudioOutputSink, detectAudioOutputSupport, enforceNativeRoute]
+  );
+
   const attachRemoteStream = useCallback((stream) => {
     remoteStreamRef.current = stream;
     const audioEl = remoteAudioRef.current;
@@ -458,18 +511,14 @@ export const CallProvider = ({ children }) => {
 
     audioEl.srcObject = stream;
     audioEl.muted = false;
-    if (hasExplicitAudioChoiceRef.current || !isSpeakerOnRef.current) {
-      applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
-    } else {
-      detectAudioOutputSupport().catch(() => {});
-    }
+    syncAudioOutputRoute(audioEl).catch(() => {});
     const playPromise = audioEl.play();
     if (playPromise && typeof playPromise.then === 'function') {
       playPromise
         .then(() => setIsAudioBlocked(false))
         .catch(() => setIsAudioBlocked(true));
     }
-  }, [applyAudioOutputSink, detectAudioOutputSupport]);
+  }, [syncAudioOutputRoute]);
 
   const retryRemoteAudioPlayback = useCallback(async () => {
     await unlockCallAudioPlayback(remoteAudioRef.current, { unlockTone: false });
@@ -478,18 +527,14 @@ export const CallProvider = ({ children }) => {
       try {
         audioEl.srcObject = remoteStreamRef.current;
         audioEl.muted = false;
-        if (hasExplicitAudioChoiceRef.current || !isSpeakerOnRef.current) {
-          await applyAudioOutputSink(audioEl, isSpeakerOnRef.current).catch(() => {});
-        } else {
-          detectAudioOutputSupport().catch(() => {});
-        }
+        await syncAudioOutputRoute(audioEl);
         await audioEl.play();
         setIsAudioBlocked(false);
       } catch {
         setIsAudioBlocked(true);
       }
     }
-  }, [applyAudioOutputSink, detectAudioOutputSupport]);
+  }, [syncAudioOutputRoute]);
 
   const setupPeerConnection = useCallback(
     ({ callId, localStream }) => {
@@ -627,6 +672,7 @@ export const CallProvider = ({ children }) => {
             localStreamRef.current = micStream;
             setIsMuted(false);
             setPeerMuted(false);
+            startNativeCallAudio(isSpeakerOnRef.current).catch(() => {});
             updateCallState({
               status: 'outgoing',
               direction: 'outgoing',
@@ -667,6 +713,7 @@ export const CallProvider = ({ children }) => {
     localStreamRef.current = micStream;
     setIsMuted(false);
     setPeerMuted(false);
+    await startNativeCallAudio(isSpeakerOnRef.current).catch(() => {});
     updateCallState({
       status: 'connecting',
       direction: 'incoming',
@@ -729,6 +776,18 @@ export const CallProvider = ({ children }) => {
 
   const toggleSpeaker = useCallback(async () => {
     const nextSpeaker = !isSpeakerOnRef.current;
+
+    if (isNativeCallAudioSupported()) {
+      clearNativeRouteTimers();
+      const nativeRes = await setNativeSpeakerOn(nextSpeaker);
+      if (nativeRes?.handled && nativeRes?.ok) {
+        hasExplicitAudioChoiceRef.current = true;
+        isSpeakerOnRef.current = nextSpeaker;
+        setIsSpeakerOn(nextSpeaker);
+        return;
+      }
+    }
+
     const audioEl = remoteAudioRef.current;
 
     if (!audioEl || typeof audioEl.setSinkId !== 'function') {
@@ -787,7 +846,7 @@ export const CallProvider = ({ children }) => {
     } else {
       showNotice('Unable to switch audio output in this browser.');
     }
-  }, [applyAudioOutputSink, showNotice]);
+  }, [applyAudioOutputSink, clearNativeRouteTimers, showNotice]);
 
   useEffect(() => {
     if (!socket) return undefined;
