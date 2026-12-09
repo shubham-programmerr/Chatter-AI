@@ -1,19 +1,9 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { registerPlugin } from '@capacitor/core';
+import { isNativeAndroid } from './capacitorPlatform';
 
 const CallAudio = registerPlugin('CallAudio');
 
-export const isNativeCallAudioSupported = () => {
-  try {
-    return Boolean(
-      typeof Capacitor?.isNativePlatform === 'function' &&
-        Capacitor.isNativePlatform() &&
-        typeof Capacitor?.getPlatform === 'function' &&
-        Capacitor.getPlatform() === 'android'
-    );
-  } catch {
-    return false;
-  }
-};
+export const isNativeCallAudioSupported = () => isNativeAndroid();
 
 export const startNativeCallAudio = async (speakerOn = false) => {
   if (!isNativeCallAudioSupported()) return { handled: false };
