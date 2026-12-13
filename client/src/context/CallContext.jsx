@@ -177,6 +177,8 @@ export const CallProvider = ({ children }) => {
   const timerIntervalRef = useRef(null);
   const ringSafetyTimerRef = useRef(null);
   const pendingCallIntentRef = useRef(null);
+  const inFlightIntentReadRef = useRef(null);
+  const acceptingCallIdRef = useRef('');
   const noticeTimerRef = useRef(null);
   const recorderRef = useRef(null);
   const tokenRef = useRef(token);
@@ -287,6 +289,7 @@ export const CallProvider = ({ children }) => {
       timerIntervalRef.current = null;
     }
     connectedAtRef.current = null;
+    acceptingCallIdRef.current = '';
     pendingIceRef.current = [];
 
     const oldPc = pcRef.current;
@@ -805,9 +808,11 @@ export const CallProvider = ({ children }) => {
 
   const acceptCall = useCallback(async () => {
     const active = callStateRef.current;
-    if (active.status !== 'incoming' || !active.callId) return;
+    if ((active.status !== 'incoming' && active.status !== 'connecting') || !active.callId) return;
+    if (acceptingCallIdRef.current === active.callId) return;
 
     const { callId, dmRoomId, peer } = active;
+    acceptingCallIdRef.current = callId;
     if (pendingCallIntentRef.current?.callId === callId) {
       pendingCallIntentRef.current = null;
     }
@@ -817,6 +822,13 @@ export const CallProvider = ({ children }) => {
     }
     stopActiveTone(callId);
     dismissNotice();
+    updateCallState({
+      status: 'connecting',
+      direction: 'incoming',
+      callId,
+      dmRoomId,
+      peer
+    });
     await unlockCallAudioPlayback(remoteAudioRef.current, { unlockTone: false });
     await unlockCallMixAudioContext();
 
@@ -830,7 +842,7 @@ export const CallProvider = ({ children }) => {
       return;
     }
 
-    if (callStateRef.current.callId !== callId || callStateRef.current.status !== 'incoming') {
+    if (callStateRef.current.callId !== callId || callStateRef.current.status !== 'connecting') {
       micStream.getTracks().forEach((t) => t.stop());
       return;
     }
@@ -847,18 +859,10 @@ export const CallProvider = ({ children }) => {
     setIsMuted(false);
     setPeerMuted(false);
     await startNativeCallAudio(isSpeakerOnRef.current).catch(() => {});
-    if (callStateRef.current.callId !== callId) {
+    if (callStateRef.current.callId !== callId || callStateRef.current.status !== 'connecting') {
       cleanupCallResources();
       return;
     }
-
-    updateCallState({
-      status: 'connecting',
-      direction: 'incoming',
-      callId,
-      dmRoomId,
-      peer
-    });
 
     const pc = setupPeerConnection({ callId, localStream: micStream });
 
@@ -1005,7 +1009,7 @@ export const CallProvider = ({ children }) => {
   }, [applyAudioOutputSink, clearNativeRouteTimers, showNotice]);
 
   const handleIncomingCallPayload = useCallback(
-    (payload, { silent = false } = {}) => {
+    (payload, { silent = false, autoAccepting = false } = {}) => {
       if (!payload?.callId || !payload?.caller?._id) return false;
       if (callStateRef.current.status !== 'idle') {
         return false;
@@ -1027,8 +1031,9 @@ export const CallProvider = ({ children }) => {
         pendingCallIntentRef.current?.action === 'accept' &&
         pendingCallIntentRef.current?.callId === payload.callId
       );
+      const isAutoAccepting = Boolean(autoAccepting || matchesPendingAccept);
       const localPrefs = payload.dmRoomId ? getDmPrefsForRoom(activeUserId, payload.dmRoomId) : null;
-      const effectiveSilent = Boolean(silent || matchesPendingAccept);
+      const effectiveSilent = Boolean(silent || isAutoAccepting);
       const shouldRingIncoming =
         !effectiveSilent &&
         (typeof payload.callRinging === 'boolean'
@@ -1051,16 +1056,23 @@ export const CallProvider = ({ children }) => {
         if (prevCallId && prevCallId !== payload.callId) {
           stopNativeIncomingCallRingtone(prevCallId).catch(() => {});
         }
+        if (isAutoAccepting) {
+          stopNativeIncomingCallRingtone(payload.callId).catch(() => {});
+        }
       }
       setIsMuted(false);
       setPeerMuted(false);
       updateCallState({
-        status: 'incoming',
+        status: isAutoAccepting ? 'connecting' : 'incoming',
         direction: 'incoming',
         callId: payload.callId,
         dmRoomId: payload.dmRoomId || '',
         peer: payload.caller
       });
+
+      if (isAutoAccepting) {
+        return true;
+      }
 
       if (isNativeNotificationsSupported()) {
         if (!effectiveSilent) {
@@ -1140,7 +1152,10 @@ export const CallProvider = ({ children }) => {
         pendingCallIntentRef.current?.action === 'accept' &&
         pendingCallIntentRef.current?.callId === payload.callId
       );
-      const accepted = handleIncomingCallPayload(payload, { silent: shouldAutoAccept });
+      const accepted = handleIncomingCallPayload(payload, {
+        silent: shouldAutoAccept,
+        autoAccepting: shouldAutoAccept
+      });
       if (accepted && shouldAutoAccept) {
         pendingCallIntentRef.current = null;
         acceptCall();
@@ -1304,6 +1319,27 @@ export const CallProvider = ({ children }) => {
     updateCallState
   ]);
 
+  const readNativeCallIntentOnce = useCallback(async () => {
+    if (!isNativeNotificationsSupported()) return null;
+    if (pendingCallIntentRef.current?.callId) {
+      return pendingCallIntentRef.current;
+    }
+    if (!inFlightIntentReadRef.current) {
+      inFlightIntentReadRef.current = consumePendingNativeCallIntent()
+        .then((intent) => {
+          if (intent?.callId) {
+            pendingCallIntentRef.current = intent;
+          }
+          return pendingCallIntentRef.current;
+        })
+        .catch(() => pendingCallIntentRef.current)
+        .finally(() => {
+          inFlightIntentReadRef.current = null;
+        });
+    }
+    return inFlightIntentReadRef.current;
+  }, []);
+
   // Recover an active incoming call when launching from closed-app Android notification (Accept or Open)
   const syncPendingIncomingCall = useCallback(async () => {
     if (!isAuthenticated || !token || !socket?.connected || !isConnected) return;
@@ -1312,11 +1348,8 @@ export const CallProvider = ({ children }) => {
       return;
     }
 
-    const pendingIntent = await consumePendingNativeCallIntent().catch(() => null);
-    if (pendingIntent?.callId) {
-      pendingCallIntentRef.current = pendingIntent;
-    }
-    const activeIntent = pendingCallIntentRef.current;
+    const pendingIntent = await readNativeCallIntentOnce();
+    const activeIntent = pendingIntent || pendingCallIntentRef.current;
 
     if (
       activeIntent?.action === 'accept' &&
@@ -1368,7 +1401,10 @@ export const CallProvider = ({ children }) => {
       }
 
       if (callStateRef.current.status !== 'idle') return;
-      const accepted = handleIncomingCallPayload(pendingCall, { silent: shouldAutoAccept });
+      const accepted = handleIncomingCallPayload(pendingCall, {
+        silent: shouldAutoAccept,
+        autoAccepting: shouldAutoAccept
+      });
       if (accepted && shouldAutoAccept) {
         pendingCallIntentRef.current = null;
         await acceptCall();
@@ -1384,9 +1420,16 @@ export const CallProvider = ({ children }) => {
     cleanupCallResources,
     handleIncomingCallPayload,
     acceptCall,
+    readNativeCallIntentOnce,
     showNotice,
     stopActiveTone
   ]);
+
+  // Pre-read cold-start native call action immediately before Socket.IO finishes connecting so call:incoming never flashes the Accept modal
+  useEffect(() => {
+    if (!isAuthenticated || !isNativeNotificationsSupported()) return;
+    readNativeCallIntentOnce().catch(() => {});
+  }, [isAuthenticated, readNativeCallIntentOnce]);
 
   useEffect(() => {
     syncPendingIncomingCall();
@@ -1394,7 +1437,25 @@ export const CallProvider = ({ children }) => {
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const onNativeCallIntent = () => {
+    const onNativeCallIntent = (event) => {
+      const detail = event?.detail?.callId ? event.detail : event;
+      if (detail?.callId && detail?.action) {
+        pendingCallIntentRef.current = {
+          callId: String(detail.callId),
+          dmRoomId: String(detail.dmRoomId || ''),
+          action: String(detail.action),
+          callerUsername: String(detail.callerUsername || 'Friend')
+        };
+        if (
+          detail.action === 'accept' &&
+          callStateRef.current.status === 'incoming' &&
+          callStateRef.current.callId === String(detail.callId)
+        ) {
+          pendingCallIntentRef.current = null;
+          acceptCall();
+          return;
+        }
+      }
       syncPendingIncomingCall();
     };
     const onVisibilityWake = () => {
@@ -1416,11 +1477,12 @@ export const CallProvider = ({ children }) => {
         document.removeEventListener('visibilitychange', onVisibilityWake);
       }
     };
-  }, [syncPendingIncomingCall]);
+  }, [acceptCall, syncPendingIncomingCall]);
 
   // Clean up automatically if user logs out
   useEffect(() => {
     if (!isAuthenticated) {
+      pendingCallIntentRef.current = null;
       cleanupCallResources();
     }
   }, [isAuthenticated, cleanupCallResources]);

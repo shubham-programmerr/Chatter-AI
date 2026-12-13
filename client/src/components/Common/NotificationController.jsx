@@ -112,7 +112,7 @@ const NotificationController = () => {
     }
 
     const handleNativeTap = (event) => {
-      const dmRoomId = event?.detail?.dmRoomId;
+      const dmRoomId = event?.detail?.dmRoomId || event?.dmRoomId;
       if (dmRoomId && locationPathRef.current !== `/chat/${dmRoomId}`) {
         navigate(`/chat/${dmRoomId}`);
       }
