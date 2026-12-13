@@ -14,3 +14,13 @@ export const minimizeAndroidApp = async () => {
     return false;
   }
 };
+
+export const hideNativeStartupOverlay = async () => {
+  if (!isNativeAndroid()) return false;
+  try {
+    await AppNavigation.hideStartupOverlay();
+    return true;
+  } catch {
+    return false;
+  }
+};

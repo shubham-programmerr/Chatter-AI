@@ -8,7 +8,8 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
- * Native Android app navigation helper so root double-back minimizes cleanly instead of killing calls/sockets.
+ * Native Android app navigation and startup overlay helper so back presses minimize cleanly and
+ * the native startup loader hands off smoothly once React finishes loading initial data.
  */
 @CapacitorPlugin(name = "AppNavigation")
 public class AppNavigationPlugin extends Plugin {
@@ -18,6 +19,17 @@ public class AppNavigationPlugin extends Plugin {
         Activity activity = getActivity();
         if (activity != null) {
             activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+        }
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void hideStartupOverlay(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).hideStartupOverlay();
         }
         JSObject res = new JSObject();
         res.put("ok", true);

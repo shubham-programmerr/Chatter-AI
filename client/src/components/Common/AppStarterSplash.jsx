@@ -3,41 +3,47 @@ import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import chatterLogo from '../../assets/chatterai-logo.png';
 import ChatterAiBrand from './ChatterAiBrand';
+import { hideNativeStartupOverlay } from '../../utils/nativeNavigation';
+import { isNativeAndroid } from '../../utils/capacitorPlatform';
 
 const SLOW_HINT_MS = 3500;
 const MAX_SPLASH_WAIT_MS = 25000;
 const FADE_OUT_MS = 200;
 
 /**
- * Full-screen branded starter overlay shown on cold boot and fresh login until initial
- * Home rooms and friends data finish loading, preventing empty/pulsing room flashes.
+ * Coordinates the initial white ChatterAI starter loader.
+ * On cold Capacitor Android launch, MainActivity renders the native loader immediately over WebView
+ * so there is zero blank white gap; once Home data (or Login) is ready, we dismiss it directly.
+ * On web browsers and fresh in-session logins, the React starter overlay renders identically.
  */
 const AppStarterSplash = () => {
   const { isAuthenticated, loading } = useAuth();
   const location = useLocation();
+  const nativeOverlayActiveOnBoot = isNativeAndroid();
 
-  const [phase, setPhase] = useState('visible');
+  const [phase, setPhase] = useState(() => (nativeOverlayActiveOnBoot ? 'native' : 'visible'));
   const [homeReady, setHomeReady] = useState(() =>
     typeof window !== 'undefined' ? Boolean(window.__chatteraiHomeBootReady) : false
   );
   const [slowConnection, setSlowConnection] = useState(false);
 
   const wasAuthenticatedRef = useRef(isAuthenticated);
+  const nativeOverlayConsumedRef = useRef(!nativeOverlayActiveOnBoot);
   const slowTimerRef = useRef(null);
   const maxWaitTimerRef = useRef(null);
   const fadeTimerRef = useRef(null);
 
-  const startCycleTimers = (resetHomeReady = false) => {
+  const clearCycleTimers = () => {
     if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
     if (maxWaitTimerRef.current) clearTimeout(maxWaitTimerRef.current);
     if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
+  };
 
-    if (resetHomeReady && typeof window !== 'undefined') {
-      window.__chatteraiHomeBootReady = false;
-    }
+  const startCycleTimers = (targetPhase = 'visible') => {
+    clearCycleTimers();
     setHomeReady(typeof window !== 'undefined' ? Boolean(window.__chatteraiHomeBootReady) : false);
     setSlowConnection(false);
-    setPhase('visible');
+    setPhase(targetPhase);
 
     slowTimerRef.current = setTimeout(() => {
       setSlowConnection(true);
@@ -49,7 +55,7 @@ const AppStarterSplash = () => {
   };
 
   useEffect(() => {
-    startCycleTimers(false);
+    startCycleTimers(nativeOverlayActiveOnBoot ? 'native' : 'visible');
 
     const onHomeReady = () => {
       if (typeof window !== 'undefined') {
@@ -61,10 +67,9 @@ const AppStarterSplash = () => {
 
     return () => {
       window.removeEventListener('chatterai:home-ready', onHomeReady);
-      if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
-      if (maxWaitTimerRef.current) clearTimeout(maxWaitTimerRef.current);
-      if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
+      clearCycleTimers();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useLayoutEffect(() => {
@@ -79,17 +84,25 @@ const AppStarterSplash = () => {
       return;
     }
 
-    // Re-show starter screen synchronously before paint right after login until Home finishes loading
-    if (!prev && isAuthenticated) {
-      startCycleTimers(false);
+    // Fresh login in an already running session uses the React loader cleanly once native boot overlay is gone
+    if (!prev && isAuthenticated && nativeOverlayConsumedRef.current) {
+      startCycleTimers('visible');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated]);
 
   useEffect(() => {
-    if (phase !== 'visible' || loading) return;
+    if ((phase !== 'visible' && phase !== 'native') || loading) return;
 
     const waitingForHomeData = isAuthenticated && location.pathname === '/' && !homeReady;
     if (waitingForHomeData) return;
+
+    if (phase === 'native') {
+      nativeOverlayConsumedRef.current = true;
+      hideNativeStartupOverlay();
+      setPhase('done');
+      return;
+    }
 
     setPhase('fading');
     fadeTimerRef.current = setTimeout(() => {
@@ -97,14 +110,14 @@ const AppStarterSplash = () => {
     }, FADE_OUT_MS);
   }, [phase, loading, isAuthenticated, location.pathname, homeReady]);
 
-  if (phase === 'done') return null;
+  if (phase === 'done' || phase === 'native') return null;
 
   return (
     <div
       role="status"
       aria-live="polite"
       aria-label="Loading ChatterAI"
-      className={`fixed inset-0 z-[200] flex flex-col items-center justify-center bg-white select-none transition-opacity duration-300 ${
+      className={`fixed inset-0 z-[200] flex flex-col items-center justify-center bg-white select-none transition-opacity duration-200 ${
         phase === 'fading' ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
