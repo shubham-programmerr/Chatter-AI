@@ -99,8 +99,17 @@ const AppStarterSplash = () => {
 
     if (phase === 'native') {
       nativeOverlayConsumedRef.current = true;
-      hideNativeStartupOverlay();
-      setPhase('done');
+      const dismissNative = () => {
+        hideNativeStartupOverlay();
+        setPhase('done');
+      };
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(dismissNative);
+        });
+      } else {
+        dismissNative();
+      }
       return;
     }
 
