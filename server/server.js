@@ -63,12 +63,13 @@ app.use(compression({
   }
 }));
 
-// Global rate limiter - 100 requests per 15 minutes per IP
+// Global rate limiter - 200 requests per 15 minutes per IP (skip persistent push stream reconnects)
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 200,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => (req.originalUrl || '').startsWith('/api/push/stream'),
   message: { error: 'Too many requests, please slow down.' }
 });
 app.use(globalLimiter);

@@ -20,6 +20,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -434,6 +435,20 @@ public final class CallAlertManager {
             stopRingAudioLocked(ctx);
             activeRingingCallId = safeCallId;
             incomingRingingNow = true;
+        }
+
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                @SuppressWarnings("deprecation")
+                PowerManager.WakeLock wakeLock = pm.newWakeLock(
+                    PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
+                    "chatterai:IncomingCallWake"
+                );
+                wakeLock.acquire(5000L);
+            }
+        } catch (Throwable ignored) {
+            // Best-effort screen/CPU wake on restricted OEM devices
         }
 
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);

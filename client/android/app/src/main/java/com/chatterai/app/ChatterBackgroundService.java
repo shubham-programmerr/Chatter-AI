@@ -27,6 +27,7 @@ public class ChatterBackgroundService extends Service {
     private volatile boolean serviceRunning = false;
     private Thread sseThread = null;
     private HttpURLConnection activeConn = null;
+    private String activeStreamSignature = "";
 
     public static void ensureStarted(Context ctx) {
         if (ctx == null || !ChatterSessionStore.hasValidSession(ctx)) return;
@@ -75,8 +76,25 @@ public class ChatterBackgroundService extends Service {
     }
 
     private void ensureReaderThreadRunning() {
+        String token = ChatterSessionStore.getAuthToken(this);
+        String apiBaseUrl = ChatterSessionStore.getApiBaseUrl(this);
+        String nextSignature = apiBaseUrl + "|" + token;
+
+        Thread oldThread = null;
         synchronized (streamLock) {
-            if (sseThread != null && sseThread.isAlive()) return;
+            boolean alreadyRunningSameUser =
+                sseThread != null && sseThread.isAlive() && nextSignature.equals(activeStreamSignature);
+            if (alreadyRunningSameUser) {
+                return;
+            }
+            if (sseThread != null && sseThread.isAlive()) {
+                serviceRunning = false;
+                oldThread = sseThread;
+                closeActiveConnection();
+                oldThread.interrupt();
+                sseThread = null;
+            }
+            activeStreamSignature = nextSignature;
             serviceRunning = true;
             sseThread = new Thread(this::runStreamLoop, "ChatterBgPushSse");
             sseThread.start();
@@ -85,12 +103,18 @@ public class ChatterBackgroundService extends Service {
 
     private void runStreamLoop() {
         long backoffMs = 2000L;
-        while (serviceRunning) {
+        while (serviceRunning && !Thread.currentThread().isInterrupted()) {
             if (!ChatterSessionStore.hasValidSession(this)) {
                 break;
             }
             String token = ChatterSessionStore.getAuthToken(this);
             String apiBaseUrl = ChatterSessionStore.getApiBaseUrl(this);
+            String loopSignature = apiBaseUrl + "|" + token;
+            synchronized (streamLock) {
+                if (!loopSignature.equals(activeStreamSignature)) {
+                    break;
+                }
+            }
             long connectAttemptAt = System.currentTimeMillis();
 
             HttpURLConnection conn = null;
@@ -106,7 +130,7 @@ public class ChatterBackgroundService extends Service {
                 conn.setDoInput(true);
 
                 synchronized (streamLock) {
-                    if (!serviceRunning) {
+                    if (!serviceRunning || !loopSignature.equals(activeStreamSignature)) {
                         conn.disconnect();
                         break;
                     }
