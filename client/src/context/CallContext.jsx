@@ -16,6 +16,7 @@ import {
 } from '../utils/nativeCallAudio';
 import { getDmPrefsForRoom, setDmPrefsForRoom } from '../utils/dmNotificationPrefs';
 import {
+  consumePendingNativeCallIntent,
   isNativeNotificationsSupported,
   startNativeIncomingCallRingtone,
   stopNativeIncomingCallRingtone,
@@ -146,7 +147,7 @@ export const useCall = () => {
 
 export const CallProvider = ({ children }) => {
   const { token, user, isAuthenticated } = useAuth();
-  const { socket } = useSocket(isAuthenticated ? token : null);
+  const { socket, isConnected } = useSocket(isAuthenticated ? token : null);
 
   const [callState, setCallState] = useState(IDLE_CALL_STATE);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -204,7 +205,7 @@ export const CallProvider = ({ children }) => {
     setCallNotice('');
   }, []);
 
-  const stopActiveTone = useCallback(() => {
+  const stopActiveTone = useCallback((callId = '') => {
     if (stopToneRef.current) {
       try {
         stopToneRef.current();
@@ -214,7 +215,7 @@ export const CallProvider = ({ children }) => {
       stopToneRef.current = null;
     }
     if (isNativeNotificationsSupported()) {
-      stopNativeIncomingCallRingtone().catch(() => {});
+      stopNativeIncomingCallRingtone(callId).catch(() => {});
       stopNativeOutgoingRingback().catch(() => {});
     }
   }, []);
@@ -252,9 +253,9 @@ export const CallProvider = ({ children }) => {
   }, []);
 
   const cleanupCallResources = useCallback(() => {
-    stopActiveTone();
-
     const activeSnapshot = callStateRef.current;
+    stopActiveTone(activeSnapshot.callId || '');
+
     const wasConnectedCall = Boolean(connectedAtRef.current);
     const computedDuration = wasConnectedCall
       ? Math.max(0, Math.round((Date.now() - connectedAtRef.current) / 1000))
@@ -730,7 +731,7 @@ export const CallProvider = ({ children }) => {
     if (active.status !== 'incoming' || !active.callId) return;
 
     const { callId, dmRoomId, peer } = active;
-    stopActiveTone();
+    stopActiveTone(callId);
     dismissNotice();
     await unlockCallAudioPlayback(remoteAudioRef.current, { unlockTone: false });
     await unlockCallMixAudioContext();
@@ -883,13 +884,11 @@ export const CallProvider = ({ children }) => {
     }
   }, [applyAudioOutputSink, clearNativeRouteTimers, showNotice]);
 
-  useEffect(() => {
-    if (!socket) return undefined;
-
-    const onIncoming = (payload) => {
-      if (!payload?.callId || !payload?.caller?._id) return;
+  const handleIncomingCallPayload = useCallback(
+    (payload, { silent = false } = {}) => {
+      if (!payload?.callId || !payload?.caller?._id) return false;
       if (callStateRef.current.status !== 'idle') {
-        return;
+        return false;
       }
 
       const activeUserId = userIdRef.current;
@@ -906,11 +905,12 @@ export const CallProvider = ({ children }) => {
 
       const localPrefs = payload.dmRoomId ? getDmPrefsForRoom(activeUserId, payload.dmRoomId) : null;
       const shouldRingIncoming =
-        typeof payload.callRinging === 'boolean'
+        !silent &&
+        (typeof payload.callRinging === 'boolean'
           ? payload.callRinging
           : localPrefs
             ? localPrefs.callRinging !== false
-            : true;
+            : true);
 
       stopActiveTone();
       setIsMuted(false);
@@ -924,16 +924,18 @@ export const CallProvider = ({ children }) => {
       });
 
       if (isNativeNotificationsSupported()) {
-        startNativeIncomingCallRingtone({
-          callId: payload.callId,
-          callerUsername: payload.caller.username || 'Friend',
-          dmRoomId: payload.dmRoomId || '',
-          soundEnabled: shouldRingIncoming,
-          vibrateEnabled: shouldRingIncoming,
-          showCallNotification: true
-        }).catch(() => {});
+        if (!silent) {
+          startNativeIncomingCallRingtone({
+            callId: payload.callId,
+            callerUsername: payload.caller.username || 'Friend',
+            dmRoomId: payload.dmRoomId || '',
+            soundEnabled: shouldRingIncoming,
+            vibrateEnabled: shouldRingIncoming,
+            showCallNotification: true
+          }).catch(() => {});
+        }
         stopToneRef.current = () => {
-          stopNativeIncomingCallRingtone().catch(() => {});
+          stopNativeIncomingCallRingtone(payload.callId).catch(() => {});
         };
       } else {
         const stopRing = startIncomingRingtone({ silent: !shouldRingIncoming });
@@ -978,6 +980,16 @@ export const CallProvider = ({ children }) => {
           }
         };
       }
+      return true;
+    },
+    [stopActiveTone, updateCallState]
+  );
+
+  useEffect(() => {
+    if (!socket) return undefined;
+
+    const onIncoming = (payload) => {
+      handleIncomingCallPayload(payload);
     };
 
     const onAccepted = async (payload) => {
@@ -1121,11 +1133,70 @@ export const CallProvider = ({ children }) => {
     socket,
     cleanupCallResources,
     drainPendingIceCandidates,
+    handleIncomingCallPayload,
     setupPeerConnection,
     showNotice,
     stopActiveTone,
     updateCallState
   ]);
+
+  // Recover an active incoming call when launching from closed-app Android notification (Accept or Open)
+  const syncPendingIncomingCall = useCallback(async () => {
+    if (!isAuthenticated || !token || !socket?.connected || !isConnected) return;
+    if (callStateRef.current.status !== 'idle') return;
+
+    const pendingIntent = await consumePendingNativeCallIntent().catch(() => null);
+    if (typeof fetch !== 'function') return;
+
+    try {
+      const response = await fetch(`${API_URL}/calls/pending`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      const pendingCall = data?.call;
+
+      if (!pendingCall?.callId) {
+        if (pendingIntent?.callId) {
+          stopActiveTone(pendingIntent.callId);
+          showNotice(`Missed call from @${pendingIntent.callerUsername || 'Friend'}.`);
+        }
+        return;
+      }
+
+      if (callStateRef.current.status !== 'idle') return;
+      const shouldAutoAccept =
+        pendingIntent?.action === 'accept' && pendingIntent.callId === pendingCall.callId;
+      const accepted = handleIncomingCallPayload(pendingCall, { silent: shouldAutoAccept });
+      if (accepted && shouldAutoAccept) {
+        await acceptCall();
+      }
+    } catch {
+      // Ignore transient cold-start pending-call fetch error
+    }
+  }, [
+    isAuthenticated,
+    token,
+    socket,
+    isConnected,
+    handleIncomingCallPayload,
+    acceptCall,
+    showNotice,
+    stopActiveTone
+  ]);
+
+  useEffect(() => {
+    syncPendingIncomingCall();
+  }, [syncPendingIncomingCall]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onNativeCallIntent = () => {
+      syncPendingIncomingCall();
+    };
+    window.addEventListener('chatteraiCallIntent', onNativeCallIntent);
+    return () => window.removeEventListener('chatteraiCallIntent', onNativeCallIntent);
+  }, [syncPendingIncomingCall]);
 
   // Clean up automatically if user logs out
   useEffect(() => {

@@ -53,8 +53,15 @@ app.use(helmet({
 // Body parser with strict size limits (prevent payload bombs)
 app.use(express.json({ limit: '1mb' }));
 
-// Compression
-app.use(compression());
+// Compression (skip buffering SSE push stream so real-time calls and DMs flush immediately)
+app.use(compression({
+  filter: (req, res) => {
+    if (req.path === '/api/push/stream' || req.headers.accept === 'text/event-stream') {
+      return false;
+    }
+    return compression.filter(req, res);
+  }
+}));
 
 // Global rate limiter - 100 requests per 15 minutes per IP
 const globalLimiter = rateLimit({
@@ -116,8 +123,11 @@ app.use('/api/rooms', require('./routes/rooms'));
 // Friends & 1v1 DM Routes
 app.use('/api/friends', require('./routes/friends'));
 
-// Call Recording Upload Route
+// Call Recording & Pending Call Routes
 app.use('/api/calls', require('./routes/calls'));
+
+// Background Native Push SSE Stream
+app.use('/api/push', require('./routes/push'));
 
 // Message Routes
 app.use('/api/messages', require('./routes/messages'));

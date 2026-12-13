@@ -11,6 +11,7 @@ const User = require('../models/User');
 const { checkRoomAccess, formatRemainingKickDuration } = require('../utils/roomAccess');
 const { sanitizeProfilePicture } = require('../utils/avatarFilter');
 const { normalizeUniqueId } = require('../utils/userUniqueId');
+const backgroundPushHub = require('../utils/backgroundPushHub');
 const {
   getLiveRoomUsersMap,
   getOnlineUserIdSet,
@@ -937,6 +938,18 @@ router.post('/room-invites', authMiddleware, async (req, res) => {
         recipientCallRinging: friendPrefs.callRinging,
         createdAt: inviteMsg.createdAt
       });
+      if (!friendPrefs.mutedNotifications) {
+        backgroundPushHub.sendToUser(friendId, 'dm_message', {
+          roomId: dmRoomIdStr,
+          senderId: req.userId.toString(),
+          senderUsername: senderSummary?.username || 'User',
+          senderProfilePicture: senderAvatar,
+          content: `📩 Invited you to #${perm.room.name}`,
+          recipientMutedNotifications: false,
+          recipientCallRinging: friendPrefs.callRinging,
+          createdAt: inviteMsg.createdAt
+        });
+      }
       io.to(`user:${req.userId}`).emit('dmActivityUpdated', {
         roomId: dmRoomIdStr,
         senderId: req.userId.toString(),

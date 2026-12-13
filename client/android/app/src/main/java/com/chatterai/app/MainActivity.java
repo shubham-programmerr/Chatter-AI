@@ -2,9 +2,11 @@ package com.chatterai.app;
 
 import android.content.Intent;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.WindowManager;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
@@ -13,20 +15,91 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends BridgeActivity {
 
     public static final String EXTRA_DM_ROOM_ID = "chatterai_dm_room_id";
+    public static final String EXTRA_CALL_ID = "chatterai_call_id";
+    public static final String EXTRA_CALL_ACTION = "chatterai_call_action";
+    public static final String EXTRA_CALLER_USERNAME = "chatterai_caller_username";
+
+    public static class PendingCallIntent {
+        public final String callId;
+        public final String dmRoomId;
+        public final String action;
+        public final String callerUsername;
+
+        public PendingCallIntent(String callId, String dmRoomId, String action, String callerUsername) {
+            this.callId = callId;
+            this.dmRoomId = dmRoomId;
+            this.action = action;
+            this.callerUsername = callerUsername;
+        }
+    }
 
     private final AtomicBoolean isStartupReady = new AtomicBoolean(false);
     private final Handler startupHandler = new Handler(Looper.getMainLooper());
     private final Runnable failsafeHideRunnable = this::hideStartupOverlay;
     private volatile String pendingDmRoomId = "";
+    private volatile PendingCallIntent pendingCallIntent = null;
 
     private static String sanitizeRouteToken(String raw) {
         if (raw == null) return "";
         return raw.replaceAll("[^A-Za-z0-9_-]", "");
     }
 
+    private static String sanitizeCallAction(String raw) {
+        if (raw == null) return "";
+        return "accept".equals(raw) ? "accept" : "open".equals(raw) ? "open" : "";
+    }
+
+    private void enableLockScreenTurnOnIfNeeded(Intent intent) {
+        if (intent == null) return;
+        String callId = sanitizeRouteToken(intent.getStringExtra(EXTRA_CALL_ID));
+        if (callId.isEmpty()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        } else {
+            getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            );
+        }
+    }
+
     private void handleNotificationIntent(Intent intent, boolean dispatchToBridge) {
         if (intent == null) return;
+        enableLockScreenTurnOnIfNeeded(intent);
+
+        String cleanCallId = sanitizeRouteToken(intent.getStringExtra(EXTRA_CALL_ID));
+        String cleanCallAction = sanitizeCallAction(intent.getStringExtra(EXTRA_CALL_ACTION));
+        String cleanCaller = intent.getStringExtra(EXTRA_CALLER_USERNAME);
         String cleanDmRoomId = sanitizeRouteToken(intent.getStringExtra(EXTRA_DM_ROOM_ID));
+
+        if (!cleanCallId.isEmpty()) {
+            intent.removeExtra(EXTRA_CALL_ID);
+            intent.removeExtra(EXTRA_CALL_ACTION);
+            intent.removeExtra(EXTRA_CALLER_USERNAME);
+            intent.removeExtra(EXTRA_DM_ROOM_ID);
+
+            if ("accept".equals(cleanCallAction)) {
+                CallAlertManager.stopIncomingCallAlert(this, cleanCallId);
+            }
+            String safeCaller = cleanCaller != null ? cleanCaller.replaceAll("[\"\\\\]", "") : "Friend";
+            pendingCallIntent = new PendingCallIntent(
+                cleanCallId,
+                cleanDmRoomId,
+                cleanCallAction.isEmpty() ? "open" : cleanCallAction,
+                safeCaller
+            );
+
+            if (dispatchToBridge && bridge != null) {
+                bridge.triggerWindowJSEvent(
+                    "chatteraiCallIntent",
+                    "{\"callId\":\"" + cleanCallId + "\",\"dmRoomId\":\"" + cleanDmRoomId + "\",\"action\":\"" +
+                    (cleanCallAction.isEmpty() ? "open" : cleanCallAction) + "\"}"
+                );
+            }
+            return;
+        }
+
         if (cleanDmRoomId.isEmpty()) return;
         intent.removeExtra(EXTRA_DM_ROOM_ID);
         pendingDmRoomId = cleanDmRoomId;
@@ -42,6 +115,12 @@ public class MainActivity extends BridgeActivity {
         String current = pendingDmRoomId;
         pendingDmRoomId = "";
         return current != null ? current : "";
+    }
+
+    public PendingCallIntent consumePendingCallIntent() {
+        PendingCallIntent current = pendingCallIntent;
+        pendingCallIntent = null;
+        return current;
     }
 
     @Override
@@ -78,6 +157,21 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        ChatterSessionStore.setAppForeground(true);
+        if (ChatterSessionStore.hasValidSession(this)) {
+            ChatterBackgroundService.ensureStarted(this);
+        }
+    }
+
+    @Override
+    public void onPause() {
+        ChatterSessionStore.setAppForeground(false);
+        super.onPause();
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -91,6 +185,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        ChatterSessionStore.setAppForeground(false);
+        ChatterSessionStore.setUiSocketConnected(false);
         startupHandler.removeCallbacks(failsafeHideRunnable);
         super.onDestroy();
     }

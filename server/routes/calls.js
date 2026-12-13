@@ -179,4 +179,32 @@ router.post(
   }
 );
 
+// Retrieve active incoming call for user when waking up from closed-app notification
+router.get('/pending', authMiddleware, (req, res) => {
+  const io = req.app.get('io');
+  const pending =
+    typeof io?.getPendingIncomingCallForUser === 'function'
+      ? io.getPendingIncomingCallForUser(req.userId)
+      : null;
+  res.json({ call: pending || null });
+});
+
+// Allow native Android incoming call notification Decline button to decline directly via HTTPS
+router.post('/:callId/decline', authMiddleware, async (req, res) => {
+  try {
+    const io = req.app.get('io');
+    if (typeof io?.declineCallByUser !== 'function') {
+      return res.status(503).json({ ok: false, error: 'Call service unavailable' });
+    }
+    const result = await io.declineCallByUser(req.params.callId, req.userId);
+    if (!result?.ok) {
+      return res.status(404).json({ ok: false, error: 'Incoming call is no longer ringing' });
+    }
+    return res.json({ ok: true, callId: result.callId });
+  } catch (error) {
+    console.error('❌ HTTP call decline error:', error);
+    return res.status(500).json({ ok: false, error: 'Failed to decline call' });
+  }
+});
+
 module.exports = router;

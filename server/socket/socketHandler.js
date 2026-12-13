@@ -23,10 +23,13 @@ const socketHandler = (io) => {
   const { resolveValidatedReplySnapshot } = require('../utils/replyHelper');
   const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
   const { createCallSignalingManager } = require('../utils/callSignaling');
+  const backgroundPushHub = require('../utils/backgroundPushHub');
 
   const callSignaling = createCallSignalingManager(io);
   if (io && typeof io === 'object') {
     io.verifyCallParticipant = callSignaling.verifyCallParticipant;
+    io.getPendingIncomingCallForUser = callSignaling.getPendingIncomingCall;
+    io.declineCallByUser = callSignaling.declineCallFromHttp;
   }
 
   const USER_CACHE_TTL_MS = 30 * 1000;
@@ -599,6 +602,13 @@ const socketHandler = (io) => {
               recipientMutedNotifications: recipientPrefs.mutedNotifications,
               recipientCallRinging: recipientPrefs.callRinging
             });
+            if (!recipientPrefs.mutedNotifications) {
+              backgroundPushHub.sendToUser(peerId, 'dm_message', {
+                ...activityBase,
+                recipientMutedNotifications: false,
+                recipientCallRinging: recipientPrefs.callRinging
+              });
+            }
             if (peerId !== userId.toString()) {
               io.to(`user:${userId}`).emit('dmActivityUpdated', activityBase);
             }

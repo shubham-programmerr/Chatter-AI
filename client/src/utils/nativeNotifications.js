@@ -25,13 +25,14 @@ export const requestNativeNotificationPermission = async () => {
   }
 };
 
-export const showNativeDmNotification = async ({ dmRoomId, senderUsername, previewText }) => {
+export const showNativeDmNotification = async ({ dmRoomId, senderUsername, previewText, dedupKey = '' }) => {
   if (!isNativeNotificationsSupported()) return { handled: false, shown: false };
   try {
     const res = await NativeNotifications.showDmNotification({
       dmRoomId: String(dmRoomId || ''),
       senderUsername: String(senderUsername || 'Direct Message'),
-      previewText: String(previewText || 'Sent you a message')
+      previewText: String(previewText || 'Sent you a message'),
+      dedupKey: String(dedupKey || '')
     });
     return { handled: true, ...res };
   } catch {
@@ -75,10 +76,12 @@ export const startNativeIncomingCallRingtone = async ({
   }
 };
 
-export const stopNativeIncomingCallRingtone = async () => {
+export const stopNativeIncomingCallRingtone = async (callId = '') => {
   if (!isNativeNotificationsSupported()) return { handled: false };
   try {
-    const res = await NativeNotifications.stopIncomingCallRingtone();
+    const res = await NativeNotifications.stopIncomingCallRingtone({
+      callId: callId ? String(callId) : ''
+    });
     return { handled: true, ...res };
   } catch {
     return { handled: false };
@@ -114,5 +117,55 @@ export const consumePendingNativeNotificationRoute = async () => {
     return typeof res?.dmRoomId === 'string' ? res.dmRoomId : '';
   } catch {
     return '';
+  }
+};
+
+export const consumePendingNativeCallIntent = async () => {
+  if (!isNativeNotificationsSupported()) return null;
+  try {
+    const res = await NativeNotifications.getPendingCallIntent();
+    if (!res?.callId) return null;
+    return {
+      callId: String(res.callId),
+      dmRoomId: String(res.dmRoomId || ''),
+      action: String(res.action || 'open'),
+      callerUsername: String(res.callerUsername || 'Friend')
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const syncNativeBackgroundSession = async ({ token, apiBaseUrl, userId }) => {
+  if (!isNativeNotificationsSupported()) return { handled: false };
+  try {
+    const res = await NativeNotifications.syncBackgroundSession({
+      token: String(token || ''),
+      apiBaseUrl: String(apiBaseUrl || ''),
+      userId: String(userId || '')
+    });
+    return { handled: true, ...res };
+  } catch {
+    return { handled: false };
+  }
+};
+
+export const setNativeUiSocketState = async (connected) => {
+  if (!isNativeNotificationsSupported()) return { handled: false };
+  try {
+    const res = await NativeNotifications.setUiSocketState({ connected: Boolean(connected) });
+    return { handled: true, ...res };
+  } catch {
+    return { handled: false };
+  }
+};
+
+export const clearNativeBackgroundSession = async () => {
+  if (!isNativeNotificationsSupported()) return { handled: false };
+  try {
+    const res = await NativeNotifications.clearBackgroundSession();
+    return { handled: true, ...res };
+  } catch {
+    return { handled: false };
   }
 };

@@ -6,6 +6,7 @@ const Message = require('../models/Message');
 const { evaluateDmRoomPermission, getDmPeerId, getDmNotificationPrefsForUser } = require('./friendship');
 const { sanitizeProfilePicture } = require('./avatarFilter');
 const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
+const backgroundPushHub = require('./backgroundPushHub');
 
 const NO_ANSWER_TIMEOUT_MS = 45 * 1000;
 
@@ -191,6 +192,13 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
         recipientCallRinging: call.recipientCallRinging !== undefined ? Boolean(call.recipientCallRinging) : true
       });
       io.to(`user:${call.callerId}`).emit('dmActivityUpdated', callActivityBase);
+      if (status === 'missed' && !call.recipientMutedNotifications) {
+        backgroundPushHub.sendToUser(call.recipientId, 'dm_message', {
+          ...callActivityBase,
+          recipientMutedNotifications: false,
+          recipientCallRinging: call.recipientCallRinging !== undefined ? Boolean(call.recipientCallRinging) : true
+        });
+      }
 
       return messagePayload;
     } catch (err) {
@@ -231,6 +239,11 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
     };
 
     io.to(`user:${call.callerId}`).to(`user:${call.recipientId}`).emit('call:ended', endPayload);
+    backgroundPushHub.sendToUser(call.recipientId, 'call_ended', {
+      ...endPayload,
+      callerUsername: call.callerUsername || 'Friend',
+      mutedNotifications: Boolean(call.recipientMutedNotifications)
+    });
     await persistCallHistoryMessage({ call, status, durationSec });
     return endPayload;
   };
@@ -326,7 +339,7 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           ringTimer: null
         };
 
-        if (recipientSockets.length === 0) {
+        if (recipientSockets.length === 0 && !backgroundPushHub.hasActiveSubscriber(peerId)) {
           await persistCallHistoryMessage({ call: callRecord, status: 'missed', durationSec: 0 });
           return sendAck({
             ok: false,
@@ -349,14 +362,16 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           callRecord.ringTimer.unref();
         }
 
-        io.to(`user:${peerId}`).emit('call:incoming', {
+        const incomingPayload = {
           callId,
           dmRoomId: ridStr,
           caller: callerSummary,
           callRinging: recipientPrefs.callRinging,
           mutedNotifications: recipientPrefs.mutedNotifications,
           createdAt: new Date().toISOString()
-        });
+        };
+        io.to(`user:${peerId}`).emit('call:incoming', incomingPayload);
+        backgroundPushHub.sendToUser(peerId, 'incoming_call', incomingPayload);
 
         return sendAck({
           ok: true,
@@ -415,6 +430,10 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           action: 'accepted',
           handledBySocketId: socket.id
         });
+        backgroundPushHub.sendToUser(call.recipientId, 'call_handled', {
+          callId: call.callId,
+          action: 'accepted'
+        });
 
         return sendAck({
           ok: true,
@@ -442,6 +461,10 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           callId: call.callId,
           action: 'declined',
           handledBySocketId: socket.id
+        });
+        backgroundPushHub.sendToUser(call.recipientId, 'call_handled', {
+          callId: call.callId,
+          action: 'declined'
         });
 
         await finalizeCall(callId, { status: 'declined', endedBy: userId, reason: 'declined' });
@@ -549,7 +572,7 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
         });
       } else if (call.recipientId === userId) {
         const remaining = (await fetchConnectedUserSockets(io, userId)).filter((s) => s.id !== socket.id);
-        if (remaining.length === 0) {
+        if (remaining.length === 0 && !backgroundPushHub.hasActiveSubscriber(userId)) {
           await finalizeCall(call.callId, {
             status: 'missed',
             endedBy: userId,
@@ -594,10 +617,56 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
     return null;
   };
 
+  const getPendingIncomingCall = (userId) => {
+    if (!userId) return null;
+    const uid = userId.toString();
+    const callId = userActiveCall.get(uid);
+    if (!callId) return null;
+    const call = activeCalls.get(callId);
+    if (!call || call.status !== 'ringing' || call.recipientId !== uid) {
+      return null;
+    }
+    return {
+      callId: call.callId,
+      dmRoomId: call.dmRoomId,
+      caller: {
+        _id: call.callerId,
+        username: call.callerUsername || 'Friend',
+        profilePicture: call.callerProfilePicture || '',
+        uniqueId: call.callerUniqueId || ''
+      },
+      callRinging: call.recipientCallRinging !== undefined ? Boolean(call.recipientCallRinging) : true,
+      mutedNotifications: Boolean(call.recipientMutedNotifications),
+      createdAt: new Date(call.startedAt || Date.now()).toISOString()
+    };
+  };
+
+  const declineCallFromHttp = async (callId, userId) => {
+    if (!callId || !userId) return { ok: false, reason: 'invalid' };
+    const uid = userId.toString();
+    const call = activeCalls.get(callId);
+    if (!call || call.recipientId !== uid || call.status !== 'ringing') {
+      return { ok: false, reason: 'not_found' };
+    }
+    io.to(`user:${call.recipientId}`).emit('call:handled', {
+      callId: call.callId,
+      action: 'declined',
+      handledBySocketId: null
+    });
+    backgroundPushHub.sendToUser(call.recipientId, 'call_handled', {
+      callId: call.callId,
+      action: 'declined'
+    });
+    await finalizeCall(callId, { status: 'declined', endedBy: uid, reason: 'declined' });
+    return { ok: true, callId: call.callId };
+  };
+
   return {
     registerSocketHandlers,
     handleDisconnect,
     verifyCallParticipant,
+    getPendingIncomingCall,
+    declineCallFromHttp,
     getActiveCallCount: () => activeCalls.size
   };
 };

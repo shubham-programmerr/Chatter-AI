@@ -6,12 +6,22 @@ import { UserAvatar } from './DemoPersonAvatar';
 import { playDmMessageChime } from '../../utils/ringtone';
 import { getDmPrefsForRoom, setDmPrefsForRoom } from '../../utils/dmNotificationPrefs';
 import {
+  clearNativeBackgroundSession,
   clearNativeDmNotifications,
   consumePendingNativeNotificationRoute,
   isNativeNotificationsSupported,
   requestNativeNotificationPermission,
-  showNativeDmNotification
+  setNativeUiSocketState,
+  showNativeDmNotification,
+  syncNativeBackgroundSession
 } from '../../utils/nativeNotifications';
+
+const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(
+  'localhost',
+  typeof window !== 'undefined' && window.location.hostname !== 'localhost'
+    ? window.location.hostname
+    : 'localhost'
+);
 
 const ANDROID_PROMPTED_PREFIX = 'chatterai_android_notif_prompted_v1_';
 
@@ -31,7 +41,7 @@ const buildDmPreviewText = (payload = {}) => {
 
 const NotificationController = () => {
   const { token, user, isAuthenticated } = useAuth();
-  const { socket, onDmActivityUpdated, onDmNotificationPrefsUpdated } = useSocket(
+  const { socket, isConnected, onDmActivityUpdated, onDmNotificationPrefsUpdated } = useSocket(
     isAuthenticated ? token : null
   );
   const location = useLocation();
@@ -67,12 +77,23 @@ const NotificationController = () => {
     }, 4800);
   }, []);
 
-  // Request Android POST_NOTIFICATIONS once after sign-in + handle notification tap routes
+  // Request Android POST_NOTIFICATIONS + sync closed-app background session + handle notification tap routes
   useEffect(() => {
-    if (!isAuthenticated || !user?._id) return undefined;
+    if (!isAuthenticated || !token || !user?._id) {
+      if (isNativeNotificationsSupported()) {
+        clearNativeBackgroundSession().catch(() => {});
+      }
+      return undefined;
+    }
 
     const uid = String(user._id);
     if (isNativeNotificationsSupported()) {
+      syncNativeBackgroundSession({
+        token,
+        apiBaseUrl: API_URL,
+        userId: uid
+      }).catch(() => {});
+
       consumePendingNativeNotificationRoute().then((pendingRoomId) => {
         if (pendingRoomId && locationPathRef.current !== `/chat/${pendingRoomId}`) {
           navigate(`/chat/${pendingRoomId}`);
@@ -101,7 +122,13 @@ const NotificationController = () => {
     return () => {
       window.removeEventListener('chatteraiNotificationTap', handleNativeTap);
     };
-  }, [isAuthenticated, user?._id, navigate]);
+  }, [isAuthenticated, token, user?._id, navigate]);
+
+  // Keep native background service informed whether WebView Socket.IO is actively connected
+  useEffect(() => {
+    if (!isNativeNotificationsSupported()) return;
+    setNativeUiSocketState(Boolean(isAuthenticated && isConnected)).catch(() => {});
+  }, [isAuthenticated, isConnected]);
 
   // Clear unread notifications when viewing the target DM chat route
   useEffect(() => {
@@ -191,7 +218,8 @@ const NotificationController = () => {
         showNativeDmNotification({
           dmRoomId: rid,
           senderUsername,
-          previewText
+          previewText,
+          dedupKey
         }).catch(() => {});
 
         if (isVisible && !viewingThisDm) {

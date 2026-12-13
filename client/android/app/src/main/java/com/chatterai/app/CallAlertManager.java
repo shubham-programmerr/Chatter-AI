@@ -1,0 +1,582 @@
+package com.chatterai.app;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.media.RingtoneManager;
+import android.media.ToneGenerator;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.provider.Settings;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Shared native Android alert coordinator for notifications, incoming ringtones, and outgoing ringback
+ * across both the live Capacitor WebView and the closed-app background service.
+ */
+public final class CallAlertManager {
+
+    public static final String BG_SERVICE_CHANNEL_ID = "chatterai_bg_service";
+    public static final String DM_CHANNEL_ID = "chatterai_dm_messages";
+    public static final String CALL_CHANNEL_ID = "chatterai_dm_calls";
+    public static final int BG_SERVICE_NOTIFICATION_ID = 99000;
+    public static final int CALL_NOTIFICATION_ID = 99001;
+    private static final int DM_NOTIFICATION_BASE = 20000;
+    private static final long DM_DEDUP_WINDOW_MS = 10000L;
+    private static final long ENDED_CALL_TTL_MS = 20000L;
+
+    private static final Object RING_LOCK = new Object();
+    private static final Object DEDUP_LOCK = new Object();
+    private static final Set<Integer> ACTIVE_DM_NOTIFICATION_IDS = new HashSet<>();
+    private static final Map<String, Long> RECENT_DM_KEYS = new HashMap<>();
+    private static final Map<String, Long> ENDED_CALL_IDS = new HashMap<>();
+    private static final Handler HANDLER = new Handler(Looper.getMainLooper());
+
+    private static MediaPlayer incomingRingPlayer = null;
+    private static boolean incomingFallbackToneActive = false;
+    private static ToneGenerator incomingFallbackToneGen = null;
+    private static ToneGenerator outgoingRingbackToneGen = null;
+    private static boolean outgoingRingbackActive = false;
+    private static String activeRingingCallId = "";
+    private static boolean incomingRingingNow = false;
+
+    private static final Runnable INCOMING_FALLBACK_RUNNABLE = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (RING_LOCK) {
+                if (!incomingFallbackToneActive) return;
+                if (incomingFallbackToneGen != null) {
+                    try {
+                        incomingFallbackToneGen.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 900);
+                    } catch (Exception ignored) {
+                        // Ignore tone error
+                    }
+                }
+                HANDLER.postDelayed(this, 2000L);
+            }
+        }
+    };
+
+    private static final Runnable OUTGOING_RINGBACK_RUNNABLE = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (RING_LOCK) {
+                if (!outgoingRingbackActive) return;
+                if (outgoingRingbackToneGen != null) {
+                    try {
+                        outgoingRingbackToneGen.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1100);
+                    } catch (Exception ignored) {
+                        // Ignore ringback tone error
+                    }
+                }
+                HANDLER.postDelayed(this, 3000L);
+            }
+        }
+    };
+
+    private CallAlertManager() {}
+
+    public static boolean isPostNotificationsGranted(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true;
+        return (
+            ActivityCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        );
+    }
+
+    public static void ensureChannels(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        if (nm.getNotificationChannel(BG_SERVICE_CHANNEL_ID) == null) {
+            NotificationChannel bgChannel = new NotificationChannel(
+                BG_SERVICE_CHANNEL_ID,
+                "Background Call & DM Connection",
+                NotificationManager.IMPORTANCE_MIN
+            );
+            bgChannel.setDescription("Keeps ChatterAI ready for incoming calls and DM notifications when closed");
+            bgChannel.setSound(null, null);
+            bgChannel.enableVibration(false);
+            bgChannel.setShowBadge(false);
+            nm.createNotificationChannel(bgChannel);
+        }
+
+        if (nm.getNotificationChannel(DM_CHANNEL_ID) == null) {
+            NotificationChannel dmChannel = new NotificationChannel(
+                DM_CHANNEL_ID,
+                "Direct Messages",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            dmChannel.setDescription("Alerts when friends message you in Direct Messages");
+            dmChannel.enableLights(true);
+            dmChannel.setLightColor(Color.parseColor("#4F46E5"));
+            dmChannel.enableVibration(true);
+            dmChannel.setVibrationPattern(new long[] { 0L, 180L, 90L, 180L });
+            dmChannel.setShowBadge(true);
+            Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            if (soundUri != null) {
+                dmChannel.setSound(
+                    soundUri,
+                    new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                );
+            }
+            nm.createNotificationChannel(dmChannel);
+        }
+
+        if (nm.getNotificationChannel(CALL_CHANNEL_ID) == null) {
+            NotificationChannel callChannel = new NotificationChannel(
+                CALL_CHANNEL_ID,
+                "Incoming Voice Calls",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            callChannel.setDescription("Incoming DM voice call alerts");
+            callChannel.enableLights(true);
+            callChannel.setLightColor(Color.parseColor("#10B981"));
+            callChannel.setSound(null, null);
+            callChannel.enableVibration(false);
+            callChannel.setShowBadge(false);
+            nm.createNotificationChannel(callChannel);
+        }
+    }
+
+    public static Notification buildBackgroundServiceNotification(Context ctx) {
+        ensureChannels(ctx);
+        Intent launchIntent = new Intent(ctx, MainActivity.class);
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent tapIntent = PendingIntent.getActivity(ctx, BG_SERVICE_NOTIFICATION_ID, launchIntent, flags);
+
+        return new NotificationCompat.Builder(ctx, BG_SERVICE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_chatterai)
+            .setColor(Color.parseColor("#4F46E5"))
+            .setContentTitle("ChatterAI")
+            .setContentText("Ready for calls & messages")
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(tapIntent)
+            .build();
+    }
+
+    private static int getDmNotificationId(String dmRoomId) {
+        if (dmRoomId == null || dmRoomId.isEmpty()) return DM_NOTIFICATION_BASE;
+        return DM_NOTIFICATION_BASE + Math.abs(dmRoomId.hashCode() % 10000);
+    }
+
+    private static PendingIntent createOpenDmPendingIntent(Context ctx, String dmRoomId, String actionName, int requestCode) {
+        Intent launchIntent = new Intent(ctx, MainActivity.class);
+        launchIntent.setAction(actionName);
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (dmRoomId != null && !dmRoomId.trim().isEmpty()) {
+            launchIntent.putExtra(MainActivity.EXTRA_DM_ROOM_ID, dmRoomId.trim());
+        }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(ctx, requestCode, launchIntent, flags);
+    }
+
+    private static boolean shouldDispatchDmDedup(String dedupKey) {
+        if (dedupKey == null || dedupKey.trim().isEmpty()) return true;
+        long now = System.currentTimeMillis();
+        synchronized (DEDUP_LOCK) {
+            Iterator<Map.Entry<String, Long>> it = RECENT_DM_KEYS.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, Long> entry = it.next();
+                if (now - entry.getValue() > DM_DEDUP_WINDOW_MS) {
+                    it.remove();
+                }
+            }
+            Long prevTs = RECENT_DM_KEYS.get(dedupKey);
+            if (prevTs != null && now - prevTs <= DM_DEDUP_WINDOW_MS) {
+                return false;
+            }
+            RECENT_DM_KEYS.put(dedupKey, now);
+            return true;
+        }
+    }
+
+    public static boolean showDmNotification(
+        Context ctx,
+        String dmRoomId,
+        String senderUsername,
+        String previewText,
+        String dedupKey
+    ) {
+        if (ctx == null) return false;
+        ensureChannels(ctx);
+        if (!isPostNotificationsGranted(ctx)) return false;
+        if (!shouldDispatchDmDedup(dedupKey)) return false;
+
+        String safeRoom = dmRoomId != null ? dmRoomId.trim() : "";
+        String safeSender = senderUsername != null && !senderUsername.trim().isEmpty()
+            ? senderUsername.trim()
+            : "Direct Message";
+        String cleanTitle = safeSender.startsWith("@") ? safeSender : "@" + safeSender;
+        String safePreview = previewText != null && !previewText.trim().isEmpty() ? previewText : "Sent a message";
+
+        int notifId = getDmNotificationId(safeRoom);
+        synchronized (ACTIVE_DM_NOTIFICATION_IDS) {
+            ACTIVE_DM_NOTIFICATION_IDS.add(notifId);
+        }
+
+        PendingIntent tapIntent = createOpenDmPendingIntent(
+            ctx,
+            safeRoom,
+            "com.chatterai.app.OPEN_DM_" + notifId,
+            notifId
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, DM_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_chatterai)
+            .setColor(Color.parseColor("#4F46E5"))
+            .setContentTitle(cleanTitle)
+            .setContentText(safePreview)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(safePreview))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setContentIntent(tapIntent);
+
+        try {
+            NotificationManagerCompat.from(ctx).notify(notifId, builder.build());
+            return true;
+        } catch (SecurityException ignored) {
+            return false;
+        }
+    }
+
+    public static void clearDmNotifications(Context ctx, String dmRoomId) {
+        if (ctx == null) return;
+        NotificationManagerCompat nm = NotificationManagerCompat.from(ctx);
+        if (dmRoomId != null && !dmRoomId.trim().isEmpty()) {
+            int notifId = getDmNotificationId(dmRoomId.trim());
+            nm.cancel(notifId);
+            synchronized (ACTIVE_DM_NOTIFICATION_IDS) {
+                ACTIVE_DM_NOTIFICATION_IDS.remove(notifId);
+            }
+        } else {
+            synchronized (ACTIVE_DM_NOTIFICATION_IDS) {
+                for (Integer id : ACTIVE_DM_NOTIFICATION_IDS) {
+                    if (id != null) nm.cancel(id);
+                }
+                ACTIVE_DM_NOTIFICATION_IDS.clear();
+            }
+        }
+    }
+
+    private static Vibrator getVibrator(Context ctx) {
+        if (ctx == null) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            return vm != null ? vm.getDefaultVibrator() : null;
+        }
+        return (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    private static void startRingVibration(Context ctx) {
+        Vibrator vibrator = getVibrator(ctx);
+        if (vibrator == null || !vibrator.hasVibrator()) return;
+        long[] pattern = new long[] { 0L, 600L, 450L, 600L, 1100L };
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+            } else {
+                vibrator.vibrate(pattern, 0);
+            }
+        } catch (Exception ignored) {
+            // Ignore restricted vibration error
+        }
+    }
+
+    private static void stopRingVibration(Context ctx) {
+        Vibrator vibrator = getVibrator(ctx);
+        if (vibrator == null) return;
+        try {
+            vibrator.cancel();
+        } catch (Exception ignored) {
+            // Ignore vibrator cancel failure
+        }
+    }
+
+    private static void pruneEndedCallsLocked(long now) {
+        Iterator<Map.Entry<String, Long>> it = ENDED_CALL_IDS.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Long> entry = it.next();
+            if (now - entry.getValue() > ENDED_CALL_TTL_MS) {
+                it.remove();
+            }
+        }
+    }
+
+    private static void stopRingAudioLocked(Context ctx) {
+        incomingFallbackToneActive = false;
+        incomingRingingNow = false;
+        HANDLER.removeCallbacks(INCOMING_FALLBACK_RUNNABLE);
+
+        if (incomingRingPlayer != null) {
+            try {
+                if (incomingRingPlayer.isPlaying()) {
+                    incomingRingPlayer.stop();
+                }
+            } catch (Exception ignored) {
+                // Ignore stop failure
+            }
+            try {
+                incomingRingPlayer.release();
+            } catch (Exception ignored) {
+                // Ignore release failure
+            }
+            incomingRingPlayer = null;
+        }
+
+        if (incomingFallbackToneGen != null) {
+            try {
+                incomingFallbackToneGen.stopTone();
+            } catch (Exception ignored) {
+                // Ignore stop error
+            }
+            try {
+                incomingFallbackToneGen.release();
+            } catch (Exception ignored) {
+                // Ignore release error
+            }
+            incomingFallbackToneGen = null;
+        }
+
+        stopRingVibration(ctx);
+    }
+
+    public static void showIncomingCallAlert(
+        Context ctx,
+        String callId,
+        String callerUsername,
+        String dmRoomId,
+        boolean soundEnabled,
+        boolean vibrateEnabled,
+        boolean showCallNotification
+    ) {
+        if (ctx == null) return;
+        ensureChannels(ctx);
+
+        String safeCallId = callId != null ? callId.trim() : "";
+        String safeRoomId = dmRoomId != null ? dmRoomId.trim() : "";
+        String safeCaller = callerUsername != null && !callerUsername.trim().isEmpty()
+            ? callerUsername.trim()
+            : "Friend";
+        String cleanCaller = safeCaller.startsWith("@") ? safeCaller : "@" + safeCaller;
+
+        synchronized (RING_LOCK) {
+            long now = System.currentTimeMillis();
+            pruneEndedCallsLocked(now);
+            if (!safeCallId.isEmpty() && ENDED_CALL_IDS.containsKey(safeCallId)) {
+                return;
+            }
+            if (!safeCallId.isEmpty() && safeCallId.equals(activeRingingCallId) && incomingRingingNow) {
+                return;
+            }
+            stopRingAudioLocked(ctx);
+            activeRingingCallId = safeCallId;
+            incomingRingingNow = true;
+        }
+
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        int ringerMode = am != null ? am.getRingerMode() : AudioManager.RINGER_MODE_NORMAL;
+
+        if (soundEnabled && ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+            boolean mediaStarted = false;
+            try {
+                Uri ringUri = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE);
+                if (ringUri == null) {
+                    ringUri = Settings.System.DEFAULT_RINGTONE_URI;
+                }
+                if (ringUri == null) {
+                    ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                }
+                if (ringUri != null) {
+                    MediaPlayer mp = new MediaPlayer();
+                    mp.setAudioAttributes(
+                        new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    );
+                    mp.setDataSource(ctx, ringUri);
+                    mp.setLooping(true);
+                    mp.prepare();
+                    mp.start();
+                    synchronized (RING_LOCK) {
+                        if (incomingRingingNow && safeCallId.equals(activeRingingCallId)) {
+                            incomingRingPlayer = mp;
+                        } else {
+                            mp.stop();
+                            mp.release();
+                        }
+                    }
+                    mediaStarted = true;
+                }
+            } catch (Exception ignored) {
+                mediaStarted = false;
+            }
+
+            if (!mediaStarted) {
+                try {
+                    synchronized (RING_LOCK) {
+                        if (incomingRingingNow && safeCallId.equals(activeRingingCallId)) {
+                            incomingFallbackToneGen = new ToneGenerator(AudioManager.STREAM_RING, 80);
+                            incomingFallbackToneActive = true;
+                            HANDLER.post(INCOMING_FALLBACK_RUNNABLE);
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Ignore fallback ring tone failure
+                }
+            }
+        }
+
+        if (vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT) {
+            startRingVibration(ctx);
+        }
+
+        if (showCallNotification && isPostNotificationsGranted(ctx)) {
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                piFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+
+            Intent openIntent = new Intent(ctx, MainActivity.class);
+            openIntent.setAction("com.chatterai.app.OPEN_CALL");
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+            openIntent.putExtra(MainActivity.EXTRA_DM_ROOM_ID, safeRoomId);
+            openIntent.putExtra(MainActivity.EXTRA_CALL_ID, safeCallId);
+            openIntent.putExtra(MainActivity.EXTRA_CALL_ACTION, "open");
+            openIntent.putExtra(MainActivity.EXTRA_CALLER_USERNAME, safeCaller);
+            PendingIntent openPending = PendingIntent.getActivity(ctx, CALL_NOTIFICATION_ID, openIntent, piFlags);
+
+            Intent acceptIntent = new Intent(ctx, MainActivity.class);
+            acceptIntent.setAction("com.chatterai.app.ACCEPT_CALL");
+            acceptIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+            acceptIntent.putExtra(MainActivity.EXTRA_DM_ROOM_ID, safeRoomId);
+            acceptIntent.putExtra(MainActivity.EXTRA_CALL_ID, safeCallId);
+            acceptIntent.putExtra(MainActivity.EXTRA_CALL_ACTION, "accept");
+            acceptIntent.putExtra(MainActivity.EXTRA_CALLER_USERNAME, safeCaller);
+            PendingIntent acceptPending = PendingIntent.getActivity(ctx, CALL_NOTIFICATION_ID + 1, acceptIntent, piFlags);
+
+            Intent declineIntent = new Intent(ctx, CallActionReceiver.class);
+            declineIntent.setAction(CallActionReceiver.ACTION_DECLINE_CALL);
+            declineIntent.putExtra(MainActivity.EXTRA_CALL_ID, safeCallId);
+            PendingIntent declinePending = PendingIntent.getBroadcast(ctx, CALL_NOTIFICATION_ID + 2, declineIntent, piFlags);
+
+            NotificationCompat.Builder callNotif = new NotificationCompat.Builder(ctx, CALL_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_chatterai)
+                .setColor(Color.parseColor("#10B981"))
+                .setContentTitle("Incoming voice call")
+                .setContentText(cleanCaller + " is calling...")
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setOngoing(true)
+                .setAutoCancel(true)
+                .setSound(null)
+                .setContentIntent(openPending)
+                .setFullScreenIntent(openPending, true)
+                .addAction(0, "Decline", declinePending)
+                .addAction(0, "Accept", acceptPending);
+
+            try {
+                NotificationManagerCompat.from(ctx).notify(CALL_NOTIFICATION_ID, callNotif.build());
+            } catch (SecurityException ignored) {
+                // Ignore if notification permission revoked mid-session
+            }
+        }
+    }
+
+    public static void stopIncomingCallAlert(Context ctx, String callIdOrEmpty) {
+        String safeCallId = callIdOrEmpty != null ? callIdOrEmpty.trim() : "";
+        synchronized (RING_LOCK) {
+            if (!safeCallId.isEmpty()) {
+                long now = System.currentTimeMillis();
+                pruneEndedCallsLocked(now);
+                ENDED_CALL_IDS.put(safeCallId, now);
+            }
+            activeRingingCallId = "";
+            stopRingAudioLocked(ctx);
+        }
+
+        if (ctx != null) {
+            try {
+                NotificationManagerCompat.from(ctx).cancel(CALL_NOTIFICATION_ID);
+            } catch (Exception ignored) {
+                // Ignore cancel failure
+            }
+        }
+    }
+
+    public static boolean startOutgoingRingback(boolean soundEnabled) {
+        stopOutgoingRingback();
+        if (!soundEnabled) return true;
+        try {
+            synchronized (RING_LOCK) {
+                outgoingRingbackToneGen = new ToneGenerator(AudioManager.STREAM_VOICE_CALL, 65);
+                outgoingRingbackActive = true;
+            }
+            HANDLER.post(OUTGOING_RINGBACK_RUNNABLE);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static void stopOutgoingRingback() {
+        synchronized (RING_LOCK) {
+            outgoingRingbackActive = false;
+            HANDLER.removeCallbacks(OUTGOING_RINGBACK_RUNNABLE);
+            if (outgoingRingbackToneGen != null) {
+                try {
+                    outgoingRingbackToneGen.stopTone();
+                } catch (Exception ignored) {
+                    // Ignore stop error
+                }
+                try {
+                    outgoingRingbackToneGen.release();
+                } catch (Exception ignored) {
+                    // Ignore release error
+                }
+                outgoingRingbackToneGen = null;
+            }
+        }
+    }
+}
