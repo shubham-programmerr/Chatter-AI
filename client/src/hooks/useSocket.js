@@ -262,6 +262,7 @@ const useSocket = (explicitToken) => {
   const onFriendshipUpdated = useCallback((callback) => subscribeSocketEvent('friendshipUpdated', callback), [subscribeSocketEvent]);
   const onDmFriendshipStatusChanged = useCallback((callback) => subscribeSocketEvent('dmFriendshipStatusChanged', callback), [subscribeSocketEvent]);
   const onDmActivityUpdated = useCallback((callback) => subscribeSocketEvent('dmActivityUpdated', callback), [subscribeSocketEvent]);
+  const onDmNotificationPrefsUpdated = useCallback((callback) => subscribeSocketEvent('dmNotificationPrefsUpdated', callback), [subscribeSocketEvent]);
   const onRoomInviteReceived = useCallback((callback) => subscribeSocketEvent('roomInviteReceived', callback), [subscribeSocketEvent]);
   const onRoomInviteUpdated = useCallback((callback) => subscribeSocketEvent('roomInviteUpdated', callback), [subscribeSocketEvent]);
   const onRoomMemberCountUpdated = useCallback((callback) => subscribeSocketEvent('roomMemberCountUpdated', callback), [subscribeSocketEvent]);
@@ -297,6 +298,7 @@ const useSocket = (explicitToken) => {
     onFriendshipUpdated,
     onDmFriendshipStatusChanged,
     onDmActivityUpdated,
+    onDmNotificationPrefsUpdated,
     onRoomInviteReceived,
     onRoomInviteUpdated
   };

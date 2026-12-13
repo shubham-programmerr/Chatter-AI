@@ -14,6 +14,14 @@ import {
   setNativeSpeakerOn,
   resetNativeCallAudio
 } from '../utils/nativeCallAudio';
+import { getDmPrefsForRoom, setDmPrefsForRoom } from '../utils/dmNotificationPrefs';
+import {
+  isNativeNotificationsSupported,
+  startNativeIncomingCallRingtone,
+  stopNativeIncomingCallRingtone,
+  startNativeOutgoingRingback,
+  stopNativeOutgoingRingback
+} from '../utils/nativeNotifications';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(
   'localhost',
@@ -150,6 +158,7 @@ export const CallProvider = ({ children }) => {
   const [callNotice, setCallNotice] = useState('');
 
   const callStateRef = useRef(IDLE_CALL_STATE);
+  const userIdRef = useRef(user?._id || '');
   const isSpeakerOnRef = useRef(getDefaultSpeakerOn());
   const hasExplicitAudioChoiceRef = useRef(false);
   const nativeRouteTimersRef = useRef([]);
@@ -169,6 +178,7 @@ export const CallProvider = ({ children }) => {
 
   socketRef.current = socket;
   tokenRef.current = token;
+  userIdRef.current = user?._id || '';
 
   const updateCallState = useCallback((nextState) => {
     const resolved = typeof nextState === 'function' ? nextState(callStateRef.current) : nextState;
@@ -202,6 +212,10 @@ export const CallProvider = ({ children }) => {
         // Ignore tone stop error
       }
       stopToneRef.current = null;
+    }
+    if (isNativeNotificationsSupported()) {
+      stopNativeIncomingCallRingtone().catch(() => {});
+      stopNativeOutgoingRingback().catch(() => {});
     }
   }, []);
 
@@ -672,7 +686,20 @@ export const CallProvider = ({ children }) => {
             localStreamRef.current = micStream;
             setIsMuted(false);
             setPeerMuted(false);
-            startNativeCallAudio(isSpeakerOnRef.current).catch(() => {});
+            const dmPrefs = getDmPrefsForRoom(user?._id, ack.call.dmRoomId || dmRoomId);
+            const shouldRingOutgoing = dmPrefs.callRinging !== false;
+            startNativeCallAudio(isSpeakerOnRef.current)
+              .catch(() => {})
+              .finally(() => {
+                if (
+                  callStateRef.current.callId === ack.call.callId &&
+                  callStateRef.current.status === 'outgoing' &&
+                  shouldRingOutgoing &&
+                  isNativeNotificationsSupported()
+                ) {
+                  startNativeOutgoingRingback({ soundEnabled: true }).catch(() => {});
+                }
+              });
             updateCallState({
               status: 'outgoing',
               direction: 'outgoing',
@@ -681,7 +708,15 @@ export const CallProvider = ({ children }) => {
               peer: ack.call.peer || peer
             });
             stopActiveTone();
-            stopToneRef.current = startOutgoingRingback();
+            if (!shouldRingOutgoing) {
+              stopToneRef.current = () => {};
+            } else if (isNativeNotificationsSupported()) {
+              stopToneRef.current = () => {
+                stopNativeOutgoingRingback().catch(() => {});
+              };
+            } else {
+              stopToneRef.current = startOutgoingRingback();
+            }
             resolve({ ok: true, call: ack.call });
           }
         );
@@ -857,6 +892,26 @@ export const CallProvider = ({ children }) => {
         return;
       }
 
+      const activeUserId = userIdRef.current;
+      if (payload.dmRoomId && typeof payload.callRinging === 'boolean' && activeUserId) {
+        const current = getDmPrefsForRoom(activeUserId, payload.dmRoomId);
+        setDmPrefsForRoom(activeUserId, payload.dmRoomId, {
+          ...current,
+          ...(typeof payload.mutedNotifications === 'boolean'
+            ? { mutedNotifications: payload.mutedNotifications }
+            : {}),
+          callRinging: payload.callRinging
+        });
+      }
+
+      const localPrefs = payload.dmRoomId ? getDmPrefsForRoom(activeUserId, payload.dmRoomId) : null;
+      const shouldRingIncoming =
+        typeof payload.callRinging === 'boolean'
+          ? payload.callRinging
+          : localPrefs
+            ? localPrefs.callRinging !== false
+            : true;
+
       stopActiveTone();
       setIsMuted(false);
       setPeerMuted(false);
@@ -867,7 +922,62 @@ export const CallProvider = ({ children }) => {
         dmRoomId: payload.dmRoomId || '',
         peer: payload.caller
       });
-      stopToneRef.current = startIncomingRingtone();
+
+      if (isNativeNotificationsSupported()) {
+        startNativeIncomingCallRingtone({
+          callId: payload.callId,
+          callerUsername: payload.caller.username || 'Friend',
+          dmRoomId: payload.dmRoomId || '',
+          soundEnabled: shouldRingIncoming,
+          vibrateEnabled: shouldRingIncoming,
+          showCallNotification: true
+        }).catch(() => {});
+        stopToneRef.current = () => {
+          stopNativeIncomingCallRingtone().catch(() => {});
+        };
+      } else {
+        const stopRing = startIncomingRingtone({ silent: !shouldRingIncoming });
+        let browserCallNotif = null;
+        if (
+          shouldRingIncoming &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          window.Notification?.permission === 'granted' &&
+          typeof document !== 'undefined' &&
+          (document.visibilityState === 'hidden' || (typeof document.hasFocus === 'function' && !document.hasFocus()))
+        ) {
+          try {
+            browserCallNotif = new window.Notification(
+              `📞 Incoming call from @${payload.caller.username || 'Friend'}`,
+              {
+                body: 'Tap to answer in ChatterAI',
+                tag: `chatterai-call-${payload.callId}`,
+                requireInteraction: true
+              }
+            );
+            browserCallNotif.onclick = () => {
+              try {
+                window.focus();
+              } catch {
+                // Ignore focus restriction
+              }
+              browserCallNotif.close();
+            };
+          } catch {
+            // Ignore browser Notification constructor errors
+          }
+        }
+        stopToneRef.current = () => {
+          stopRing();
+          if (browserCallNotif) {
+            try {
+              browserCallNotif.close();
+            } catch {
+              // Ignore close error
+            }
+          }
+        };
+      }
     };
 
     const onAccepted = async (payload) => {

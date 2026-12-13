@@ -8,7 +8,7 @@ const socketHandler = (io) => {
   const { filterContent, handleProfanityViolation } = require('../utils/contentFilter');
   const { sendAutoWelcome, maybeAutoReact } = require('../utils/botActions');
   const { checkRoomAccess, formatRemainingKickDuration } = require('../utils/roomAccess');
-  const { evaluateDmRoomPermission, getDmPeerId } = require('../utils/friendship');
+  const { evaluateDmRoomPermission, getDmPeerId, getDmNotificationPrefsForUser } = require('../utils/friendship');
   const { sanitizeProfilePicture, sanitizeUserAvatarFields } = require('../utils/avatarFilter');
   const { isBotTriggerMessage } = require('../utils/botTrigger');
   const { formatPopulatedSeenBy } = require('../utils/seenReceipts');
@@ -489,7 +489,7 @@ const socketHandler = (io) => {
 
         // Fetch room access (+autoReact flag), cached sender summary, cached IP ban check, and validated reply target in parallel
         const [roomAccessCheck, sender, activeBan, replySnapshot] = await Promise.all([
-          Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants owner users invitedUsers kickedUsers botConfig.autoReact').lean(),
+          Room.findById(roomId).select('isPrivate isPersonal isDM dmParticipants dmNotificationPrefs owner users invitedUsers kickedUsers botConfig.autoReact').lean(),
           getSocketUserSummary(socket, userId),
           isIPBannedFast(clientIP),
           replyToId ? resolveValidatedReplySnapshot(roomId, replyToId) : Promise.resolve(null)
@@ -583,15 +583,25 @@ const socketHandler = (io) => {
         if (roomAccessCheck.isDM && !sender?.isAdmin && !socket.data?.stealthAdmin) {
           const peerId = getDmPeerId(roomAccessCheck, userId);
           if (peerId) {
-            io.to(`user:${peerId}`).to(`user:${userId}`).emit('dmActivityUpdated', {
+            const recipientPrefs = getDmNotificationPrefsForUser(roomAccessCheck, peerId);
+            const activityBase = {
               roomId: roomId.toString(),
               senderId: userId.toString(),
               senderUsername,
+              senderProfilePicture: sanitizeProfilePicture(sender?.profilePicture),
               content: message.content || '',
               fileUrl: imageCheck.url || '',
               audioUrl: audioCheck.url || '',
               createdAt: message.createdAt
+            };
+            io.to(`user:${peerId}`).emit('dmActivityUpdated', {
+              ...activityBase,
+              recipientMutedNotifications: recipientPrefs.mutedNotifications,
+              recipientCallRinging: recipientPrefs.callRinging
             });
+            if (peerId !== userId.toString()) {
+              io.to(`user:${userId}`).emit('dmActivityUpdated', activityBase);
+            }
           }
         }
         if (!sender?.isAdmin && !socket.data?.stealthAdmin) {

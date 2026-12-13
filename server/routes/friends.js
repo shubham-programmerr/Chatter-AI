@@ -24,6 +24,7 @@ const {
   areUsersFriends,
   verifySharedRoomEligibility,
   findOrCreateDmRoom,
+  getDmNotificationPrefsForUser,
   formatDmUserSummary,
   emitFriendshipUpdate
 } = require('../utils/friendship');
@@ -96,7 +97,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
         isDM: true,
         dmParticipants: req.userId
       })
-        .select('dmKey dmParticipants updatedAt createdAt')
+        .select('dmKey dmParticipants dmNotificationPrefs updatedAt createdAt')
         .sort({ updatedAt: -1 })
         .lean(),
       io ? getOnlineUserIdSet(io) : Promise.resolve(null)
@@ -229,6 +230,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
           sharedRoom: rel.sharedRoom ? { _id: rel.sharedRoom._id.toString(), name: rel.sharedRoom.name } : null,
           dmRoomId: existingDmId,
           unreadCount: existingDmId ? unreadCountByRoomId.get(existingDmId) || 0 : 0,
+          notificationPrefs: existingDm ? getDmNotificationPrefsForUser(existingDm, uid) : undefined,
           lastMessage
         });
       } else if (rel.status === 'pending') {
@@ -269,6 +271,7 @@ router.get('/overview', authMiddleware, async (req, res) => {
         areFriends,
         isReadOnly: !areFriends,
         unreadCount: unreadCountByRoomId.get(rid) || 0,
+        notificationPrefs: getDmNotificationPrefsForUser(dmRoom, uid),
         lastMessage,
         updatedAt: lastMessage?.createdAt || dmRoom.updatedAt || dmRoom.createdAt
       });
@@ -627,6 +630,81 @@ router.post('/dm/:friendUserId', authMiddleware, async (req, res) => {
   }
 });
 
+// Update viewer's per-DM notification and call-ringing preferences
+router.patch('/dm/:roomId/notifications', authMiddleware, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.roomId)) {
+      return res.status(400).json({ error: 'Invalid DM room ID' });
+    }
+
+    const room = await Room.findById(req.params.roomId);
+    if (!room || !room.isDM) {
+      return res.status(404).json({ error: 'DM conversation not found' });
+    }
+
+    const uid = req.userId.toString();
+    const isParticipant = Array.isArray(room.dmParticipants) &&
+      room.dmParticipants.some((p) => (p?._id || p)?.toString?.() === uid);
+    if (!isParticipant) {
+      return res.status(403).json({ error: 'Only DM participants can update DM notification settings' });
+    }
+
+    const existing = getDmNotificationPrefsForUser(room, uid);
+    const hasMutedFlag = typeof req.body?.mutedNotifications === 'boolean';
+    const hasMsgFlag = typeof req.body?.messageNotifications === 'boolean';
+    const hasCallRingFlag = typeof req.body?.callRinging === 'boolean';
+
+    if (!hasMutedFlag && !hasMsgFlag && !hasCallRingFlag) {
+      return res.status(400).json({ error: 'Specify mutedNotifications/messageNotifications or callRinging' });
+    }
+
+    const nextMuted = hasMutedFlag
+      ? Boolean(req.body.mutedNotifications)
+      : hasMsgFlag
+        ? !req.body.messageNotifications
+        : existing.mutedNotifications;
+    const nextCallRinging = hasCallRingFlag ? Boolean(req.body.callRinging) : existing.callRinging;
+
+    const currentList = Array.isArray(room.dmNotificationPrefs) ? room.dmNotificationPrefs : [];
+    const entryIndex = currentList.findIndex((p) => (p?.user?._id || p?.user)?.toString?.() === uid);
+    const updatedEntry = {
+      user: req.userId,
+      mutedNotifications: nextMuted,
+      callRinging: nextCallRinging,
+      updatedAt: new Date()
+    };
+
+    if (entryIndex >= 0) {
+      currentList[entryIndex] = updatedEntry;
+    } else {
+      currentList.push(updatedEntry);
+    }
+    room.dmNotificationPrefs = currentList;
+
+    if (typeof room.save === 'function') {
+      await room.save();
+    } else if (typeof Room.updateOne === 'function') {
+      await Room.updateOne({ _id: room._id }, { $set: { dmNotificationPrefs: currentList } });
+    }
+
+    const normalized = getDmNotificationPrefsForUser(room, uid);
+    const payload = {
+      roomId: room._id.toString(),
+      ...normalized
+    };
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`user:${uid}`).emit('dmNotificationPrefsUpdated', payload);
+    }
+
+    res.json(payload);
+  } catch (error) {
+    console.error('❌ Update DM notification settings error:', error);
+    res.status(500).json({ error: 'Failed to update DM notification settings' });
+  }
+});
+
 // Shared check for whether userId can invite friends into target room
 const evaluateRoomInvitePermission = async ({ io, roomId, userId }) => {
   if (!mongoose.Types.ObjectId.isValid(roomId)) {
@@ -846,11 +924,24 @@ router.post('/room-invites', authMiddleware, async (req, res) => {
     };
 
     if (io) {
+      const friendPrefs = getDmNotificationPrefsForUser(dmRoom, friendId);
+      const senderAvatar = sanitizeProfilePicture(senderSummary?.profilePicture);
       io.to(dmRoomIdStr).emit('messageReceived', msgPayload);
-      io.to(`user:${friendId}`).to(`user:${req.userId}`).emit('dmActivityUpdated', {
+      io.to(`user:${friendId}`).emit('dmActivityUpdated', {
         roomId: dmRoomIdStr,
         senderId: req.userId.toString(),
         senderUsername: senderSummary?.username || 'User',
+        senderProfilePicture: senderAvatar,
+        content: `📩 Invited you to #${perm.room.name}`,
+        recipientMutedNotifications: friendPrefs.mutedNotifications,
+        recipientCallRinging: friendPrefs.callRinging,
+        createdAt: inviteMsg.createdAt
+      });
+      io.to(`user:${req.userId}`).emit('dmActivityUpdated', {
+        roomId: dmRoomIdStr,
+        senderId: req.userId.toString(),
+        senderUsername: senderSummary?.username || 'User',
+        senderProfilePicture: senderAvatar,
         content: `📩 Invited you to #${perm.room.name}`,
         createdAt: inviteMsg.createdAt
       });
@@ -862,7 +953,8 @@ router.post('/room-invites', authMiddleware, async (req, res) => {
         dmRoomId: dmRoomIdStr,
         senderId: req.userId.toString(),
         senderUsername: senderSummary?.username || 'User',
-        senderProfilePicture: sanitizeProfilePicture(senderSummary?.profilePicture),
+        senderProfilePicture: senderAvatar,
+        recipientMutedNotifications: friendPrefs.mutedNotifications,
         createdAt: inviteMsg.createdAt
       });
     }

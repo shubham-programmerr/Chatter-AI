@@ -350,6 +350,15 @@ const FriendsDmPanel = ({
                         <p className="font-bold text-gray-800 dark:text-slate-100 text-base md:text-lg truncate select-none">
                           @{peer.username || 'User'}
                         </p>
+                        {thread.notificationPrefs?.mutedNotifications && (
+                          <span
+                            className="text-xs text-gray-400 dark:text-slate-500 flex-shrink-0"
+                            title="Notifications off"
+                            aria-label="Notifications off"
+                          >
+                            🔕
+                          </span>
+                        )}
                         {thread.isReadOnly ? (
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300">
                             🔒 Read-only

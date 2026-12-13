@@ -5,6 +5,7 @@ import useSocket from '../hooks/useSocket';
 import axios from 'axios';
 import { getCustomBranding } from '../utils/customBranding';
 import { getCustomAvatarUrl } from '../utils/avatar';
+import { bulkSyncDmPrefsFromThreads, subscribeDmPrefsChanged } from '../utils/dmNotificationPrefs';
 import { UserAvatar } from '../components/Common/DemoPersonAvatar';
 import RoomPasswordModal from '../components/Common/RoomPasswordModal';
 import ThemeToggleButton from '../components/Common/ThemeToggleButton';
@@ -47,6 +48,7 @@ const Home = () => {
   const {
     onFriendshipUpdated,
     onDmActivityUpdated,
+    onDmNotificationPrefsUpdated,
     onRoomInviteReceived,
     onRoomMemberCountUpdated,
     onUserPresenceChanged,
@@ -142,6 +144,9 @@ const Home = () => {
         outgoingRequests: overview.outgoingRequests || [],
         dmThreads
       });
+      if (user?._id) {
+        bulkSyncDmPrefsFromThreads(user._id, dmThreads);
+      }
       const nextUnreadCounts = {};
       dmThreads.forEach((t) => {
         if (t?.roomId && typeof t.unreadCount === 'number' && t.unreadCount > 0) {
@@ -167,7 +172,7 @@ const Home = () => {
         }, 160);
       }
     },
-    [warmDmThread]
+    [warmDmThread, user?._id]
   );
 
   const fetchFriendsOverview = useCallback(
@@ -339,6 +344,35 @@ const Home = () => {
         )
       );
     });
+    const offDmPrefs = onDmNotificationPrefsUpdated((payload) => {
+      if (!payload?.roomId) return;
+      const rid = String(payload.roomId);
+      setFriendsData((prev) => ({
+        ...prev,
+        dmThreads: prev.dmThreads.map((t) =>
+          String(t.roomId) === rid
+            ? {
+                ...t,
+                notificationPrefs: {
+                  messageNotifications: Boolean(payload.messageNotifications),
+                  mutedNotifications: Boolean(payload.mutedNotifications),
+                  callRinging: Boolean(payload.callRinging)
+                }
+              }
+            : t
+        )
+      }));
+    });
+    const offLocalPrefs = subscribeDmPrefsChanged((detail) => {
+      if (!detail?.roomId || !detail?.prefs) return;
+      const rid = String(detail.roomId);
+      setFriendsData((prev) => ({
+        ...prev,
+        dmThreads: prev.dmThreads.map((t) =>
+          String(t.roomId) === rid ? { ...t, notificationPrefs: detail.prefs } : t
+        )
+      }));
+    });
     return () => {
       offFriend?.();
       offDm?.();
@@ -347,6 +381,8 @@ const Home = () => {
       offPresence?.();
       offKick?.();
       offKickLifted?.();
+      offDmPrefs?.();
+      offLocalPrefs?.();
     };
   }, [
     token,
@@ -354,6 +390,7 @@ const Home = () => {
     user?.isAdmin,
     onFriendshipUpdated,
     onDmActivityUpdated,
+    onDmNotificationPrefsUpdated,
     onRoomInviteReceived,
     onRoomMemberCountUpdated,
     onUserPresenceChanged,

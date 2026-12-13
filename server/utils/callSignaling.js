@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const Room = require('../models/Room');
 const User = require('../models/User');
 const Message = require('../models/Message');
-const { evaluateDmRoomPermission, getDmPeerId } = require('./friendship');
+const { evaluateDmRoomPermission, getDmPeerId, getDmNotificationPrefsForUser } = require('./friendship');
 const { sanitizeProfilePicture } = require('./avatarFilter');
 const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 
@@ -175,17 +175,22 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
       };
 
       io.to(call.dmRoomId).emit('messageReceived', messagePayload);
-      io.to(`user:${call.recipientId}`)
-        .to(`user:${call.callerId}`)
-        .emit('dmActivityUpdated', {
-          roomId: call.dmRoomId,
-          senderId: call.callerId,
-          senderUsername: call.callerUsername || 'User',
-          content,
-          messageType: 'call',
-          callInfo,
-          createdAt: messagePayload.createdAt || now
-        });
+      const callActivityBase = {
+        roomId: call.dmRoomId,
+        senderId: call.callerId,
+        senderUsername: call.callerUsername || 'User',
+        senderProfilePicture: call.callerProfilePicture || '',
+        content,
+        messageType: 'call',
+        callInfo,
+        createdAt: messagePayload.createdAt || now
+      };
+      io.to(`user:${call.recipientId}`).emit('dmActivityUpdated', {
+        ...callActivityBase,
+        recipientMutedNotifications: Boolean(call.recipientMutedNotifications),
+        recipientCallRinging: call.recipientCallRinging !== undefined ? Boolean(call.recipientCallRinging) : true
+      });
+      io.to(`user:${call.callerId}`).emit('dmActivityUpdated', callActivityBase);
 
       return messagePayload;
     } catch (err) {
@@ -257,7 +262,7 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           return sendAck({ ok: false, error: 'You are already on an active call.' });
         }
 
-        const roomQuery = Room.findById(dmRoomId).select('isDM dmParticipants isPrivate isPersonal owner users invitedUsers');
+        const roomQuery = Room.findById(dmRoomId).select('isDM dmParticipants dmNotificationPrefs isPrivate isPersonal owner users invitedUsers');
         const roomCheck = typeof roomQuery?.lean === 'function' ? await roomQuery.lean() : await roomQuery;
 
         if (!roomCheck || !roomCheck.isDM) {
@@ -297,6 +302,7 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           });
         }
 
+        const recipientPrefs = getDmNotificationPrefsForUser(roomCheck, peerId);
         const callId = crypto.randomUUID ? crypto.randomUUID() : new mongoose.Types.ObjectId().toString();
         const callRecord = {
           callId,
@@ -311,6 +317,8 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           recipientUsername: recipientSummary.username,
           recipientProfilePicture: recipientSummary.profilePicture,
           recipientUniqueId: recipientSummary.uniqueId,
+          recipientMutedNotifications: recipientPrefs.mutedNotifications,
+          recipientCallRinging: recipientPrefs.callRinging,
           status: 'ringing',
           startedAt: Date.now(),
           connectedAt: null,
@@ -345,6 +353,8 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           callId,
           dmRoomId: ridStr,
           caller: callerSummary,
+          callRinging: recipientPrefs.callRinging,
+          mutedNotifications: recipientPrefs.mutedNotifications,
           createdAt: new Date().toISOString()
         });
 

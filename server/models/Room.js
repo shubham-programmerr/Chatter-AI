@@ -81,6 +81,25 @@ const roomSchema = new mongoose.Schema({
     type: String,
     default: undefined
   },
+  dmNotificationPrefs: [{
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true
+    },
+    mutedNotifications: {
+      type: Boolean,
+      default: false
+    },
+    callRinging: {
+      type: Boolean,
+      default: true
+    },
+    updatedAt: {
+      type: Date,
+      default: Date.now
+    }
+  }],
   owner: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'

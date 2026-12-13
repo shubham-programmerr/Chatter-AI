@@ -20,6 +20,16 @@ import { getCustomAvatarUrl, sanitizeAvatarUrl } from '../utils/avatar';
 import { isBotTriggerMessage } from '../utils/mentions';
 import { buildOptimisticReplySnapshot } from '../utils/replyPreview';
 import {
+  getDmPrefsForRoom,
+  setDmPrefsForRoom,
+  subscribeDmPrefsChanged,
+  normalizeDmPrefs
+} from '../utils/dmNotificationPrefs';
+import {
+  isNativeNotificationsSupported,
+  requestNativeNotificationPermission
+} from '../utils/nativeNotifications';
+import {
   getCachedChatState,
   setCachedChatState,
   clearCachedChatState,
@@ -75,7 +85,7 @@ const ChatRoom = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const viewport = useVisualViewport({ lockBodyScroll: true });
-  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onUserPresenceChanged, onRoomKicked, onRoomKickLifted, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, onRoomInviteReceived, onRoomInviteUpdated, isConnected } = useSocket();
+  const { joinRoom, sendMessage, leaveRoom, startTyping, stopTyping, reactToMessage, markMessagesSeen, onMessageReceived, onUserTyping, onUserStoppedTyping, onUserJoined, onUserLeft, onRoomUsersUpdated, onUserPresenceChanged, onRoomKicked, onRoomKickLifted, onMessageReactionUpdated, onMessagesSeen, onMessageDeleted, onMessageEdited, onRoomPinnedMessageUpdated, onFriendshipUpdated, onDmFriendshipStatusChanged, onDmNotificationPrefsUpdated, onRoomInviteReceived, onRoomInviteUpdated, isConnected } = useSocket();
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -95,11 +105,18 @@ const ChatRoom = () => {
     setReplyingTo(null);
     setEditingMessage(null);
     setShowInviteModal(false);
+    setShowDmMenu(false);
     setFriendError('');
     setBotError('');
     setKickGate(null);
     setKickConfirmTarget(null);
   }, [roomId]);
+  const [showDmMenu, setShowDmMenu] = useState(false);
+  const [savingDmPrefKey, setSavingDmPrefKey] = useState('');
+  const [dmNotificationPrefs, setDmNotificationPrefs] = useState(() =>
+    getDmPrefsForRoom(user?._id, roomId)
+  );
+  const dmMenuRef = useRef(null);
   const [botError, setBotError] = useState('');
   const [kickGate, setKickGate] = useState(null);
   const [kickConfirmTarget, setKickConfirmTarget] = useState(null);
@@ -161,6 +178,9 @@ const ChatRoom = () => {
   useEffect(() => {
     if (!previewProfile && !previewImage && !seenModalData && !emojiPickerMessage) return;
     const onKeyDown = (e) => {
+      if (showDmMenu) {
+        setShowDmMenu(false);
+      }
       if (e.key === 'Escape') {
         setPreviewProfile(null);
         closePreviewImage();
@@ -170,10 +190,30 @@ const ChatRoom = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewProfile, previewImage, seenModalData, emojiPickerMessage, closePreviewImage]);
+  }, [previewProfile, previewImage, seenModalData, emojiPickerMessage, showDmMenu, closePreviewImage]);
+
+  useEffect(() => {
+    if (!showDmMenu) return undefined;
+    const handleOutsideClick = (e) => {
+      if (dmMenuRef.current && !dmMenuRef.current.contains(e.target)) {
+        setShowDmMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('touchstart', handleOutsideClick);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('touchstart', handleOutsideClick);
+    };
+  }, [showDmMenu]);
 
   useEffect(() => {
     const handleNativeBack = (e) => {
+      if (showDmMenu) {
+        e.preventDefault();
+        setShowDmMenu(false);
+        return;
+      }
       if (previewImage) {
         e.preventDefault();
         closePreviewImage();
@@ -232,7 +272,8 @@ const ChatRoom = () => {
     privacyPasswordModal,
     showSettings,
     room?.isDM,
-    sidebarOpen
+    sidebarOpen,
+    showDmMenu
   ]);
 
   const fetchData = useCallback(async () => {
@@ -769,6 +810,25 @@ const ChatRoom = () => {
     }
   }, [room?._id, room?.isDM, fetchRoomFriendStatuses]);
 
+  // Sync per-DM notification & call ringing preferences cleanly across store, bootstrap, and socket updates
+  useEffect(() => {
+    if (!user?._id || !roomId) return undefined;
+    const fromRoom = room?.dmMeta?.notificationPrefs;
+    if (fromRoom) {
+      const normalized = setDmPrefsForRoom(user._id, roomId, fromRoom);
+      setDmNotificationPrefs(normalized);
+    } else {
+      setDmNotificationPrefs(getDmPrefsForRoom(user._id, roomId));
+    }
+
+    const offLocal = subscribeDmPrefsChanged((detail) => {
+      if (!detail?.roomId || String(detail.roomId) === String(roomId)) {
+        setDmNotificationPrefs(getDmPrefsForRoom(user._id, roomId));
+      }
+    });
+    return offLocal;
+  }, [user?._id, roomId, room?.dmMeta?.notificationPrefs]);
+
   useEffect(() => {
     if (!token || !roomId) return undefined;
     const offFriend = onFriendshipUpdated(() => {
@@ -777,6 +837,22 @@ const ChatRoom = () => {
       } else {
         fetchRoomFriendStatuses();
       }
+    });
+    const offDmPrefs = onDmNotificationPrefsUpdated((payload) => {
+      if (!payload?.roomId || String(payload.roomId) !== String(roomId)) return;
+      const normalized = setDmPrefsForRoom(user?._id, roomId, payload);
+      setDmNotificationPrefs(normalized);
+      setRoom((prev) =>
+        prev?.dmMeta
+          ? {
+              ...prev,
+              dmMeta: {
+                ...prev.dmMeta,
+                notificationPrefs: normalized
+              }
+            }
+          : prev
+      );
     });
     const offDmStatus = onDmFriendshipStatusChanged((payload) => {
       if (!payload?.roomId || payload.roomId !== roomId) return;
@@ -820,11 +896,12 @@ const ChatRoom = () => {
     });
     return () => {
       offFriend?.();
+      offDmPrefs?.();
       offDmStatus?.();
       offKicked?.();
       offKickLifted?.();
     };
-  }, [token, roomId, room?.isDM, room?.name, user?._id, user?.isAdmin, onFriendshipUpdated, onDmFriendshipStatusChanged, onRoomKicked, onRoomKickLifted, fetchRoomFriendStatuses, fetchData]);
+  }, [token, roomId, room?.isDM, room?.name, user?._id, user?.isAdmin, onFriendshipUpdated, onDmNotificationPrefsUpdated, onDmFriendshipStatusChanged, onRoomKicked, onRoomKickLifted, fetchRoomFriendStatuses, fetchData]);
 
   useEffect(() => {
     if (!room?.isDM) return undefined;
@@ -1260,6 +1337,93 @@ const ChatRoom = () => {
     const result = await startCall({ dmRoomId: roomId, peer: dmPeerUser });
     if (!result?.ok && result?.error) {
       setFriendError(result.error);
+    }
+  };
+
+  const handleToggleDmPref = async (field) => {
+    if (!isDmRoom || dmMeta?.isModeratorView || !roomId || !token || savingDmPrefKey) return;
+
+    const current = normalizeDmPrefs(dmNotificationPrefs);
+    const nextPrefs =
+      field === 'notifications'
+        ? normalizeDmPrefs({
+            ...current,
+            mutedNotifications: !current.mutedNotifications,
+            messageNotifications: current.mutedNotifications
+          })
+        : normalizeDmPrefs({
+            ...current,
+            callRinging: !current.callRinging
+          });
+
+    if (field === 'notifications' && !nextPrefs.mutedNotifications) {
+      if (isNativeNotificationsSupported()) {
+        requestNativeNotificationPermission().catch(() => {});
+      } else if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        window.Notification?.permission === 'default' &&
+        typeof window.Notification.requestPermission === 'function'
+      ) {
+        window.Notification.requestPermission().catch(() => {});
+      }
+    }
+
+    setSavingDmPrefKey(field);
+    setFriendError('');
+    setDmNotificationPrefs(nextPrefs);
+    setDmPrefsForRoom(user?._id, roomId, nextPrefs);
+    setRoom((prev) =>
+      prev?.dmMeta
+        ? {
+            ...prev,
+            dmMeta: {
+              ...prev.dmMeta,
+              notificationPrefs: nextPrefs
+            }
+          }
+        : prev
+    );
+
+    try {
+      const res = await axios.patch(
+        `${API_URL}/friends/dm/${roomId}/notifications`,
+        {
+          mutedNotifications: nextPrefs.mutedNotifications,
+          callRinging: nextPrefs.callRinging
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const saved = setDmPrefsForRoom(user?._id, roomId, res.data);
+      setDmNotificationPrefs(saved);
+      setRoom((prev) =>
+        prev?.dmMeta
+          ? {
+              ...prev,
+              dmMeta: {
+                ...prev.dmMeta,
+                notificationPrefs: saved
+              }
+            }
+          : prev
+      );
+    } catch (err) {
+      const reverted = setDmPrefsForRoom(user?._id, roomId, current);
+      setDmNotificationPrefs(reverted);
+      setRoom((prev) =>
+        prev?.dmMeta
+          ? {
+              ...prev,
+              dmMeta: {
+                ...prev.dmMeta,
+                notificationPrefs: reverted
+              }
+            }
+          : prev
+      );
+      setFriendError(err.response?.data?.error || 'Failed to update DM alert settings.');
+    } finally {
+      setSavingDmPrefKey('');
     }
   };
 
@@ -1820,6 +1984,15 @@ const ChatRoom = () => {
                           ? `@${dmMeta.participants[0].username} ↔ @${dmMeta.participants[1].username}`
                           : `@${dmPeerUser?.username || 'Direct Message'}`}
                       </h1>
+                      {!dmMeta?.isModeratorView && dmNotificationPrefs.mutedNotifications && (
+                        <span
+                          className="text-xs text-gray-400 dark:text-slate-400 flex-shrink-0"
+                          title="DM notifications off"
+                          aria-label="DM notifications off"
+                        >
+                          🔕
+                        </span>
+                      )}
                       {isDmReadOnly && (
                         <span className="text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full">
                           🔒 Read-only
@@ -1871,45 +2044,153 @@ const ChatRoom = () => {
 
             <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0">
               {isDmRoom && !dmMeta?.isModeratorView && (
-                isCallingThisPeer ? (
-                  <button
-                    type="button"
-                    onClick={() => endCall('ended')}
-                    className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-sm transition flex-shrink-0 animate-pulse"
-                    title="End active voice call"
-                    aria-label="End active voice call"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-white" aria-hidden="true" />
-                    <span>In call</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleStartDmVoiceCall}
-                    disabled={!canCallDmPeer || callState.status !== 'idle'}
-                    className={`flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full border transition flex-shrink-0 ${
-                      canCallDmPeer && callState.status === 'idle'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 shadow-sm active:scale-95 cursor-pointer'
-                        : 'bg-gray-100 dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-400 dark:text-slate-500 cursor-not-allowed opacity-60'
-                    }`}
-                    title={
-                      canCallDmPeer
-                        ? callState.status !== 'idle'
-                          ? 'Finish your active call first'
-                          : `Voice call @${dmPeerUser?.username || 'friend'}`
-                        : 'Voice calls are only enabled when you are friends'
-                    }
-                    aria-label={
-                      canCallDmPeer
-                        ? `Start voice call with ${dmPeerUser?.username || 'friend'}`
-                        : 'Voice call unavailable (friends only)'
-                    }
-                  >
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
-                    </svg>
-                  </button>
-                )
+                <>
+                  {isCallingThisPeer ? (
+                    <button
+                      type="button"
+                      onClick={() => endCall('ended')}
+                      className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-sm transition flex-shrink-0 animate-pulse"
+                      title="End active voice call"
+                      aria-label="End active voice call"
+                    >
+                      <span className="w-2 h-2 rounded-full bg-white" aria-hidden="true" />
+                      <span>In call</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleStartDmVoiceCall}
+                      disabled={!canCallDmPeer || callState.status !== 'idle'}
+                      className={`flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full border transition flex-shrink-0 ${
+                        canCallDmPeer && callState.status === 'idle'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 shadow-sm active:scale-95 cursor-pointer'
+                          : 'bg-gray-100 dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-400 dark:text-slate-500 cursor-not-allowed opacity-60'
+                      }`}
+                      title={
+                        canCallDmPeer
+                          ? callState.status !== 'idle'
+                            ? 'Finish your active call first'
+                            : `Voice call @${dmPeerUser?.username || 'friend'}`
+                          : 'Voice calls are only enabled when you are friends'
+                      }
+                      aria-label={
+                        canCallDmPeer
+                          ? `Start voice call with ${dmPeerUser?.username || 'friend'}`
+                          : 'Voice call unavailable (friends only)'
+                      }
+                    >
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+                      </svg>
+                    </button>
+                  )}
+
+                  <div className="relative flex-shrink-0" ref={dmMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setShowDmMenu((prev) => !prev)}
+                      aria-label="DM notifications and call options"
+                      aria-haspopup="menu"
+                      aria-expanded={showDmMenu}
+                      title="Notifications & call ringing"
+                      className={`relative flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full border transition active:scale-95 ${
+                        showDmMenu
+                          ? 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600 text-gray-900 dark:text-white'
+                          : 'bg-gray-50 dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 6.75a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 6.75a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 6.75a1.5 1.5 0 110-3 1.5 1.5 0 010 3z" />
+                      </svg>
+                      {(dmNotificationPrefs.mutedNotifications || !dmNotificationPrefs.callRinging) && (
+                        <span
+                          className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-900"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+
+                    {showDmMenu && (
+                      <div
+                        role="menu"
+                        aria-label="DM notification and call options"
+                        className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-2xl p-2 z-50 animate-fadeIn select-none"
+                      >
+                        <p className="px-2.5 pt-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-gray-400 dark:text-slate-500 border-b border-gray-100 dark:border-slate-800 mb-1.5">
+                          DM Alerts &amp; Calls
+                        </p>
+
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={!dmNotificationPrefs.mutedNotifications}
+                          disabled={savingDmPrefKey === 'notifications'}
+                          onClick={() => handleToggleDmPref('notifications')}
+                          className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2.5 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition text-left disabled:opacity-60"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-lg leading-none flex-shrink-0" aria-hidden="true">
+                              {dmNotificationPrefs.mutedNotifications ? '🔕' : '🔔'}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-gray-800 dark:text-slate-100 truncate">
+                                Notifications
+                              </p>
+                              <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
+                                {dmNotificationPrefs.mutedNotifications
+                                  ? 'Off — DM alerts muted'
+                                  : 'On — notify on new DM'}
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold flex-shrink-0 ${
+                              dmNotificationPrefs.mutedNotifications
+                                ? 'bg-gray-200 dark:bg-slate-700 text-gray-600 dark:text-slate-300'
+                                : 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {dmNotificationPrefs.mutedNotifications ? 'Off' : 'On'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={Boolean(dmNotificationPrefs.callRinging)}
+                          disabled={savingDmPrefKey === 'callRinging'}
+                          onClick={() => handleToggleDmPref('callRinging')}
+                          className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2.5 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition text-left disabled:opacity-60 mt-0.5"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-lg leading-none flex-shrink-0" aria-hidden="true">
+                              {dmNotificationPrefs.callRinging ? '📳' : '🔇'}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-gray-800 dark:text-slate-100 truncate">
+                                Call ringing
+                              </p>
+                              <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
+                                {dmNotificationPrefs.callRinging
+                                  ? 'On — ring on DM calls'
+                                  : 'Off — silent DM calls'}
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold flex-shrink-0 ${
+                              dmNotificationPrefs.callRinging
+                                ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-gray-200 dark:bg-slate-700 text-gray-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {dmNotificationPrefs.callRinging ? 'On' : 'Off'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
               {!isDmRoom && (
                 <ThemeToggleButton className="w-9 h-9 md:w-auto md:px-2.5 flex-shrink-0" />

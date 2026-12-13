@@ -7,6 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import CallOverlay from './components/Call/CallOverlay';
 import AndroidBackController from './components/Common/AndroidBackController';
 import AppStarterSplash from './components/Common/AppStarterSplash';
+import NotificationController from './components/Common/NotificationController';
 
 // Pages
 import Login from './components/Auth/Login';
@@ -70,6 +71,7 @@ function App() {
             <CallProvider>
               <AndroidBackController />
               <AppStarterSplash />
+              <NotificationController />
               <CallOverlay />
               <Routes>
               {/* Auth Routes */}

@@ -271,6 +271,24 @@ const formatDmUserSummary = async (io, userDoc, precomputedOnlineIds = null) => 
   };
 };
 
+const getDmNotificationPrefsForUser = (room, userId) => {
+  const uid = userId?.toString?.() || '';
+  const prefsList = Array.isArray(room?.dmNotificationPrefs) ? room.dmNotificationPrefs : [];
+  const entry = uid
+    ? prefsList.find((p) => {
+        const pid = (p?.user?._id || p?.user)?.toString?.() || '';
+        return pid && pid === uid;
+      })
+    : null;
+  const mutedNotifications = Boolean(entry?.mutedNotifications);
+  const callRinging = entry?.callRinging !== undefined ? Boolean(entry.callRinging) : true;
+  return {
+    messageNotifications: !mutedNotifications,
+    mutedNotifications,
+    callRinging
+  };
+};
+
 /**
  * Build frontend-friendly metadata (`dmMeta`) for DM room header & read-only gating.
  */
@@ -313,7 +331,8 @@ const buildDmMetaForViewer = async ({ io, room, viewerId, permission }) => {
     isReadOnly: Boolean(!permission?.canWrite),
     isModeratorView: Boolean(permission?.isAdmin && !permission?.isParticipant),
     peerUser,
-    participants: summaries
+    participants: summaries,
+    notificationPrefs: getDmNotificationPrefsForUser(room, viewerStr)
   };
 };
 
@@ -353,6 +372,7 @@ module.exports = {
   evaluateDmRoomPermission,
   findOrCreateDmRoom,
   buildDmMetaForViewer,
+  getDmNotificationPrefsForUser,
   formatDmUserSummary,
   emitFriendshipUpdate
 };

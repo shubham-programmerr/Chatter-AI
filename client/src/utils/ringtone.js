@@ -91,7 +91,10 @@ const playToneBurst = (ctx, { freqA, freqB, durationSec = 0.22, gainPeak = 0.08,
 /**
  * Start a pleasant synthesized incoming ringtone (safe fallback if browser awaits user gesture).
  */
-export const startIncomingRingtone = () => {
+export const startIncomingRingtone = ({ silent = false } = {}) => {
+  if (silent) {
+    return () => {};
+  }
   let stopped = false;
   let timer = null;
   const activeNodes = new Set();
@@ -122,7 +125,7 @@ export const startIncomingRingtone = () => {
     if (stopped) return;
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate([200, 120, 200]);
+        navigator.vibrate([260, 120, 260]);
       }
     } catch {
       // Ignore vibration restriction
@@ -139,14 +142,14 @@ export const startIncomingRingtone = () => {
     }
     if (stopped || ctx.state !== 'running') return;
 
-    const first = playToneBurst(ctx, { freqA: 523.25, freqB: 659.25, durationSec: 0.34, gainPeak: 0.09, delaySec: 0 });
-    const second = playToneBurst(ctx, { freqA: 587.33, freqB: 783.99, durationSec: 0.38, gainPeak: 0.09, delaySec: 0.42 });
+    const first = playToneBurst(ctx, { freqA: 523.25, freqB: 659.25, durationSec: 0.36, gainPeak: 0.16, delaySec: 0 });
+    const second = playToneBurst(ctx, { freqA: 587.33, freqB: 783.99, durationSec: 0.42, gainPeak: 0.16, delaySec: 0.42 });
     activeNodes.add(first);
     activeNodes.add(second);
     setTimeout(() => {
       activeNodes.delete(first);
       activeNodes.delete(second);
-    }, 1000);
+    }, 1050);
   };
 
   const resumeOnGesture = () => {
@@ -159,14 +162,17 @@ export const startIncomingRingtone = () => {
   }
 
   triggerCycle();
-  timer = setInterval(triggerCycle, 2200);
+  timer = setInterval(triggerCycle, 2100);
   return stop;
 };
 
 /**
  * Start a gentle outgoing ringback pulse until the peer answers or the call ends.
  */
-export const startOutgoingRingback = () => {
+export const startOutgoingRingback = ({ silent = false } = {}) => {
+  if (silent) {
+    return () => {};
+  }
   let stopped = false;
   let timer = null;
   const activeNodes = new Set();
@@ -183,14 +189,14 @@ export const startOutgoingRingback = () => {
       }
     }
     if (stopped || ctx.state !== 'running') return;
-    const low = playToneBurst(ctx, { freqA: 440, freqB: 440, durationSec: 0.45, gainPeak: 0.035, delaySec: 0 });
-    const high = playToneBurst(ctx, { freqA: 480, freqB: 480, durationSec: 0.45, gainPeak: 0.025, delaySec: 0 });
+    const low = playToneBurst(ctx, { freqA: 440, freqB: 440, durationSec: 0.75, gainPeak: 0.11, delaySec: 0 });
+    const high = playToneBurst(ctx, { freqA: 480, freqB: 480, durationSec: 0.75, gainPeak: 0.08, delaySec: 0 });
     activeNodes.add(low);
     activeNodes.add(high);
     setTimeout(() => {
       activeNodes.delete(low);
       activeNodes.delete(high);
-    }, 600);
+    }, 900);
   };
 
   triggerCycle();
@@ -206,6 +212,32 @@ export const startOutgoingRingback = () => {
     stopToneNodes(activeNodes);
     suspendSharedToneCtx();
   };
+};
+
+/**
+ * Play a brief two-note chime when a new DM message arrives on web.
+ */
+export const playDmMessageChime = async () => {
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) return false;
+  if (ctx.state === 'suspended') {
+    try {
+      await ctx.resume();
+    } catch {
+      return false;
+    }
+  }
+  if (ctx.state !== 'running') return false;
+  try {
+    playToneBurst(ctx, { freqA: 698.46, freqB: 698.46, durationSec: 0.11, gainPeak: 0.08, delaySec: 0 });
+    playToneBurst(ctx, { freqA: 880, freqB: 880, durationSec: 0.14, gainPeak: 0.08, delaySec: 0.11 });
+    setTimeout(() => {
+      suspendSharedToneCtx();
+    }, 360);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 export const formatCallTimer = (totalSeconds) => {
