@@ -1255,9 +1255,9 @@ const MessageBubble = ({
               ↩️
             </div>
           )}
-          <div className={isGroupedWithPrev ? 'w-7 flex-shrink-0' : 'flex-shrink-0'} aria-hidden={isGroupedWithPrev || undefined}>
+          <div className={isGroupedWithPrev ? 'w-9 flex-shrink-0' : 'flex-shrink-0'} aria-hidden={isGroupedWithPrev || undefined}>
             {!isGroupedWithPrev && (
-              <div className="flex items-center justify-center h-7 w-7 rounded-full bg-gradient-to-br from-violet-400 to-purple-600 text-white text-base font-bold shadow-md">
+              <div className="flex items-center justify-center h-9 w-9 rounded-full bg-gradient-to-br from-violet-400 to-purple-600 text-white text-lg font-bold shadow-md">
                 🤖
               </div>
             )}
@@ -1371,6 +1371,7 @@ const MessageBubble = ({
 
   const rawSenderDp = message.sender?.profilePicture || null;
   const senderIdStr = message.sender?._id ? String(message.sender._id) : '';
+  const showSenderAvatarColumn = !(isCurrentUser && !isDM);
   const seenUsers = Array.isArray(message.seenBy)
     ? message.seenBy.filter((s) => s && s._id && String(s._id) !== senderIdStr && s.username)
     : [];
@@ -1398,21 +1399,23 @@ const MessageBubble = ({
             ↩️
           </div>
         )}
-        <div className={isGroupedWithPrev ? 'w-7 flex-shrink-0' : 'flex-shrink-0'} aria-hidden={isGroupedWithPrev || undefined}>
-          {!isGroupedWithPrev && (
-            <UserAvatar
-              src={rawSenderDp}
-              alt={senderName}
-              imgClassName="h-7 w-7 rounded-full object-cover shadow-md border-2 border-white dark:border-slate-800"
-              fallbackClassName="h-7 w-7 shadow-md border-2 border-white dark:border-slate-800"
-              buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 hover:scale-110 active:scale-95 transition cursor-pointer block"
-              onClick={(dpUrl) => onViewProfile?.({ userId: message.sender?._id, username: senderName, dpUrl })}
-              clickableFallback={Boolean(message.sender?._id && !isBot)}
-              title={`View ${senderName}'s profile`}
-              ariaLabel={`View ${senderName}'s profile`}
-            />
-          )}
-        </div>
+        {showSenderAvatarColumn && (
+          <div className={isGroupedWithPrev ? 'w-9 flex-shrink-0' : 'flex-shrink-0'} aria-hidden={isGroupedWithPrev || undefined}>
+            {!isGroupedWithPrev && (
+              <UserAvatar
+                src={rawSenderDp}
+                alt={senderName}
+                imgClassName="h-9 w-9 rounded-full object-cover shadow-md border-2 border-white dark:border-slate-800"
+                fallbackClassName="h-9 w-9 shadow-md border-2 border-white dark:border-slate-800"
+                buttonClassName="rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 hover:scale-110 active:scale-95 transition cursor-pointer block"
+                onClick={(dpUrl) => onViewProfile?.({ userId: message.sender?._id, username: senderName, dpUrl })}
+                clickableFallback={Boolean(message.sender?._id && !isBot)}
+                title={`View ${senderName}'s profile`}
+                ariaLabel={`View ${senderName}'s profile`}
+              />
+            )}
+          </div>
+        )}
         <div className={`flex flex-col min-w-0 ${isCurrentUser ? 'items-end' : 'flex-1'}`}>
           {!isCurrentUser && !isGroupedWithPrev && (
             <p className="text-sm md:text-xs font-bold text-gray-700 dark:text-slate-300 mb-0.5">

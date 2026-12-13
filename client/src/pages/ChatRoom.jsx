@@ -1973,8 +1973,8 @@ const ChatRoom = () => {
                   <UserAvatar
                     src={dmPeerUser?.profilePicture}
                     alt={dmPeerUser?.username || 'Friend'}
-                    imgClassName="w-8 h-8 md:w-9 md:h-9 rounded-full object-cover border border-gray-200 dark:border-slate-700 flex-shrink-0"
-                    fallbackClassName="w-8 h-8 md:w-9 md:h-9 border border-gray-200 dark:border-slate-700 flex-shrink-0"
+                    imgClassName="w-9 h-9 md:w-10 md:h-10 rounded-full object-cover border border-gray-200 dark:border-slate-700 flex-shrink-0"
+                    fallbackClassName="w-9 h-9 md:w-10 md:h-10 border border-gray-200 dark:border-slate-700 flex-shrink-0"
                     clickableFallback={false}
                   />
                   <div className="min-w-0">
