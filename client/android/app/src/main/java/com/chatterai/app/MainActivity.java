@@ -80,7 +80,7 @@ public class MainActivity extends BridgeActivity {
             intent.removeExtra(EXTRA_DM_ROOM_ID);
 
             if ("accept".equals(cleanCallAction)) {
-                CallAlertManager.stopIncomingCallAlert(this, cleanCallId);
+                CallAlertManager.stopIncomingCallAlert(this, cleanCallId, true);
             }
             String safeCaller = cleanCaller != null ? cleanCaller.replaceAll("[\"\\\\]", "") : "Friend";
             pendingCallIntent = new PendingCallIntent(

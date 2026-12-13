@@ -179,6 +179,8 @@ export const CallProvider = ({ children }) => {
   const pendingCallIntentRef = useRef(null);
   const inFlightIntentReadRef = useRef(null);
   const acceptingCallIdRef = useRef('');
+  const dismissedCallIdsRef = useRef(new Map());
+  const declineFallbackTimersRef = useRef(new Map());
   const noticeTimerRef = useRef(null);
   const recorderRef = useRef(null);
   const tokenRef = useRef(token);
@@ -186,6 +188,58 @@ export const CallProvider = ({ children }) => {
   socketRef.current = socket;
   tokenRef.current = token;
   userIdRef.current = user?._id || '';
+
+  const markCallDismissed = useCallback((callId) => {
+    const cleanId = callId ? String(callId).trim() : '';
+    if (!cleanId) return;
+    const now = Date.now();
+    for (const [key, ts] of dismissedCallIdsRef.current.entries()) {
+      if (now - ts > 120000) {
+        dismissedCallIdsRef.current.delete(key);
+      }
+    }
+    dismissedCallIdsRef.current.set(cleanId, now);
+  }, []);
+
+  const isCallDismissed = useCallback((callId) => {
+    const cleanId = callId ? String(callId).trim() : '';
+    if (!cleanId) return false;
+    const ts = dismissedCallIdsRef.current.get(cleanId);
+    if (!ts) return false;
+    if (Date.now() - ts > 120000) {
+      dismissedCallIdsRef.current.delete(cleanId);
+      return false;
+    }
+    return true;
+  }, []);
+
+  const clearDeclineFallbackTimer = useCallback((callId) => {
+    const cleanId = callId ? String(callId).trim() : '';
+    if (!cleanId) return;
+    const timer = declineFallbackTimersRef.current.get(cleanId);
+    if (timer) {
+      clearTimeout(timer);
+      declineFallbackTimersRef.current.delete(cleanId);
+    }
+  }, []);
+
+  const sendHttpCallDecline = useCallback((callId) => {
+    const cleanId = callId ? String(callId).trim() : '';
+    const authToken = tokenRef.current;
+    if (!cleanId || !authToken || typeof fetch !== 'function') return;
+    try {
+      fetch(`${API_URL}/calls/${encodeURIComponent(cleanId)}/decline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: '{}'
+      }).catch(() => {});
+    } catch {
+      // Ignore decline HTTP fallback errors
+    }
+  }, []);
 
   const updateCallState = useCallback((nextState) => {
     const resolved = typeof nextState === 'function' ? nextState(callStateRef.current) : nextState;
@@ -211,7 +265,7 @@ export const CallProvider = ({ children }) => {
     setCallNotice('');
   }, []);
 
-  const stopActiveTone = useCallback((callId = '') => {
+  const stopActiveTone = useCallback((callId = '', { forceStop = true } = {}) => {
     if (stopToneRef.current) {
       try {
         stopToneRef.current();
@@ -221,7 +275,7 @@ export const CallProvider = ({ children }) => {
       stopToneRef.current = null;
     }
     if (isNativeNotificationsSupported()) {
-      stopNativeIncomingCallRingtone(callId).catch(() => {});
+      stopNativeIncomingCallRingtone(callId, { forceStop }).catch(() => {});
       stopNativeOutgoingRingback().catch(() => {});
     }
   }, []);
@@ -264,7 +318,7 @@ export const CallProvider = ({ children }) => {
 
   const cleanupCallResources = useCallback(() => {
     const activeSnapshot = callStateRef.current;
-    stopActiveTone(activeSnapshot.callId || '');
+    stopActiveTone(activeSnapshot.callId || '', { forceStop: true });
 
     const wasConnectedCall = Boolean(connectedAtRef.current);
     const computedDuration = wasConnectedCall
@@ -900,9 +954,24 @@ export const CallProvider = ({ children }) => {
     const active = callStateRef.current;
     if (active.status !== 'incoming' || !active.callId) return;
     const { callId } = active;
-    socketRef.current?.emit('call:decline', { callId });
+    markCallDismissed(callId);
+    if (pendingCallIntentRef.current?.callId === callId) {
+      pendingCallIntentRef.current = null;
+    }
+    stopActiveTone(callId, { forceStop: true });
     cleanupCallResources();
-  }, [cleanupCallResources]);
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('call:decline', { callId });
+      clearDeclineFallbackTimer(callId);
+      const fallbackTimer = setTimeout(() => {
+        declineFallbackTimersRef.current.delete(callId);
+        sendHttpCallDecline(callId);
+      }, 1200);
+      declineFallbackTimersRef.current.set(callId, fallbackTimer);
+    } else {
+      sendHttpCallDecline(callId);
+    }
+  }, [cleanupCallResources, clearDeclineFallbackTimer, markCallDismissed, sendHttpCallDecline, stopActiveTone]);
 
   const endCall = useCallback(
     (reason = 'ended') => {
@@ -1011,6 +1080,7 @@ export const CallProvider = ({ children }) => {
   const handleIncomingCallPayload = useCallback(
     (payload, { silent = false, autoAccepting = false } = {}) => {
       if (!payload?.callId || !payload?.caller?._id) return false;
+      if (isCallDismissed(payload.callId)) return false;
       if (callStateRef.current.status !== 'idle') {
         return false;
       }
@@ -1087,7 +1157,7 @@ export const CallProvider = ({ children }) => {
           }).catch(() => {});
         }
         stopToneRef.current = () => {
-          stopNativeIncomingCallRingtone(payload.callId).catch(() => {});
+          stopNativeIncomingCallRingtone(payload.callId, { forceStop: true }).catch(() => {});
         };
       } else {
         const stopRing = startIncomingRingtone({ silent: !shouldRingIncoming });
@@ -1140,7 +1210,7 @@ export const CallProvider = ({ children }) => {
       });
       return true;
     },
-    [scheduleRingSafetyTimeout, updateCallState]
+    [isCallDismissed, scheduleRingSafetyTimeout, updateCallState]
   );
 
   useEffect(() => {
@@ -1248,9 +1318,18 @@ export const CallProvider = ({ children }) => {
     };
 
     const onHandled = (payload) => {
+      if (payload?.callId) {
+        markCallDismissed(payload.callId);
+        clearDeclineFallbackTimer(payload.callId);
+        if (pendingCallIntentRef.current?.callId === payload.callId) {
+          pendingCallIntentRef.current = null;
+        }
+      }
       const active = callStateRef.current;
       if (payload?.callId && active.callId === payload.callId && active.status === 'incoming') {
         cleanupCallResources();
+      } else if (payload?.callId && isNativeNotificationsSupported()) {
+        stopNativeIncomingCallRingtone(payload.callId, { forceStop: false }).catch(() => {});
       }
     };
 
@@ -1263,6 +1342,8 @@ export const CallProvider = ({ children }) => {
 
     const onEnded = (payload) => {
       if (payload?.callId) {
+        markCallDismissed(payload.callId);
+        clearDeclineFallbackTimer(payload.callId);
         if (pendingCallIntentRef.current?.callId === payload.callId) {
           pendingCallIntentRef.current = null;
         }
@@ -1311,8 +1392,10 @@ export const CallProvider = ({ children }) => {
     socket,
     acceptCall,
     cleanupCallResources,
+    clearDeclineFallbackTimer,
     drainPendingIceCandidates,
     handleIncomingCallPayload,
+    markCallDismissed,
     setupPeerConnection,
     showNotice,
     stopActiveTone,
@@ -1440,16 +1523,33 @@ export const CallProvider = ({ children }) => {
     const onNativeCallIntent = (event) => {
       const detail = event?.detail?.callId ? event.detail : event;
       if (detail?.callId && detail?.action) {
+        const cleanCallId = String(detail.callId);
+        const cleanAction = String(detail.action);
+        if (cleanAction === 'declined') {
+          markCallDismissed(cleanCallId);
+          clearDeclineFallbackTimer(cleanCallId);
+          if (pendingCallIntentRef.current?.callId === cleanCallId) {
+            pendingCallIntentRef.current = null;
+          }
+          stopActiveTone(cleanCallId, { forceStop: true });
+          if (
+            callStateRef.current.callId === cleanCallId ||
+            callStateRef.current.status === 'incoming'
+          ) {
+            cleanupCallResources();
+          }
+          return;
+        }
         pendingCallIntentRef.current = {
-          callId: String(detail.callId),
+          callId: cleanCallId,
           dmRoomId: String(detail.dmRoomId || ''),
-          action: String(detail.action),
+          action: cleanAction,
           callerUsername: String(detail.callerUsername || 'Friend')
         };
         if (
-          detail.action === 'accept' &&
+          cleanAction === 'accept' &&
           callStateRef.current.status === 'incoming' &&
-          callStateRef.current.callId === String(detail.callId)
+          callStateRef.current.callId === cleanCallId
         ) {
           pendingCallIntentRef.current = null;
           acceptCall();
@@ -1477,7 +1577,7 @@ export const CallProvider = ({ children }) => {
         document.removeEventListener('visibilitychange', onVisibilityWake);
       }
     };
-  }, [acceptCall, syncPendingIncomingCall]);
+  }, [acceptCall, cleanupCallResources, clearDeclineFallbackTimer, markCallDismissed, stopActiveTone, syncPendingIncomingCall]);
 
   // Clean up automatically if user logs out
   useEffect(() => {
@@ -1504,8 +1604,13 @@ export const CallProvider = ({ children }) => {
 
   // Cleanup on unmount
   useEffect(() => {
+    const declineTimersMap = declineFallbackTimersRef.current;
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      for (const timer of declineTimersMap.values()) {
+        clearTimeout(timer);
+      }
+      declineTimersMap.clear();
       cleanupCallResources();
     };
   }, [cleanupCallResources]);

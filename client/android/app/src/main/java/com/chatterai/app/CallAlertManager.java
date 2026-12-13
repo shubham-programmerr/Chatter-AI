@@ -225,7 +225,9 @@ public final class CallAlertManager {
         launchIntent.setAction(actionName);
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         if (dmRoomId != null && !dmRoomId.trim().isEmpty()) {
-            launchIntent.putExtra(MainActivity.EXTRA_DM_ROOM_ID, dmRoomId.trim());
+            String cleanRoomId = dmRoomId.trim();
+            launchIntent.setData(Uri.parse("chatterai://dm/" + Uri.encode(cleanRoomId)));
+            launchIntent.putExtra(MainActivity.EXTRA_DM_ROOM_ID, cleanRoomId);
         }
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -526,15 +528,21 @@ public final class CallAlertManager {
 
         if (soundEnabled && ringerMode == AudioManager.RINGER_MODE_NORMAL) {
             boolean mediaStarted = false;
+            boolean sessionCancelled = false;
             try {
-                Uri ringUri = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE);
-                if (ringUri == null) {
-                    ringUri = Settings.System.DEFAULT_RINGTONE_URI;
+                java.util.List<Uri> candidateUris = new java.util.ArrayList<>();
+                Uri actualRing = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE);
+                if (actualRing != null) candidateUris.add(actualRing);
+                if (Settings.System.DEFAULT_RINGTONE_URI != null && !candidateUris.contains(Settings.System.DEFAULT_RINGTONE_URI)) {
+                    candidateUris.add(Settings.System.DEFAULT_RINGTONE_URI);
                 }
-                if (ringUri == null) {
-                    ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                Uri fallbackNotif = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                if (fallbackNotif != null && !candidateUris.contains(fallbackNotif)) {
+                    candidateUris.add(fallbackNotif);
                 }
-                if (ringUri != null) {
+
+                for (Uri ringUri : candidateUris) {
+                    if (ringUri == null) continue;
                     MediaPlayer mp = new MediaPlayer();
                     try {
                         mp.setAudioAttributes(
@@ -557,8 +565,16 @@ public final class CallAlertManager {
                                 mp.start();
                                 mediaStarted = true;
                             } else {
-                                mp.release();
+                                sessionCancelled = true;
+                                try {
+                                    mp.release();
+                                } catch (Exception ignoredRelease) {
+                                    // Ignore release failure
+                                }
                             }
+                        }
+                        if (mediaStarted || sessionCancelled) {
+                            break;
                         }
                     } catch (Exception playerErr) {
                         synchronized (RING_LOCK) {
@@ -579,7 +595,7 @@ public final class CallAlertManager {
                 mediaStarted = false;
             }
 
-            if (!mediaStarted) {
+            if (!mediaStarted && !sessionCancelled) {
                 try {
                     synchronized (RING_LOCK) {
                         if (
@@ -624,8 +640,10 @@ public final class CallAlertManager {
                 piFlags |= PendingIntent.FLAG_IMMUTABLE;
             }
 
+            String encodedCallToken = Uri.encode(safeCallId);
             Intent openIntent = new Intent(ctx, MainActivity.class);
             openIntent.setAction("com.chatterai.app.OPEN_CALL");
+            openIntent.setData(Uri.parse("chatterai://call/open/" + encodedCallToken));
             openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
             openIntent.putExtra(MainActivity.EXTRA_DM_ROOM_ID, safeRoomId);
             openIntent.putExtra(MainActivity.EXTRA_CALL_ID, safeCallId);
@@ -635,6 +653,7 @@ public final class CallAlertManager {
 
             Intent acceptIntent = new Intent(ctx, MainActivity.class);
             acceptIntent.setAction("com.chatterai.app.ACCEPT_CALL");
+            acceptIntent.setData(Uri.parse("chatterai://call/accept/" + encodedCallToken));
             acceptIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
             acceptIntent.putExtra(MainActivity.EXTRA_DM_ROOM_ID, safeRoomId);
             acceptIntent.putExtra(MainActivity.EXTRA_CALL_ID, safeCallId);
@@ -644,6 +663,7 @@ public final class CallAlertManager {
 
             Intent declineIntent = new Intent(ctx, CallActionReceiver.class);
             declineIntent.setAction(CallActionReceiver.ACTION_DECLINE_CALL);
+            declineIntent.setData(Uri.parse("chatterai://call/decline/" + encodedCallToken));
             declineIntent.putExtra(MainActivity.EXTRA_CALL_ID, safeCallId);
             PendingIntent declinePending = PendingIntent.getBroadcast(ctx, CALL_NOTIFICATION_ID + 2, declineIntent, piFlags);
 
@@ -671,20 +691,43 @@ public final class CallAlertManager {
         }
     }
 
+    public static String getActiveRingingCallId() {
+        synchronized (RING_LOCK) {
+            return incomingRingingNow ? activeRingingCallId : "";
+        }
+    }
+
+    public static boolean isCallEnded(String callId) {
+        String safeCallId = callId != null ? callId.trim() : "";
+        if (safeCallId.isEmpty()) return false;
+        synchronized (RING_LOCK) {
+            pruneEndedCallsLocked(System.currentTimeMillis());
+            return ENDED_CALL_IDS.containsKey(safeCallId);
+        }
+    }
+
     public static void stopIncomingCallAlert(Context ctx, String callIdOrEmpty) {
+        stopIncomingCallAlert(ctx, callIdOrEmpty, false);
+    }
+
+    public static void stopIncomingCallAlert(Context ctx, String callIdOrEmpty, boolean forceStopActive) {
         String safeCallId = callIdOrEmpty != null ? callIdOrEmpty.trim() : "";
         boolean shouldStopCurrent;
         synchronized (RING_LOCK) {
+            long now = System.currentTimeMillis();
+            pruneEndedCallsLocked(now);
             if (!safeCallId.isEmpty()) {
-                long now = System.currentTimeMillis();
-                pruneEndedCallsLocked(now);
                 ENDED_CALL_IDS.put(safeCallId, now);
             }
             shouldStopCurrent =
+                forceStopActive ||
                 safeCallId.isEmpty() ||
                 activeRingingCallId.isEmpty() ||
                 safeCallId.equals(activeRingingCallId);
             if (shouldStopCurrent) {
+                if (!activeRingingCallId.isEmpty()) {
+                    ENDED_CALL_IDS.put(activeRingingCallId, now);
+                }
                 stopRingAudioLocked(ctx);
             }
         }

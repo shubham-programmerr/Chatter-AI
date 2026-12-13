@@ -78,11 +78,12 @@ export const startNativeIncomingCallRingtone = async ({
   }
 };
 
-export const stopNativeIncomingCallRingtone = async (callId = '') => {
+export const stopNativeIncomingCallRingtone = async (callId = '', { forceStop = false } = {}) => {
   if (!isNativeNotificationsSupported()) return { handled: false };
   try {
     const res = await NativeNotifications.stopIncomingCallRingtone({
-      callId: callId ? String(callId) : ''
+      callId: callId ? String(callId) : '',
+      forceStop: Boolean(forceStop)
     });
     return { handled: true, ...res };
   } catch {

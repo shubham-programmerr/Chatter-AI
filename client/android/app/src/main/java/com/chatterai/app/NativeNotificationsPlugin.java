@@ -2,6 +2,9 @@ package com.chatterai.app;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -22,6 +25,39 @@ import android.Manifest;
     }
 )
 public class NativeNotificationsPlugin extends Plugin {
+
+    private static final Object INSTANCE_LOCK = new Object();
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static NativeNotificationsPlugin activePluginInstance = null;
+
+    @Override
+    public void load() {
+        super.load();
+        synchronized (INSTANCE_LOCK) {
+            activePluginInstance = this;
+        }
+    }
+
+    public static void notifyCallDeclined(String callId) {
+        String cleanCallId = callId != null ? callId.replaceAll("[^A-Za-z0-9_-]", "") : "";
+        if (cleanCallId.isEmpty()) return;
+        NativeNotificationsPlugin plugin;
+        synchronized (INSTANCE_LOCK) {
+            plugin = activePluginInstance;
+        }
+        if (plugin == null) return;
+        Bridge bridge = plugin.getBridge();
+        if (bridge == null) return;
+        MAIN_HANDLER.post(() -> {
+            Bridge currentBridge = plugin.getBridge();
+            if (currentBridge != null) {
+                currentBridge.triggerWindowJSEvent(
+                    "chatteraiCallIntent",
+                    "{\"callId\":\"" + cleanCallId + "\",\"action\":\"declined\"}"
+                );
+            }
+        });
+    }
 
     @PluginMethod
     public void getPermissionStatus(PluginCall call) {
@@ -108,7 +144,9 @@ public class NativeNotificationsPlugin extends Plugin {
 
     @PluginMethod
     public void stopIncomingCallRingtone(PluginCall call) {
-        CallAlertManager.stopIncomingCallAlert(getContext(), call.getString("callId", ""));
+        String callId = call.getString("callId", "");
+        boolean forceStop = Boolean.TRUE.equals(call.getBoolean("forceStop", false));
+        CallAlertManager.stopIncomingCallAlert(getContext(), callId, forceStop);
         call.resolve(new JSObject().put("ok", true));
     }
 
@@ -143,7 +181,7 @@ public class NativeNotificationsPlugin extends Plugin {
         JSObject res = new JSObject();
         if (activity instanceof MainActivity) {
             MainActivity.PendingCallIntent pending = ((MainActivity) activity).consumePendingCallIntent();
-            if (pending != null) {
+            if (pending != null && !CallAlertManager.isCallEnded(pending.callId)) {
                 res.put("callId", pending.callId);
                 res.put("dmRoomId", pending.dmRoomId);
                 res.put("action", pending.action);
@@ -191,6 +229,11 @@ public class NativeNotificationsPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        synchronized (INSTANCE_LOCK) {
+            if (activePluginInstance == this) {
+                activePluginInstance = null;
+            }
+        }
         CallAlertManager.stopOutgoingRingback();
         super.handleOnDestroy();
     }
