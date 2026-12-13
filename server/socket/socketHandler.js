@@ -236,6 +236,12 @@ const socketHandler = (io) => {
       socket.join(`user:${socket.data.authenticatedUserId}`);
     }
     callSignaling.registerSocketHandlers(socket);
+    if (socket.data.authenticatedUserId) {
+      const pendingCall = callSignaling.getPendingIncomingCall(socket.data.authenticatedUserId);
+      if (pendingCall) {
+        socket.emit('call:incoming', pendingCall);
+      }
+    }
 
     // Enforce IP ban immediately after listeners attach and warm user cache
     const connectedIP = socket.data.clientIP;

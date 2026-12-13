@@ -701,6 +701,7 @@ export const CallProvider = ({ children }) => {
         return { ok: false, error: msg };
       }
       if (!socketRef.current?.connected) {
+        socketRef.current?.connect?.();
         const msg = 'Connection interrupted. Reconnecting...';
         showNotice(msg);
         return { ok: false, error: msg };
@@ -719,11 +720,32 @@ export const CallProvider = ({ children }) => {
         return { ok: false, error: msg };
       }
 
+      if (!socketRef.current?.connected) {
+        micStream.getTracks().forEach((t) => t.stop());
+        socketRef.current?.connect?.();
+        const msg = 'Connection interrupted. Reconnecting...';
+        showNotice(msg);
+        return { ok: false, error: msg };
+      }
+
       return new Promise((resolve) => {
+        let settled = false;
+        const ackTimeout = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          micStream.getTracks().forEach((t) => t.stop());
+          const errMsg = 'Unable to reach call server. Please try again.';
+          showNotice(errMsg);
+          resolve({ ok: false, error: errMsg });
+        }, 12000);
+
         socketRef.current.emit(
           'call:initiate',
           { dmRoomId, targetUserId: peer?._id },
           (ack) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(ackTimeout);
             if (!ack?.ok || !ack?.call?.callId) {
               micStream.getTracks().forEach((t) => t.stop());
               const errMsg = ack?.error || 'Unable to place call.';

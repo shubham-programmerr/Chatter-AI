@@ -1,4 +1,4 @@
-const HEARTBEAT_MS = 25000;
+const HEARTBEAT_MS = 20000;
 
 const subscribersByUser = new Map();
 
@@ -7,6 +7,9 @@ const writeSseEvent = (res, eventName, payload) => {
   try {
     const serialized = JSON.stringify(payload || {});
     res.write(`event: ${eventName}\ndata: ${serialized}\n\n`);
+    if (typeof res.flush === 'function') {
+      res.flush();
+    }
     return true;
   } catch {
     return false;
@@ -48,6 +51,9 @@ const addSubscriber = (userId, res) => {
 
   try {
     res.write(': connected\n\n');
+    if (typeof res.flush === 'function') {
+      res.flush();
+    }
   } catch {
     removeSubscriber(uid, entry);
     return () => {};
@@ -60,6 +66,9 @@ const addSubscriber = (userId, res) => {
     }
     try {
       res.write(': ping\n\n');
+      if (typeof res.flush === 'function') {
+        res.flush();
+      }
     } catch {
       removeSubscriber(uid, entry);
     }

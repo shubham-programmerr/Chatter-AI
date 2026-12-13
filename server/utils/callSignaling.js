@@ -53,18 +53,6 @@ const fetchUserSummary = async (userId) => {
   return normalizeUserSummary(doc);
 };
 
-const fetchConnectedUserSockets = async (io, userId) => {
-  if (!io || !userId || typeof io.in !== 'function') return [];
-  try {
-    const roomHandle = io.in(`user:${userId}`);
-    if (typeof roomHandle?.fetchSockets !== 'function') return [];
-    const sockets = await roomHandle.fetchSockets();
-    return Array.isArray(sockets) ? sockets.filter((s) => s && s.connected !== false) : [];
-  } catch {
-    return [];
-  }
-};
-
 /**
  * Create a scoped 1v1 WebRTC signaling and call-history coordinator bound to one Socket.IO instance.
  */
@@ -295,10 +283,9 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           return sendAck({ ok: false, error: 'Call recipient mismatch for this DM.' });
         }
 
-        const [callerSummary, recipientSummary, recipientSockets] = await Promise.all([
+        const [callerSummary, recipientSummary] = await Promise.all([
           fetchUserSummary(callerId),
-          fetchUserSummary(peerId),
-          fetchConnectedUserSockets(io, peerId)
+          fetchUserSummary(peerId)
         ]);
 
         if (!callerSummary || !recipientSummary) {
@@ -338,15 +325,6 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           historyPersisted: false,
           ringTimer: null
         };
-
-        if (recipientSockets.length === 0 && !backgroundPushHub.hasActiveSubscriber(peerId)) {
-          await persistCallHistoryMessage({ call: callRecord, status: 'missed', durationSec: 0 });
-          return sendAck({
-            ok: false,
-            offline: true,
-            error: `@${recipientSummary.username} is currently offline.`
-          });
-        }
 
         activeCalls.set(callId, callRecord);
         userActiveCall.set(callerId, callId);
@@ -574,16 +552,8 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           endedBy: userId,
           reason: 'caller_disconnected'
         });
-      } else if (call.recipientId === userId) {
-        const remaining = (await fetchConnectedUserSockets(io, userId)).filter((s) => s.id !== socket.id);
-        if (remaining.length === 0 && !backgroundPushHub.hasActiveSubscriber(userId)) {
-          await finalizeCall(call.callId, {
-            status: 'missed',
-            endedBy: userId,
-            reason: 'recipient_disconnected'
-          });
-        }
       }
+      // Keep ringing for recipient up to ringTimeoutMs so closed-app push or reconnects can still answer
       return;
     }
 

@@ -5,8 +5,11 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Build;
 import android.os.IBinder;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import java.io.BufferedReader;
@@ -24,10 +27,12 @@ import org.json.JSONObject;
 public class ChatterBackgroundService extends Service {
 
     private final Object streamLock = new Object();
+    private final Object reconnectLock = new Object();
     private volatile boolean serviceRunning = false;
     private Thread sseThread = null;
     private HttpURLConnection activeConn = null;
     private String activeStreamSignature = "";
+    private ConnectivityManager.NetworkCallback networkCallback = null;
 
     public static void ensureStarted(Context ctx) {
         if (ctx == null || !ChatterSessionStore.hasValidSession(ctx)) return;
@@ -75,6 +80,57 @@ public class ChatterBackgroundService extends Service {
         }
     }
 
+    private void wakeReconnectWaiter() {
+        synchronized (reconnectLock) {
+            reconnectLock.notifyAll();
+        }
+    }
+
+    private void registerConnectivityWatcher() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || networkCallback != null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                private Network currentNetwork = null;
+
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    boolean networkSwitched = currentNetwork != null && !currentNetwork.equals(network);
+                    currentNetwork = network;
+                    if (networkSwitched) {
+                        closeActiveConnection();
+                    }
+                    wakeReconnectWaiter();
+                }
+
+                @Override
+                public void onLost(@NonNull Network network) {
+                    if (network.equals(currentNetwork)) {
+                        currentNetwork = null;
+                    }
+                }
+            };
+            cm.registerDefaultNetworkCallback(networkCallback);
+        } catch (Throwable ignored) {
+            // Ignore OS restrictions on network callback registration
+        }
+    }
+
+    private void unregisterConnectivityWatcher() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || networkCallback == null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                cm.unregisterNetworkCallback(networkCallback);
+            }
+        } catch (Throwable ignored) {
+            // Ignore cleanup failure
+        } finally {
+            networkCallback = null;
+        }
+    }
+
     private void ensureReaderThreadRunning() {
         String token = ChatterSessionStore.getAuthToken(this);
         String apiBaseUrl = ChatterSessionStore.getApiBaseUrl(this);
@@ -91,6 +147,7 @@ public class ChatterBackgroundService extends Service {
                 serviceRunning = false;
                 oldThread = sseThread;
                 closeActiveConnection();
+                wakeReconnectWaiter();
                 oldThread.interrupt();
                 sseThread = null;
             }
@@ -124,6 +181,7 @@ public class ChatterBackgroundService extends Service {
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("Authorization", "Bearer " + token);
                 conn.setRequestProperty("Accept", "text/event-stream");
+                conn.setRequestProperty("Accept-Encoding", "identity");
                 conn.setRequestProperty("Cache-Control", "no-cache");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(45000);
@@ -198,11 +256,13 @@ public class ChatterBackgroundService extends Service {
                 break;
             }
             try {
-                Thread.sleep(backoffMs);
+                synchronized (reconnectLock) {
+                    reconnectLock.wait(backoffMs);
+                }
             } catch (InterruptedException interrupted) {
                 break;
             }
-            backoffMs = Math.min(backoffMs * 2L, 30000L);
+            backoffMs = Math.min(backoffMs * 2L, 15000L);
         }
 
         if (!ChatterSessionStore.hasValidSession(this)) {
@@ -316,6 +376,7 @@ public class ChatterBackgroundService extends Service {
     public void onCreate() {
         super.onCreate();
         promoteToForeground();
+        registerConnectivityWatcher();
     }
 
     @Override
@@ -340,7 +401,9 @@ public class ChatterBackgroundService extends Service {
     @Override
     public void onDestroy() {
         serviceRunning = false;
+        unregisterConnectivityWatcher();
         closeActiveConnection();
+        wakeReconnectWaiter();
         synchronized (streamLock) {
             if (sseThread != null) {
                 sseThread.interrupt();
