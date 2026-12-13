@@ -184,7 +184,7 @@ public class ChatterBackgroundService extends Service {
                 conn.setRequestProperty("Accept-Encoding", "identity");
                 conn.setRequestProperty("Cache-Control", "no-cache");
                 conn.setConnectTimeout(15000);
-                conn.setReadTimeout(45000);
+                conn.setReadTimeout(32000);
                 conn.setDoInput(true);
 
                 synchronized (streamLock) {

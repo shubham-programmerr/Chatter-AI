@@ -176,6 +176,7 @@ export const CallProvider = ({ children }) => {
   const connectedAtRef = useRef(null);
   const timerIntervalRef = useRef(null);
   const ringSafetyTimerRef = useRef(null);
+  const pendingCallIntentRef = useRef(null);
   const noticeTimerRef = useRef(null);
   const recorderRef = useRef(null);
   const tokenRef = useRef(token);
@@ -662,9 +663,9 @@ export const CallProvider = ({ children }) => {
       }
       const baseMs = Number(timeoutMs);
       const waitMs =
-        Number.isFinite(baseMs) && baseMs > 0
-          ? Math.min(Math.max(baseMs, 100), 60000) + 1500
-          : DEFAULT_CALL_RING_TIMEOUT_MS + 1500;
+        (Number.isFinite(baseMs) && baseMs > 0
+          ? Math.min(Math.max(baseMs, 300), 60000)
+          : DEFAULT_CALL_RING_TIMEOUT_MS) + 1000;
 
       ringSafetyTimerRef.current = setTimeout(() => {
         ringSafetyTimerRef.current = null;
@@ -807,6 +808,9 @@ export const CallProvider = ({ children }) => {
     if (active.status !== 'incoming' || !active.callId) return;
 
     const { callId, dmRoomId, peer } = active;
+    if (pendingCallIntentRef.current?.callId === callId) {
+      pendingCallIntentRef.current = null;
+    }
     if (ringSafetyTimerRef.current) {
       clearTimeout(ringSafetyTimerRef.current);
       ringSafetyTimerRef.current = null;
@@ -826,10 +830,28 @@ export const CallProvider = ({ children }) => {
       return;
     }
 
+    if (callStateRef.current.callId !== callId || callStateRef.current.status !== 'incoming') {
+      micStream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
+    if (!socketRef.current?.connected) {
+      micStream.getTracks().forEach((t) => t.stop());
+      socketRef.current?.connect?.();
+      cleanupCallResources();
+      showNotice('Connection interrupted. Please try again.');
+      return;
+    }
+
     localStreamRef.current = micStream;
     setIsMuted(false);
     setPeerMuted(false);
     await startNativeCallAudio(isSpeakerOnRef.current).catch(() => {});
+    if (callStateRef.current.callId !== callId) {
+      cleanupCallResources();
+      return;
+    }
+
     updateCallState({
       status: 'connecting',
       direction: 'incoming',
@@ -840,12 +862,30 @@ export const CallProvider = ({ children }) => {
 
     const pc = setupPeerConnection({ callId, localStream: micStream });
 
-    socketRef.current?.emit('call:accept', { callId }, (ack) => {
+    let settled = false;
+    const acceptTimeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      if (pcRef.current === pc || callStateRef.current.callId === callId) {
+        cleanupCallResources();
+      } else {
+        micStream.getTracks().forEach((t) => t.stop());
+      }
+      showNotice('Call connection timed out. Please try again.');
+    }, 10000);
+
+    socketRef.current.emit('call:accept', { callId }, (ack) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(acceptTimeout);
       if (!ack?.ok) {
-        if (pcRef.current === pc) {
+        if (pcRef.current === pc || callStateRef.current.callId === callId) {
           cleanupCallResources();
         } else {
           micStream.getTracks().forEach((t) => t.stop());
+        }
+        if (isNativeNotificationsSupported()) {
+          stopNativeIncomingCallRingtone(callId).catch(() => {});
         }
         showNotice(ack?.error || 'Call is no longer available.');
       }
@@ -983,16 +1023,35 @@ export const CallProvider = ({ children }) => {
         });
       }
 
+      const matchesPendingAccept = Boolean(
+        pendingCallIntentRef.current?.action === 'accept' &&
+        pendingCallIntentRef.current?.callId === payload.callId
+      );
       const localPrefs = payload.dmRoomId ? getDmPrefsForRoom(activeUserId, payload.dmRoomId) : null;
+      const effectiveSilent = Boolean(silent || matchesPendingAccept);
       const shouldRingIncoming =
-        !silent &&
+        !effectiveSilent &&
         (typeof payload.callRinging === 'boolean'
           ? payload.callRinging
           : localPrefs
             ? localPrefs.callRinging !== false
             : true);
 
-      stopActiveTone();
+      if (stopToneRef.current) {
+        try {
+          stopToneRef.current();
+        } catch {
+          // Ignore prior tone stop error
+        }
+        stopToneRef.current = null;
+      }
+      if (isNativeNotificationsSupported()) {
+        stopNativeOutgoingRingback().catch(() => {});
+        const prevCallId = callStateRef.current.callId;
+        if (prevCallId && prevCallId !== payload.callId) {
+          stopNativeIncomingCallRingtone(prevCallId).catch(() => {});
+        }
+      }
       setIsMuted(false);
       setPeerMuted(false);
       updateCallState({
@@ -1004,7 +1063,7 @@ export const CallProvider = ({ children }) => {
       });
 
       if (isNativeNotificationsSupported()) {
-        if (!silent) {
+        if (!effectiveSilent) {
           startNativeIncomingCallRingtone({
             callId: payload.callId,
             callerUsername: payload.caller.username || 'Friend',
@@ -1069,14 +1128,23 @@ export const CallProvider = ({ children }) => {
       });
       return true;
     },
-    [scheduleRingSafetyTimeout, stopActiveTone, updateCallState]
+    [scheduleRingSafetyTimeout, updateCallState]
   );
 
   useEffect(() => {
     if (!socket) return undefined;
 
     const onIncoming = (payload) => {
-      handleIncomingCallPayload(payload);
+      const shouldAutoAccept = Boolean(
+        payload?.callId &&
+        pendingCallIntentRef.current?.action === 'accept' &&
+        pendingCallIntentRef.current?.callId === payload.callId
+      );
+      const accepted = handleIncomingCallPayload(payload, { silent: shouldAutoAccept });
+      if (accepted && shouldAutoAccept) {
+        pendingCallIntentRef.current = null;
+        acceptCall();
+      }
     };
 
     const onAccepted = async (payload) => {
@@ -1179,6 +1247,14 @@ export const CallProvider = ({ children }) => {
     };
 
     const onEnded = (payload) => {
+      if (payload?.callId) {
+        if (pendingCallIntentRef.current?.callId === payload.callId) {
+          pendingCallIntentRef.current = null;
+        }
+        if (isNativeNotificationsSupported()) {
+          stopNativeIncomingCallRingtone(payload.callId).catch(() => {});
+        }
+      }
       const active = callStateRef.current;
       if (!payload?.callId || active.callId !== payload.callId) {
         return;
@@ -1218,6 +1294,7 @@ export const CallProvider = ({ children }) => {
     };
   }, [
     socket,
+    acceptCall,
     cleanupCallResources,
     drainPendingIceCandidates,
     handleIncomingCallPayload,
@@ -1230,9 +1307,27 @@ export const CallProvider = ({ children }) => {
   // Recover an active incoming call when launching from closed-app Android notification (Accept or Open)
   const syncPendingIncomingCall = useCallback(async () => {
     if (!isAuthenticated || !token || !socket?.connected || !isConnected) return;
-    if (callStateRef.current.status !== 'idle') return;
+    const currentStatus = callStateRef.current.status;
+    if (currentStatus === 'outgoing' || currentStatus === 'connecting' || currentStatus === 'connected') {
+      return;
+    }
 
     const pendingIntent = await consumePendingNativeCallIntent().catch(() => null);
+    if (pendingIntent?.callId) {
+      pendingCallIntentRef.current = pendingIntent;
+    }
+    const activeIntent = pendingCallIntentRef.current;
+
+    if (
+      activeIntent?.action === 'accept' &&
+      callStateRef.current.status === 'incoming' &&
+      callStateRef.current.callId === activeIntent.callId
+    ) {
+      pendingCallIntentRef.current = null;
+      await acceptCall();
+      return;
+    }
+
     if (typeof fetch !== 'function') return;
 
     try {
@@ -1244,18 +1339,38 @@ export const CallProvider = ({ children }) => {
       const pendingCall = data?.call;
 
       if (!pendingCall?.callId) {
-        if (pendingIntent?.callId) {
-          stopActiveTone(pendingIntent.callId);
-          showNotice(`Missed call from @${pendingIntent.callerUsername || 'Friend'}.`);
+        const current = callStateRef.current;
+        if (current.status === 'incoming') {
+          const missedName = current.peer?.username || 'Friend';
+          cleanupCallResources();
+          showNotice(`Missed call from @${missedName}.`);
+        }
+        if (activeIntent?.callId) {
+          pendingCallIntentRef.current = null;
+          stopActiveTone(activeIntent.callId);
+          if (current.status !== 'incoming') {
+            showNotice(`Missed call from @${activeIntent.callerUsername || 'Friend'}.`);
+          }
+        }
+        return;
+      }
+
+      const latestIntent = pendingCallIntentRef.current;
+      const shouldAutoAccept =
+        latestIntent?.action === 'accept' && latestIntent.callId === pendingCall.callId;
+
+      if (callStateRef.current.status === 'incoming') {
+        if (shouldAutoAccept && callStateRef.current.callId === pendingCall.callId) {
+          pendingCallIntentRef.current = null;
+          await acceptCall();
         }
         return;
       }
 
       if (callStateRef.current.status !== 'idle') return;
-      const shouldAutoAccept =
-        pendingIntent?.action === 'accept' && pendingIntent.callId === pendingCall.callId;
       const accepted = handleIncomingCallPayload(pendingCall, { silent: shouldAutoAccept });
       if (accepted && shouldAutoAccept) {
+        pendingCallIntentRef.current = null;
         await acceptCall();
       }
     } catch {
@@ -1266,6 +1381,7 @@ export const CallProvider = ({ children }) => {
     token,
     socket,
     isConnected,
+    cleanupCallResources,
     handleIncomingCallPayload,
     acceptCall,
     showNotice,
@@ -1281,8 +1397,25 @@ export const CallProvider = ({ children }) => {
     const onNativeCallIntent = () => {
       syncPendingIncomingCall();
     };
+    const onVisibilityWake = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncPendingIncomingCall();
+      }
+    };
     window.addEventListener('chatteraiCallIntent', onNativeCallIntent);
-    return () => window.removeEventListener('chatteraiCallIntent', onNativeCallIntent);
+    window.addEventListener('focus', onVisibilityWake);
+    window.addEventListener('online', onVisibilityWake);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityWake);
+    }
+    return () => {
+      window.removeEventListener('chatteraiCallIntent', onNativeCallIntent);
+      window.removeEventListener('focus', onVisibilityWake);
+      window.removeEventListener('online', onVisibilityWake);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityWake);
+      }
+    };
   }, [syncPendingIncomingCall]);
 
   // Clean up automatically if user logs out

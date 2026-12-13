@@ -601,7 +601,10 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
       return null;
     }
     const elapsedMs = Math.max(0, Date.now() - (call.startedAt || Date.now()));
-    const remainingMs = Math.max(1000, ringTimeoutMs - elapsedMs);
+    const remainingMs = ringTimeoutMs - elapsedMs;
+    if (remainingMs <= 800) {
+      return null;
+    }
     return {
       callId: call.callId,
       dmRoomId: call.dmRoomId,

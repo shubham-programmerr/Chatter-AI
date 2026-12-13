@@ -48,7 +48,7 @@ public final class CallAlertManager {
     public static final long DEFAULT_RING_TIMEOUT_MS = 30000L;
     private static final int DM_NOTIFICATION_BASE = 20000;
     private static final long DM_DEDUP_WINDOW_MS = 10000L;
-    private static final long ENDED_CALL_TTL_MS = 20000L;
+    private static final long ENDED_CALL_TTL_MS = 90000L;
 
     private static final Object RING_LOCK = new Object();
     private static final Object DEDUP_LOCK = new Object();
@@ -58,12 +58,14 @@ public final class CallAlertManager {
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
 
     private static MediaPlayer incomingRingPlayer = null;
+    private static final Set<MediaPlayer> ACTIVE_RING_PLAYERS = new HashSet<>();
     private static boolean incomingFallbackToneActive = false;
     private static ToneGenerator incomingFallbackToneGen = null;
     private static ToneGenerator outgoingRingbackToneGen = null;
     private static boolean outgoingRingbackActive = false;
     private static String activeRingingCallId = "";
     private static boolean incomingRingingNow = false;
+    private static long currentRingSessionId = 0L;
     private static Runnable autoStopRingRunnable = null;
     private static Bitmap cachedAppLogoBitmap = null;
 
@@ -369,8 +371,10 @@ public final class CallAlertManager {
     }
 
     private static void stopRingAudioLocked(Context ctx) {
+        currentRingSessionId += 1L;
         incomingFallbackToneActive = false;
         incomingRingingNow = false;
+        activeRingingCallId = "";
         HANDLER.removeCallbacks(INCOMING_FALLBACK_RUNNABLE);
         if (autoStopRingRunnable != null) {
             HANDLER.removeCallbacks(autoStopRingRunnable);
@@ -378,20 +382,25 @@ public final class CallAlertManager {
         }
 
         if (incomingRingPlayer != null) {
+            ACTIVE_RING_PLAYERS.add(incomingRingPlayer);
+            incomingRingPlayer = null;
+        }
+        for (MediaPlayer player : new HashSet<>(ACTIVE_RING_PLAYERS)) {
+            if (player == null) continue;
             try {
-                if (incomingRingPlayer.isPlaying()) {
-                    incomingRingPlayer.stop();
+                if (player.isPlaying()) {
+                    player.stop();
                 }
             } catch (Exception ignored) {
                 // Ignore stop failure
             }
             try {
-                incomingRingPlayer.release();
+                player.release();
             } catch (Exception ignored) {
                 // Ignore release failure
             }
-            incomingRingPlayer = null;
         }
+        ACTIVE_RING_PLAYERS.clear();
 
         if (incomingFallbackToneGen != null) {
             try {
@@ -453,10 +462,12 @@ public final class CallAlertManager {
             ? callerUsername.trim()
             : "Friend";
         String cleanCaller = safeCaller.startsWith("@") ? safeCaller : "@" + safeCaller;
-        long clampedTimeoutMs = ringTimeoutMs >= 5000L && ringTimeoutMs <= 65000L
-            ? ringTimeoutMs + 1500L
-            : DEFAULT_RING_TIMEOUT_MS + 1500L;
+        long boundedRingMs = (ringTimeoutMs >= 500L && ringTimeoutMs <= 65000L)
+            ? ringTimeoutMs
+            : DEFAULT_RING_TIMEOUT_MS;
+        long clampedTimeoutMs = boundedRingMs + 1000L;
 
+        final long sessionId;
         synchronized (RING_LOCK) {
             long now = System.currentTimeMillis();
             pruneEndedCallsLocked(now);
@@ -467,11 +478,16 @@ public final class CallAlertManager {
                 return;
             }
             stopRingAudioLocked(ctx);
+            sessionId = ++currentRingSessionId;
             activeRingingCallId = safeCallId;
             incomingRingingNow = true;
             autoStopRingRunnable = () -> {
                 synchronized (RING_LOCK) {
-                    if (!incomingRingingNow || (!safeCallId.isEmpty() && !safeCallId.equals(activeRingingCallId))) {
+                    if (
+                        !incomingRingingNow ||
+                        currentRingSessionId != sessionId ||
+                        (!safeCallId.isEmpty() && !safeCallId.equals(activeRingingCallId))
+                    ) {
                         return;
                     }
                 }
@@ -520,25 +536,44 @@ public final class CallAlertManager {
                 }
                 if (ringUri != null) {
                     MediaPlayer mp = new MediaPlayer();
-                    mp.setAudioAttributes(
-                        new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    );
-                    mp.setDataSource(ctx, ringUri);
-                    mp.setLooping(true);
-                    mp.prepare();
-                    mp.start();
-                    synchronized (RING_LOCK) {
-                        if (incomingRingingNow && safeCallId.equals(activeRingingCallId)) {
-                            incomingRingPlayer = mp;
-                        } else {
-                            mp.stop();
-                            mp.release();
+                    try {
+                        mp.setAudioAttributes(
+                            new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        );
+                        mp.setDataSource(ctx, ringUri);
+                        mp.setLooping(true);
+                        mp.prepare();
+                        synchronized (RING_LOCK) {
+                            if (
+                                incomingRingingNow &&
+                                currentRingSessionId == sessionId &&
+                                safeCallId.equals(activeRingingCallId)
+                            ) {
+                                ACTIVE_RING_PLAYERS.add(mp);
+                                incomingRingPlayer = mp;
+                                mp.start();
+                                mediaStarted = true;
+                            } else {
+                                mp.release();
+                            }
                         }
+                    } catch (Exception playerErr) {
+                        synchronized (RING_LOCK) {
+                            ACTIVE_RING_PLAYERS.remove(mp);
+                            if (incomingRingPlayer == mp) {
+                                incomingRingPlayer = null;
+                            }
+                        }
+                        try {
+                            mp.release();
+                        } catch (Exception ignoredRelease) {
+                            // Ignore release failure
+                        }
+                        mediaStarted = false;
                     }
-                    mediaStarted = true;
                 }
             } catch (Exception ignored) {
                 mediaStarted = false;
@@ -547,7 +582,11 @@ public final class CallAlertManager {
             if (!mediaStarted) {
                 try {
                     synchronized (RING_LOCK) {
-                        if (incomingRingingNow && safeCallId.equals(activeRingingCallId)) {
+                        if (
+                            incomingRingingNow &&
+                            currentRingSessionId == sessionId &&
+                            safeCallId.equals(activeRingingCallId)
+                        ) {
                             incomingFallbackToneGen = new ToneGenerator(AudioManager.STREAM_RING, 80);
                             incomingFallbackToneActive = true;
                             HANDLER.post(INCOMING_FALLBACK_RUNNABLE);
@@ -560,10 +599,26 @@ public final class CallAlertManager {
         }
 
         if (vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT) {
-            startRingVibration(ctx);
+            synchronized (RING_LOCK) {
+                if (
+                    incomingRingingNow &&
+                    currentRingSessionId == sessionId &&
+                    safeCallId.equals(activeRingingCallId)
+                ) {
+                    startRingVibration(ctx);
+                }
+            }
         }
 
-        if (showCallNotification && isPostNotificationsGranted(ctx)) {
+        boolean stillActiveForNotification;
+        synchronized (RING_LOCK) {
+            stillActiveForNotification =
+                incomingRingingNow &&
+                currentRingSessionId == sessionId &&
+                safeCallId.equals(activeRingingCallId);
+        }
+
+        if (stillActiveForNotification && showCallNotification && isPostNotificationsGranted(ctx)) {
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 piFlags |= PendingIntent.FLAG_IMMUTABLE;
@@ -618,17 +673,23 @@ public final class CallAlertManager {
 
     public static void stopIncomingCallAlert(Context ctx, String callIdOrEmpty) {
         String safeCallId = callIdOrEmpty != null ? callIdOrEmpty.trim() : "";
+        boolean shouldStopCurrent;
         synchronized (RING_LOCK) {
             if (!safeCallId.isEmpty()) {
                 long now = System.currentTimeMillis();
                 pruneEndedCallsLocked(now);
                 ENDED_CALL_IDS.put(safeCallId, now);
             }
-            activeRingingCallId = "";
-            stopRingAudioLocked(ctx);
+            shouldStopCurrent =
+                safeCallId.isEmpty() ||
+                activeRingingCallId.isEmpty() ||
+                safeCallId.equals(activeRingingCallId);
+            if (shouldStopCurrent) {
+                stopRingAudioLocked(ctx);
+            }
         }
 
-        if (ctx != null) {
+        if (shouldStopCurrent && ctx != null) {
             try {
                 NotificationManagerCompat.from(ctx).cancel(CALL_NOTIFICATION_ID);
             } catch (Exception ignored) {

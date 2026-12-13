@@ -1,4 +1,4 @@
-const HEARTBEAT_MS = 20000;
+const HEARTBEAT_MS = 18000;
 
 const subscribersByUser = new Map();
 
