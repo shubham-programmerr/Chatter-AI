@@ -4,10 +4,9 @@ import { useAuth } from '../../context/AuthContext';
 import chatterLogo from '../../assets/chatterai-logo.png';
 import ChatterAiBrand from './ChatterAiBrand';
 
-const MIN_SPLASH_MS = 450;
 const SLOW_HINT_MS = 3500;
 const MAX_SPLASH_WAIT_MS = 25000;
-const FADE_OUT_MS = 280;
+const FADE_OUT_MS = 200;
 
 /**
  * Full-screen branded starter overlay shown on cold boot and fresh login until initial
@@ -21,17 +20,14 @@ const AppStarterSplash = () => {
   const [homeReady, setHomeReady] = useState(() =>
     typeof window !== 'undefined' ? Boolean(window.__chatteraiHomeBootReady) : false
   );
-  const [minBeatElapsed, setMinBeatElapsed] = useState(false);
   const [slowConnection, setSlowConnection] = useState(false);
 
   const wasAuthenticatedRef = useRef(isAuthenticated);
-  const minTimerRef = useRef(null);
   const slowTimerRef = useRef(null);
   const maxWaitTimerRef = useRef(null);
   const fadeTimerRef = useRef(null);
 
   const startCycleTimers = (resetHomeReady = false) => {
-    if (minTimerRef.current) clearTimeout(minTimerRef.current);
     if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
     if (maxWaitTimerRef.current) clearTimeout(maxWaitTimerRef.current);
     if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
@@ -40,13 +36,8 @@ const AppStarterSplash = () => {
       window.__chatteraiHomeBootReady = false;
     }
     setHomeReady(typeof window !== 'undefined' ? Boolean(window.__chatteraiHomeBootReady) : false);
-    setMinBeatElapsed(false);
     setSlowConnection(false);
     setPhase('visible');
-
-    minTimerRef.current = setTimeout(() => {
-      setMinBeatElapsed(true);
-    }, MIN_SPLASH_MS);
 
     slowTimerRef.current = setTimeout(() => {
       setSlowConnection(true);
@@ -54,7 +45,6 @@ const AppStarterSplash = () => {
 
     maxWaitTimerRef.current = setTimeout(() => {
       setHomeReady(true);
-      setMinBeatElapsed(true);
     }, MAX_SPLASH_WAIT_MS);
   };
 
@@ -71,7 +61,6 @@ const AppStarterSplash = () => {
 
     return () => {
       window.removeEventListener('chatterai:home-ready', onHomeReady);
-      if (minTimerRef.current) clearTimeout(minTimerRef.current);
       if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
       if (maxWaitTimerRef.current) clearTimeout(maxWaitTimerRef.current);
       if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
@@ -97,8 +86,7 @@ const AppStarterSplash = () => {
   }, [isAuthenticated]);
 
   useEffect(() => {
-    if (phase !== 'visible') return;
-    if (loading || !minBeatElapsed) return;
+    if (phase !== 'visible' || loading) return;
 
     const waitingForHomeData = isAuthenticated && location.pathname === '/' && !homeReady;
     if (waitingForHomeData) return;
@@ -107,7 +95,7 @@ const AppStarterSplash = () => {
     fadeTimerRef.current = setTimeout(() => {
       setPhase('done');
     }, FADE_OUT_MS);
-  }, [phase, loading, minBeatElapsed, isAuthenticated, location.pathname, homeReady]);
+  }, [phase, loading, isAuthenticated, location.pathname, homeReady]);
 
   if (phase === 'done') return null;
 

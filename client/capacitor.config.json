@@ -2,6 +2,7 @@
   "appId": "com.chatterai.app",
   "appName": "ChatterAI",
   "webDir": "build",
+  "backgroundColor": "#ffffff",
   "server": {
     "androidScheme": "https"
   }
