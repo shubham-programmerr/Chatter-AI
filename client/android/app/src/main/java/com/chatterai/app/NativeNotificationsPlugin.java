@@ -89,6 +89,8 @@ public class NativeNotificationsPlugin extends Plugin {
         String callId = call.getString("callId", "");
         String callerUsername = call.getString("callerUsername", "Friend");
         String dmRoomId = call.getString("dmRoomId", "");
+        Integer rawTimeout = call.getInt("ringTimeoutMs", 30000);
+        long timeoutMs = rawTimeout != null ? rawTimeout.longValue() : CallAlertManager.DEFAULT_RING_TIMEOUT_MS;
 
         CallAlertManager.showIncomingCallAlert(
             getContext(),
@@ -97,7 +99,9 @@ public class NativeNotificationsPlugin extends Plugin {
             dmRoomId,
             soundEnabled,
             vibrateEnabled,
-            showCallNotification
+            showCallNotification,
+            timeoutMs,
+            false
         );
         call.resolve(new JSObject().put("ok", true));
     }

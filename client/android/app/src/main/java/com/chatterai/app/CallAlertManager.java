@@ -45,6 +45,7 @@ public final class CallAlertManager {
     public static final String CALL_CHANNEL_ID = "chatterai_dm_calls";
     public static final int BG_SERVICE_NOTIFICATION_ID = 99000;
     public static final int CALL_NOTIFICATION_ID = 99001;
+    public static final long DEFAULT_RING_TIMEOUT_MS = 30000L;
     private static final int DM_NOTIFICATION_BASE = 20000;
     private static final long DM_DEDUP_WINDOW_MS = 10000L;
     private static final long ENDED_CALL_TTL_MS = 20000L;
@@ -63,6 +64,7 @@ public final class CallAlertManager {
     private static boolean outgoingRingbackActive = false;
     private static String activeRingingCallId = "";
     private static boolean incomingRingingNow = false;
+    private static Runnable autoStopRingRunnable = null;
     private static Bitmap cachedAppLogoBitmap = null;
 
     private static Bitmap getAppLogoBitmap(Context ctx) {
@@ -370,6 +372,10 @@ public final class CallAlertManager {
         incomingFallbackToneActive = false;
         incomingRingingNow = false;
         HANDLER.removeCallbacks(INCOMING_FALLBACK_RUNNABLE);
+        if (autoStopRingRunnable != null) {
+            HANDLER.removeCallbacks(autoStopRingRunnable);
+            autoStopRingRunnable = null;
+        }
 
         if (incomingRingPlayer != null) {
             try {
@@ -413,15 +419,43 @@ public final class CallAlertManager {
         boolean vibrateEnabled,
         boolean showCallNotification
     ) {
+        showIncomingCallAlert(
+            ctx,
+            callId,
+            callerUsername,
+            dmRoomId,
+            soundEnabled,
+            vibrateEnabled,
+            showCallNotification,
+            DEFAULT_RING_TIMEOUT_MS,
+            false
+        );
+    }
+
+    public static void showIncomingCallAlert(
+        Context ctx,
+        String callId,
+        String callerUsername,
+        String dmRoomId,
+        boolean soundEnabled,
+        boolean vibrateEnabled,
+        boolean showCallNotification,
+        long ringTimeoutMs,
+        boolean mutedNotifications
+    ) {
         if (ctx == null) return;
         ensureChannels(ctx);
 
+        final Context appCtx = ctx.getApplicationContext();
         String safeCallId = callId != null ? callId.trim() : "";
         String safeRoomId = dmRoomId != null ? dmRoomId.trim() : "";
         String safeCaller = callerUsername != null && !callerUsername.trim().isEmpty()
             ? callerUsername.trim()
             : "Friend";
         String cleanCaller = safeCaller.startsWith("@") ? safeCaller : "@" + safeCaller;
+        long clampedTimeoutMs = ringTimeoutMs >= 5000L && ringTimeoutMs <= 65000L
+            ? ringTimeoutMs + 1500L
+            : DEFAULT_RING_TIMEOUT_MS + 1500L;
 
         synchronized (RING_LOCK) {
             long now = System.currentTimeMillis();
@@ -435,6 +469,26 @@ public final class CallAlertManager {
             stopRingAudioLocked(ctx);
             activeRingingCallId = safeCallId;
             incomingRingingNow = true;
+            autoStopRingRunnable = () -> {
+                synchronized (RING_LOCK) {
+                    if (!incomingRingingNow || (!safeCallId.isEmpty() && !safeCallId.equals(activeRingingCallId))) {
+                        return;
+                    }
+                }
+                stopIncomingCallAlert(appCtx, safeCallId);
+                boolean uiActiveForeground =
+                    ChatterSessionStore.isAppForeground() && ChatterSessionStore.isUiSocketConnected();
+                if (!mutedNotifications && !uiActiveForeground && !safeRoomId.isEmpty()) {
+                    showDmNotification(
+                        appCtx,
+                        safeRoomId,
+                        safeCaller,
+                        "📵 Missed voice call",
+                        safeRoomId + ":missed:" + safeCallId
+                    );
+                }
+            };
+            HANDLER.postDelayed(autoStopRingRunnable, clampedTimeoutMs);
         }
 
         try {

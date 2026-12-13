@@ -58,7 +58,8 @@ export const startNativeIncomingCallRingtone = async ({
   dmRoomId = '',
   soundEnabled = true,
   vibrateEnabled = true,
-  showCallNotification = true
+  showCallNotification = true,
+  ringTimeoutMs = 30000
 } = {}) => {
   if (!isNativeNotificationsSupported()) return { handled: false };
   try {
@@ -68,7 +69,8 @@ export const startNativeIncomingCallRingtone = async ({
       dmRoomId: String(dmRoomId || ''),
       soundEnabled: Boolean(soundEnabled),
       vibrateEnabled: Boolean(vibrateEnabled),
-      showCallNotification: Boolean(showCallNotification)
+      showCallNotification: Boolean(showCallNotification),
+      ringTimeoutMs: Number.isFinite(Number(ringTimeoutMs)) ? Math.round(Number(ringTimeoutMs)) : 30000
     });
     return { handled: true, ...res };
   } catch {

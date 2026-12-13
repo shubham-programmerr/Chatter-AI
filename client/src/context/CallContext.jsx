@@ -33,6 +33,8 @@ const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').r
 
 const CallContext = createContext(null);
 
+const DEFAULT_CALL_RING_TIMEOUT_MS = 30000;
+
 const IDLE_CALL_STATE = {
   status: 'idle', // 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'connected'
   direction: null, // 'outgoing' | 'incoming' | null
@@ -173,6 +175,7 @@ export const CallProvider = ({ children }) => {
   const disconnectGraceTimerRef = useRef(null);
   const connectedAtRef = useRef(null);
   const timerIntervalRef = useRef(null);
+  const ringSafetyTimerRef = useRef(null);
   const noticeTimerRef = useRef(null);
   const recorderRef = useRef(null);
   const tokenRef = useRef(token);
@@ -221,6 +224,10 @@ export const CallProvider = ({ children }) => {
   }, []);
 
   const startConnectedTimer = useCallback(() => {
+    if (ringSafetyTimerRef.current) {
+      clearTimeout(ringSafetyTimerRef.current);
+      ringSafetyTimerRef.current = null;
+    }
     if (!connectedAtRef.current) {
       connectedAtRef.current = Date.now();
     }
@@ -267,6 +274,11 @@ export const CallProvider = ({ children }) => {
     if (disconnectGraceTimerRef.current) {
       clearTimeout(disconnectGraceTimerRef.current);
       disconnectGraceTimerRef.current = null;
+    }
+
+    if (ringSafetyTimerRef.current) {
+      clearTimeout(ringSafetyTimerRef.current);
+      ringSafetyTimerRef.current = null;
     }
 
     if (timerIntervalRef.current) {
@@ -642,6 +654,42 @@ export const CallProvider = ({ children }) => {
     }
   }, []);
 
+  const scheduleRingSafetyTimeout = useCallback(
+    ({ callId, timeoutMs, direction, peer }) => {
+      if (ringSafetyTimerRef.current) {
+        clearTimeout(ringSafetyTimerRef.current);
+        ringSafetyTimerRef.current = null;
+      }
+      const baseMs = Number(timeoutMs);
+      const waitMs =
+        Number.isFinite(baseMs) && baseMs > 0
+          ? Math.min(Math.max(baseMs, 100), 60000) + 1500
+          : DEFAULT_CALL_RING_TIMEOUT_MS + 1500;
+
+      ringSafetyTimerRef.current = setTimeout(() => {
+        ringSafetyTimerRef.current = null;
+        const active = callStateRef.current;
+        if (
+          active.callId !== callId ||
+          (active.status !== 'outgoing' && active.status !== 'incoming')
+        ) {
+          return;
+        }
+        const peerName = peer?.username ? `@${peer.username}` : 'Friend';
+        if (active.status === 'outgoing') {
+          socketRef.current?.emit('call:end', { callId, reason: 'no_answer' });
+        }
+        cleanupCallResources();
+        showNotice(
+          direction === 'outgoing'
+            ? `No answer from ${peerName}.`
+            : `Missed voice call from ${peerName}.`
+        );
+      }, waitMs);
+    },
+    [cleanupCallResources, showNotice]
+  );
+
   const startCall = useCallback(
     async ({ dmRoomId, peer }) => {
       if (!user?._id || !isAuthenticated) {
@@ -709,6 +757,12 @@ export const CallProvider = ({ children }) => {
               peer: ack.call.peer || peer
             });
             stopActiveTone();
+            scheduleRingSafetyTimeout({
+              callId: ack.call.callId,
+              timeoutMs: ack.call.ringTimeoutMs,
+              direction: 'outgoing',
+              peer: ack.call.peer || peer
+            });
             if (!shouldRingOutgoing) {
               stopToneRef.current = () => {};
             } else if (isNativeNotificationsSupported()) {
@@ -723,7 +777,7 @@ export const CallProvider = ({ children }) => {
         );
       });
     },
-    [acquireMicrophone, dismissNotice, isAuthenticated, showNotice, stopActiveTone, updateCallState, user?._id]
+    [acquireMicrophone, dismissNotice, isAuthenticated, scheduleRingSafetyTimeout, showNotice, stopActiveTone, updateCallState, user?._id]
   );
 
   const acceptCall = useCallback(async () => {
@@ -731,6 +785,10 @@ export const CallProvider = ({ children }) => {
     if (active.status !== 'incoming' || !active.callId) return;
 
     const { callId, dmRoomId, peer } = active;
+    if (ringSafetyTimerRef.current) {
+      clearTimeout(ringSafetyTimerRef.current);
+      ringSafetyTimerRef.current = null;
+    }
     stopActiveTone(callId);
     dismissNotice();
     await unlockCallAudioPlayback(remoteAudioRef.current, { unlockTone: false });
@@ -931,7 +989,8 @@ export const CallProvider = ({ children }) => {
             dmRoomId: payload.dmRoomId || '',
             soundEnabled: shouldRingIncoming,
             vibrateEnabled: shouldRingIncoming,
-            showCallNotification: true
+            showCallNotification: true,
+            ringTimeoutMs: payload.ringTimeoutMs || DEFAULT_CALL_RING_TIMEOUT_MS
           }).catch(() => {});
         }
         stopToneRef.current = () => {
@@ -980,9 +1039,15 @@ export const CallProvider = ({ children }) => {
           }
         };
       }
+      scheduleRingSafetyTimeout({
+        callId: payload.callId,
+        timeoutMs: payload.ringTimeoutMs,
+        direction: 'incoming',
+        peer: payload.caller
+      });
       return true;
     },
-    [stopActiveTone, updateCallState]
+    [scheduleRingSafetyTimeout, stopActiveTone, updateCallState]
   );
 
   useEffect(() => {

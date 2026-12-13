@@ -236,6 +236,8 @@ public class ChatterBackgroundService extends Service {
                 String callId = obj.optString("callId", "");
                 String dmRoomId = obj.optString("dmRoomId", "");
                 boolean callRinging = obj.optBoolean("callRinging", true);
+                boolean mutedNotifications = obj.optBoolean("mutedNotifications", false);
+                long ringTimeoutMs = obj.optLong("ringTimeoutMs", CallAlertManager.DEFAULT_RING_TIMEOUT_MS);
                 JSONObject caller = obj.optJSONObject("caller");
                 String callerUsername = caller != null ? caller.optString("username", "Friend") : "Friend";
 
@@ -246,7 +248,9 @@ public class ChatterBackgroundService extends Service {
                     dmRoomId,
                     callRinging,
                     callRinging,
-                    true
+                    true,
+                    ringTimeoutMs,
+                    mutedNotifications
                 );
                 return;
             }

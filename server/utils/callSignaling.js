@@ -8,7 +8,7 @@ const { sanitizeProfilePicture } = require('./avatarFilter');
 const { isIPBannedFast } = require('../middleware/ipBanMiddleware');
 const backgroundPushHub = require('./backgroundPushHub');
 
-const NO_ANSWER_TIMEOUT_MS = 45 * 1000;
+const NO_ANSWER_TIMEOUT_MS = 30 * 1000;
 
 const formatCallDurationText = (totalSeconds) => {
   const safe = Number.isFinite(Number(totalSeconds)) && Number(totalSeconds) > 0
@@ -368,6 +368,8 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           caller: callerSummary,
           callRinging: recipientPrefs.callRinging,
           mutedNotifications: recipientPrefs.mutedNotifications,
+          ringTimeoutMs,
+          expiresAt: new Date(callRecord.startedAt + ringTimeoutMs).toISOString(),
           createdAt: new Date().toISOString()
         };
         io.to(`user:${peerId}`).emit('call:incoming', incomingPayload);
@@ -379,7 +381,9 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
             callId,
             dmRoomId: ridStr,
             peer: recipientSummary,
-            status: 'outgoing'
+            status: 'outgoing',
+            ringTimeoutMs,
+            expiresAt: incomingPayload.expiresAt
           }
         });
       } catch (err) {
@@ -626,6 +630,8 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
     if (!call || call.status !== 'ringing' || call.recipientId !== uid) {
       return null;
     }
+    const elapsedMs = Math.max(0, Date.now() - (call.startedAt || Date.now()));
+    const remainingMs = Math.max(1000, ringTimeoutMs - elapsedMs);
     return {
       callId: call.callId,
       dmRoomId: call.dmRoomId,
@@ -637,6 +643,8 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
       },
       callRinging: call.recipientCallRinging !== undefined ? Boolean(call.recipientCallRinging) : true,
       mutedNotifications: Boolean(call.recipientMutedNotifications),
+      ringTimeoutMs: remainingMs,
+      expiresAt: new Date((call.startedAt || Date.now()) + ringTimeoutMs).toISOString(),
       createdAt: new Date(call.startedAt || Date.now()).toISOString()
     };
   };
