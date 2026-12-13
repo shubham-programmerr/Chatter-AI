@@ -14,15 +14,23 @@ const ChatterAiBrand = ({
   centered = false,
   showAccentBar = true,
   darkSurface = false,
+  surface = 'auto',
   subtitle = ''
 }) => {
+  const effectiveSurface = darkSurface ? 'dark' : surface;
   const textSize = SIZE_CLASSES[size] || SIZE_CLASSES.md;
-  const primaryWordClass = darkSurface
-    ? 'bg-gradient-to-r from-white via-slate-100 to-blue-200'
-    : 'bg-gradient-to-r from-slate-900 via-indigo-900 to-blue-800 dark:from-white dark:via-slate-100 dark:to-blue-200';
-  const aiWordClass = darkSurface
-    ? 'bg-gradient-to-tr from-blue-400 via-indigo-400 to-fuchsia-400'
-    : 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-fuchsia-500 dark:from-blue-400 dark:via-indigo-400 dark:to-purple-400';
+  const primaryWordClass =
+    effectiveSurface === 'dark'
+      ? 'bg-gradient-to-r from-white via-slate-100 to-blue-200'
+      : effectiveSurface === 'light'
+        ? 'bg-gradient-to-r from-slate-900 via-indigo-900 to-blue-800'
+        : 'bg-gradient-to-r from-slate-900 via-indigo-900 to-blue-800 dark:from-white dark:via-slate-100 dark:to-blue-200';
+  const aiWordClass =
+    effectiveSurface === 'dark'
+      ? 'bg-gradient-to-tr from-blue-400 via-indigo-400 to-fuchsia-400'
+      : effectiveSurface === 'light'
+        ? 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-fuchsia-500'
+        : 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-fuchsia-500 dark:from-blue-400 dark:via-indigo-400 dark:to-purple-400';
 
   return (
     <div className={centered ? 'flex flex-col items-center text-center' : 'flex flex-col items-start min-w-0'}>

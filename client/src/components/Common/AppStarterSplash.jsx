@@ -116,23 +116,23 @@ const AppStarterSplash = () => {
       role="status"
       aria-live="polite"
       aria-label="Loading ChatterAI"
-      className={`fixed inset-0 z-[200] flex flex-col items-center justify-center bg-slate-900 select-none transition-opacity duration-300 ${
+      className={`fixed inset-0 z-[200] flex flex-col items-center justify-center bg-white select-none transition-opacity duration-300 ${
         phase === 'fading' ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
       <div className="relative flex items-center justify-center mb-5">
-        <div className="absolute -inset-3 rounded-[2rem] bg-gradient-to-tr from-blue-500/25 via-indigo-500/20 to-purple-500/25 blur-xl animate-pulse" />
+        <div className="absolute -inset-3 rounded-[2rem] bg-gradient-to-tr from-blue-400/25 via-indigo-400/20 to-purple-400/25 blur-xl animate-pulse" />
         <img
           src={chatterLogo}
           alt="ChatterAI"
-          className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-[1.6rem] shadow-2xl border border-white/10"
+          className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-[1.6rem] shadow-xl shadow-indigo-500/15 border border-slate-200/70"
         />
       </div>
 
-      <ChatterAiBrand size="lg" centered darkSurface showAccentBar={false} />
+      <ChatterAiBrand size="lg" centered surface="light" showAccentBar={false} />
 
-      <div className="mt-5 flex items-center gap-2 text-xs sm:text-sm text-slate-400">
-        <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-blue-400 border-t-transparent animate-spin" />
+      <div className="mt-5 flex items-center gap-2 text-xs sm:text-sm text-slate-600 font-medium">
+        <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-blue-600 border-t-transparent animate-spin" />
         <span>
           {slowConnection ? 'Waking up server & loading rooms...' : 'Loading your workspace...'}
         </span>
