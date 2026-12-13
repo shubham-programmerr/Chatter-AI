@@ -171,6 +171,69 @@ const ChatRoom = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewProfile, previewImage, seenModalData, emojiPickerMessage, closePreviewImage]);
 
+  useEffect(() => {
+    const handleNativeBack = (e) => {
+      if (previewImage) {
+        e.preventDefault();
+        closePreviewImage();
+        return;
+      }
+      if (emojiPickerMessage) {
+        e.preventDefault();
+        setEmojiPickerMessage(null);
+        return;
+      }
+      if (seenModalData) {
+        e.preventDefault();
+        setSeenModalData(null);
+        return;
+      }
+      if (previewProfile) {
+        e.preventDefault();
+        setPreviewProfile(null);
+        return;
+      }
+      if (kickConfirmTarget) {
+        e.preventDefault();
+        setKickConfirmTarget(null);
+        return;
+      }
+      if (showInviteModal) {
+        e.preventDefault();
+        setShowInviteModal(false);
+        return;
+      }
+      if (privacyPasswordModal) {
+        e.preventDefault();
+        setPrivacyPasswordModal(false);
+        return;
+      }
+      if (showSettings) {
+        e.preventDefault();
+        setShowSettings(false);
+        return;
+      }
+      if (!room?.isDM && sidebarOpen) {
+        e.preventDefault();
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener('chatterai:back', handleNativeBack);
+    return () => window.removeEventListener('chatterai:back', handleNativeBack);
+  }, [
+    previewImage,
+    closePreviewImage,
+    emojiPickerMessage,
+    seenModalData,
+    previewProfile,
+    kickConfirmTarget,
+    showInviteModal,
+    privacyPasswordModal,
+    showSettings,
+    room?.isDM,
+    sidebarOpen
+  ]);
+
   const fetchData = useCallback(async () => {
     if (!roomId || !token) return;
     const requestedRoomId = roomId;

@@ -5,6 +5,7 @@ import { CallProvider } from './context/CallContext';
 import { ThemeProvider } from './context/ThemeContext';
 import ErrorBoundary from './components/ErrorBoundary';
 import CallOverlay from './components/Call/CallOverlay';
+import AndroidBackController from './components/Common/AndroidBackController';
 
 // Pages
 import Login from './components/Auth/Login';
@@ -66,6 +67,7 @@ function App() {
         <Router>
           <AuthProvider>
             <CallProvider>
+              <AndroidBackController />
               <CallOverlay />
               <Routes>
               {/* Auth Routes */}

@@ -1,6 +1,7 @@
 package com.chatterai.app;
 
 import android.os.Bundle;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -8,6 +9,21 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CallAudioPlugin.class);
         registerPlugin(NativeGoogleAuthPlugin.class);
+        registerPlugin(AppNavigationPlugin.class);
         super.onCreate(savedInstanceState);
+
+        getOnBackPressedDispatcher().addCallback(
+            this,
+            new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    if (bridge != null) {
+                        bridge.triggerWindowJSEvent("androidBackButton");
+                    } else {
+                        moveTaskToBack(true);
+                    }
+                }
+            }
+        );
     }
 }

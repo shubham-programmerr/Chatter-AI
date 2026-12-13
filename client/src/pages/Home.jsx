@@ -215,6 +215,25 @@ const Home = () => {
   }, [location.search, location.state]);
 
   useEffect(() => {
+    const handleNativeBack = (e) => {
+      if (passwordModal) {
+        e.preventDefault();
+        setPasswordModal(null);
+        return;
+      }
+      if (activeHomeTab !== 'rooms') {
+        e.preventDefault();
+        setActiveHomeTab('rooms');
+        if (location.search.includes('tab=friends') || location.state?.openTab === 'friends') {
+          navigate('/', { replace: true });
+        }
+      }
+    };
+    window.addEventListener('chatterai:back', handleNativeBack);
+    return () => window.removeEventListener('chatterai:back', handleNativeBack);
+  }, [passwordModal, activeHomeTab, location.search, location.state, navigate]);
+
+  useEffect(() => {
     if (token) {
       const cachedOverview = getCachedFriendsOverview(user?._id);
       if (cachedOverview) {

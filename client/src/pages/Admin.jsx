@@ -423,8 +423,18 @@ const Admin = () => {
         setPreviewUserDp(null);
       }
     };
+    const onNativeBack = (e) => {
+      if (previewUserDp) {
+        e.preventDefault();
+        setPreviewUserDp(null);
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('chatterai:back', onNativeBack);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('chatterai:back', onNativeBack);
+    };
   }, [previewUserDp]);
 
   // Fetch users and rooms once authenticated as admin
