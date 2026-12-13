@@ -8,6 +8,8 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -60,6 +62,24 @@ public final class CallAlertManager {
     private static boolean outgoingRingbackActive = false;
     private static String activeRingingCallId = "";
     private static boolean incomingRingingNow = false;
+    private static Bitmap cachedAppLogoBitmap = null;
+
+    private static Bitmap getAppLogoBitmap(Context ctx) {
+        if (cachedAppLogoBitmap != null) return cachedAppLogoBitmap;
+        if (ctx == null) return null;
+        try {
+            Bitmap decoded = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.chatterai_badge);
+            if (decoded != null) {
+                cachedAppLogoBitmap = Bitmap.createScaledBitmap(decoded, 128, 128, true);
+                if (cachedAppLogoBitmap != decoded) {
+                    decoded.recycle();
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fall back cleanly if large icon cannot be decoded
+        }
+        return cachedAppLogoBitmap;
+    }
 
     private static final Runnable INCOMING_FALLBACK_RUNNABLE = new Runnable() {
         @Override
@@ -177,6 +197,7 @@ public final class CallAlertManager {
 
         return new NotificationCompat.Builder(ctx, BG_SERVICE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_chatterai)
+            .setLargeIcon(getAppLogoBitmap(ctx))
             .setColor(Color.parseColor("#4F46E5"))
             .setContentTitle("ChatterAI")
             .setContentText("Ready for calls & messages")
@@ -261,6 +282,7 @@ public final class CallAlertManager {
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, DM_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_chatterai)
+            .setLargeIcon(getAppLogoBitmap(ctx))
             .setColor(Color.parseColor("#4F46E5"))
             .setContentTitle(cleanTitle)
             .setContentText(safePreview)
@@ -503,6 +525,7 @@ public final class CallAlertManager {
 
             NotificationCompat.Builder callNotif = new NotificationCompat.Builder(ctx, CALL_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_chatterai)
+                .setLargeIcon(getAppLogoBitmap(ctx))
                 .setColor(Color.parseColor("#10B981"))
                 .setContentTitle("Incoming voice call")
                 .setContentText(cleanCaller + " is calling...")
