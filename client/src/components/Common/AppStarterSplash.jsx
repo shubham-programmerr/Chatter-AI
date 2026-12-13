@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import chatterLogo from '../../assets/chatterai-logo.png';
+import ChatterAiBrand from './ChatterAiBrand';
 
 const MIN_SPLASH_MS = 450;
 const SLOW_HINT_MS = 3500;
@@ -128,7 +129,7 @@ const AppStarterSplash = () => {
         />
       </div>
 
-      <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">ChatterAI</h1>
+      <ChatterAiBrand size="lg" centered darkSurface showAccentBar={false} />
 
       <div className="mt-5 flex items-center gap-2 text-xs sm:text-sm text-slate-400">
         <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-blue-400 border-t-transparent animate-spin" />

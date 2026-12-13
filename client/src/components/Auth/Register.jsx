@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import ThemeToggleButton from '../Common/ThemeToggleButton';
+import ChatterAiBrand from '../Common/ChatterAiBrand';
 
 const Register = () => {
   const [username, setUsername] = useState('');
@@ -44,11 +45,8 @@ const Register = () => {
         <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-8 border border-white/20 dark:border-slate-800">
           {/* Logo */}
           <div className="text-center mb-8">
-            <div className="text-5xl mb-3 inline-block">💬</div>
-            <h1 className="text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-              ChatterAI
-            </h1>
-            <p className="text-gray-500 dark:text-slate-400 text-sm mt-2 font-medium">Join our community</p>
+            <ChatterAiBrand size="lg" centered />
+            <p className="text-gray-500 dark:text-slate-400 text-sm mt-3 font-medium">Join our community</p>
           </div>
 
           {/* Error */}
