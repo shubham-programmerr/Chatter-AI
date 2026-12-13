@@ -545,6 +545,16 @@ const Home = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, user?._id]);
 
+  useEffect(() => {
+    if (!token) return;
+    if (!isLoadingRooms && !loadingFriends) {
+      if (typeof window !== 'undefined') {
+        window.__chatteraiHomeBootReady = true;
+        window.dispatchEvent(new CustomEvent('chatterai:home-ready'));
+      }
+    }
+  }, [token, isLoadingRooms, loadingFriends]);
+
   const fetchRooms = async (page = 1, { background = false } = {}) => {
     if (!background) {
       setIsLoadingRooms(true);
