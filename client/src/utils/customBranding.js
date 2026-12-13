@@ -1,14 +1,17 @@
+const DEFAULT_APP_TITLE = 'ChatterAI';
+const DEFAULT_SUBTITLE = 'Real-time AI Chat Platform';
+
 const CUSTOM_BRANDING_BY_EMAIL = {
   'kiku08325@gmail.com': {
-    appTitle: "Kiku's Custom ChatterAI",
-    subtitle: "Kiku's Personal AI Chat Space",
+    appTitle: DEFAULT_APP_TITLE,
+    subtitle: DEFAULT_SUBTITLE,
     welcomeHeading: "Welcome to Kiku's Custom ChatterAI",
     isCustom: true,
     canCreatePersonalRoom: true
   },
   'dadhichshubham32@gmail.com': {
-    appTitle: "Jay's Custom ChatterAI",
-    subtitle: "Jay's Personal AI Chat Space",
+    appTitle: DEFAULT_APP_TITLE,
+    subtitle: DEFAULT_SUBTITLE,
     welcomeHeading: "Welcome to Jay's Custom ChatterAI",
     isCustom: true,
     canCreatePersonalRoom: true
@@ -16,8 +19,8 @@ const CUSTOM_BRANDING_BY_EMAIL = {
 };
 
 const DEFAULT_BRANDING = {
-  appTitle: 'ChatterAI',
-  subtitle: 'Real-time AI Chat Platform',
+  appTitle: DEFAULT_APP_TITLE,
+  subtitle: DEFAULT_SUBTITLE,
   welcomeHeading: null,
   isCustom: false,
   canCreatePersonalRoom: false
