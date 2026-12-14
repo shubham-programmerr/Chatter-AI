@@ -38,7 +38,7 @@
         android:id="@+id/btnNotifDecline"
         android:layout_width="wrap_content"
         android:layout_height="30dp"
-        android:background="@drawable/bg_notif_call_pill"
+        android:background="@drawable/bg_notif_call_decline_pill"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center"
