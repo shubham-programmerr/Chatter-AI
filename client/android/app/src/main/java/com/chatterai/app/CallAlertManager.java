@@ -1,6 +1,7 @@
 package com.chatterai.app;
 
 import android.Manifest;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -129,6 +130,23 @@ public final class CallAlertManager {
             ActivityCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         );
+    }
+
+    public static boolean isDeviceLockedOrAsleep(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                return true;
+            }
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+            // Fall back to unlocked notification banner behavior
+        }
+        return false;
     }
 
     public static void ensureChannels(Context ctx) {
@@ -509,18 +527,21 @@ public final class CallAlertManager {
             HANDLER.postDelayed(autoStopRingRunnable, clampedTimeoutMs);
         }
 
-        try {
-            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                @SuppressWarnings("deprecation")
-                PowerManager.WakeLock wakeLock = pm.newWakeLock(
-                    PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
-                    "chatterai:IncomingCallWake"
-                );
-                wakeLock.acquire(5000L);
+        final boolean lockedOrAsleep = isDeviceLockedOrAsleep(ctx);
+        if (lockedOrAsleep) {
+            try {
+                PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    @SuppressWarnings("deprecation")
+                    PowerManager.WakeLock wakeLock = pm.newWakeLock(
+                        PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
+                        "chatterai:IncomingCallWake"
+                    );
+                    wakeLock.acquire(5000L);
+                }
+            } catch (Throwable ignored) {
+                // Best-effort screen/CPU wake on restricted OEM devices
             }
-        } catch (Throwable ignored) {
-            // Best-effort screen/CPU wake on restricted OEM devices
         }
 
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
@@ -634,7 +655,12 @@ public final class CallAlertManager {
                 safeCallId.equals(activeRingingCallId);
         }
 
-        if (stillActiveForNotification && showCallNotification && isPostNotificationsGranted(ctx)) {
+        boolean uiShowingUnlocked =
+            ChatterSessionStore.isAppForeground() &&
+            ChatterSessionStore.isUiSocketConnected() &&
+            !lockedOrAsleep;
+
+        if (stillActiveForNotification && showCallNotification && !uiShowingUnlocked && isPostNotificationsGranted(ctx)) {
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 piFlags |= PendingIntent.FLAG_IMMUTABLE;
@@ -650,6 +676,20 @@ public final class CallAlertManager {
             openIntent.putExtra(MainActivity.EXTRA_CALL_ACTION, "open");
             openIntent.putExtra(MainActivity.EXTRA_CALLER_USERNAME, safeCaller);
             PendingIntent openPending = PendingIntent.getActivity(ctx, CALL_NOTIFICATION_ID, openIntent, piFlags);
+
+            Intent lockScreenIntent = new Intent(ctx, IncomingCallActivity.class);
+            lockScreenIntent.setAction("com.chatterai.app.LOCKSCREEN_CALL");
+            lockScreenIntent.setData(Uri.parse("chatterai://call/screen/" + encodedCallToken));
+            lockScreenIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK |
+                Intent.FLAG_ACTIVITY_NO_USER_ACTION |
+                Intent.FLAG_ACTIVITY_SINGLE_TOP |
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            );
+            lockScreenIntent.putExtra(MainActivity.EXTRA_DM_ROOM_ID, safeRoomId);
+            lockScreenIntent.putExtra(MainActivity.EXTRA_CALL_ID, safeCallId);
+            lockScreenIntent.putExtra(MainActivity.EXTRA_CALLER_USERNAME, safeCaller);
+            PendingIntent lockScreenPending = PendingIntent.getActivity(ctx, CALL_NOTIFICATION_ID + 3, lockScreenIntent, piFlags);
 
             Intent acceptIntent = new Intent(ctx, MainActivity.class);
             acceptIntent.setAction("com.chatterai.app.ACCEPT_CALL");
@@ -675,13 +715,17 @@ public final class CallAlertManager {
                 .setContentText(cleanCaller + " is calling...")
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setAutoCancel(true)
                 .setSound(null)
-                .setContentIntent(openPending)
-                .setFullScreenIntent(openPending, true)
+                .setContentIntent(lockedOrAsleep ? lockScreenPending : openPending)
                 .addAction(0, "Decline", declinePending)
                 .addAction(0, "Accept", acceptPending);
+
+            if (lockedOrAsleep) {
+                callNotif.setFullScreenIntent(lockScreenPending, true);
+            }
 
             try {
                 NotificationManagerCompat.from(ctx).notify(CALL_NOTIFICATION_ID, callNotif.build());
@@ -732,11 +776,14 @@ public final class CallAlertManager {
             }
         }
 
-        if (shouldStopCurrent && ctx != null) {
-            try {
-                NotificationManagerCompat.from(ctx).cancel(CALL_NOTIFICATION_ID);
-            } catch (Exception ignored) {
-                // Ignore cancel failure
+        if (shouldStopCurrent) {
+            IncomingCallActivity.dismissIfActive(forceStopActive ? "" : safeCallId);
+            if (ctx != null) {
+                try {
+                    NotificationManagerCompat.from(ctx).cancel(CALL_NOTIFICATION_ID);
+                } catch (Exception ignored) {
+                    // Ignore cancel failure
+                }
             }
         }
     }

@@ -18,29 +18,39 @@ public class CallActionReceiver extends BroadcastReceiver {
 
     public static final String ACTION_DECLINE_CALL = "com.chatterai.app.ACTION_DECLINE_CALL";
 
-    @Override
-    public void onReceive(Context context, Intent intent) {
-        if (context == null || intent == null) return;
-        if (!ACTION_DECLINE_CALL.equals(intent.getAction())) return;
+    public static void performDecline(Context context, String rawCallId) {
+        performDecline(context, rawCallId, null);
+    }
 
-        String rawCallId = intent.getStringExtra(MainActivity.EXTRA_CALL_ID);
+    private static void performDecline(Context context, String rawCallId, Runnable onFinished) {
+        if (context == null) {
+            if (onFinished != null) onFinished.run();
+            return;
+        }
+        Context appCtx = context.getApplicationContext();
         String activeRingingCallId = CallAlertManager.getActiveRingingCallId();
         String cleanCallId = rawCallId != null ? rawCallId.trim() : "";
         String effectiveCallId = !cleanCallId.isEmpty() ? cleanCallId : activeRingingCallId;
 
-        CallAlertManager.stopIncomingCallAlert(context, effectiveCallId, true);
+        CallAlertManager.stopIncomingCallAlert(appCtx, effectiveCallId, true);
         if (!effectiveCallId.isEmpty()) {
             NativeNotificationsPlugin.notifyCallDeclined(effectiveCallId);
         }
 
-        if (effectiveCallId.isEmpty()) return;
-        String authToken = ChatterSessionStore.getAuthToken(context);
-        String apiBaseUrl = ChatterSessionStore.getApiBaseUrl(context);
-        if (authToken.isEmpty() || apiBaseUrl.isEmpty()) return;
+        if (effectiveCallId.isEmpty()) {
+            if (onFinished != null) onFinished.run();
+            return;
+        }
+        String authToken = ChatterSessionStore.getAuthToken(appCtx);
+        String apiBaseUrl = ChatterSessionStore.getApiBaseUrl(appCtx);
+        if (authToken.isEmpty() || apiBaseUrl.isEmpty()) {
+            if (onFinished != null) onFinished.run();
+            return;
+        }
 
         PowerManager.WakeLock wakeLock = null;
         try {
-            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "chatterai:DeclineCallWake");
                 wakeLock.acquire(12000L);
@@ -51,7 +61,6 @@ public class CallActionReceiver extends BroadcastReceiver {
         final PowerManager.WakeLock declineWakeLock = wakeLock;
         final String targetCallId = effectiveCallId;
 
-        final PendingResult pendingResult = goAsync();
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
@@ -87,8 +96,20 @@ public class CallActionReceiver extends BroadcastReceiver {
                         // Ignore wake lock release errors
                     }
                 }
-                pendingResult.finish();
+                if (onFinished != null) {
+                    onFinished.run();
+                }
             }
         }).start();
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (context == null || intent == null) return;
+        if (!ACTION_DECLINE_CALL.equals(intent.getAction())) return;
+
+        String rawCallId = intent.getStringExtra(MainActivity.EXTRA_CALL_ID);
+        final PendingResult pendingResult = goAsync();
+        performDecline(context, rawCallId, pendingResult::finish);
     }
 }

@@ -38,6 +38,7 @@ public class MainActivity extends BridgeActivity {
     private final Runnable failsafeHideRunnable = this::hideStartupOverlay;
     private volatile String pendingDmRoomId = "";
     private volatile PendingCallIntent pendingCallIntent = null;
+    private volatile boolean showingOverLockScreenForCall = false;
 
     private static String sanitizeRouteToken(String raw) {
         if (raw == null) return "";
@@ -52,7 +53,9 @@ public class MainActivity extends BridgeActivity {
     private void enableLockScreenTurnOnIfNeeded(Intent intent) {
         if (intent == null) return;
         String callId = sanitizeRouteToken(intent.getStringExtra(EXTRA_CALL_ID));
-        if (callId.isEmpty()) return;
+        String action = sanitizeCallAction(intent.getStringExtra(EXTRA_CALL_ACTION));
+        if (callId.isEmpty() || !"accept".equals(action)) return;
+        showingOverLockScreenForCall = true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -62,6 +65,23 @@ public class MainActivity extends BridgeActivity {
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             );
         }
+    }
+
+    public void clearLockScreenCallFlags() {
+        if (!showingOverLockScreenForCall || pendingCallIntent != null) return;
+        showingOverLockScreenForCall = false;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(false);
+                setTurnScreenOn(false);
+            } else {
+                getWindow().clearFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                );
+            }
+        });
     }
 
     private void handleNotificationIntent(Intent intent, boolean dispatchToBridge) {

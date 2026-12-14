@@ -1,5 +1,6 @@
 package com.chatterai.app;
 
+import android.app.Activity;
 import android.content.Context;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -149,6 +150,10 @@ public class CallAudioPlugin extends Plugin {
     @PluginMethod
     public void resetAudioSession(PluginCall call) {
         resetAudioInternal();
+        Activity activity = getActivity();
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).clearLockScreenCallFlags();
+        }
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
