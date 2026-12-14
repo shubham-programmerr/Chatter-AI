@@ -3,7 +3,7 @@ import { UserAvatar } from '../Common/DemoPersonAvatar';
 import { splitMessageWithMentions } from '../../utils/mentions';
 import { QUICK_REACTION_EMOJIS, recordRecentEmoji } from '../../utils/emojiCatalog';
 import { formatReplyPreviewData } from '../../utils/replyPreview';
-import { formatCallTimer } from '../../utils/ringtone';
+import { formatCallHistorySummary } from '../../utils/ringtone';
 import VoiceMessagePlayer from './VoiceMessagePlayer';
 
 const LONG_PRESS_DELAY_MS = 450;
@@ -663,6 +663,8 @@ const MessagePhoto = ({ fileUrl, caption, hasCaption, onOpen }) => {
 const MessageBubble = ({
   message,
   isCurrentUser,
+  currentUserId = '',
+  dmPeerUsername = '',
   isAdminView = false,
   isBot,
   currentUsername = '',
@@ -1177,15 +1179,21 @@ const MessageBubble = ({
     const durationSec = Number(message.callInfo?.durationSec) || 0;
     const isCompleted = callStatus === 'completed';
     const isMissedOrFailed = callStatus === 'missed' || callStatus === 'declined' || callStatus === 'failed';
-    const labelText = isCompleted
-      ? `Voice call · ${formatCallTimer(durationSec)}`
-      : callStatus === 'declined'
-        ? 'Call declined'
-        : callStatus === 'canceled'
-          ? 'Call canceled'
-          : callStatus === 'failed'
-            ? 'Call failed'
-            : 'Missed voice call';
+    const callerId =
+      message.callInfo?.callerId ||
+      message.sender?._id ||
+      (typeof message.sender === 'string' ? message.sender : '');
+    const labelText = formatCallHistorySummary({
+      status: callStatus,
+      durationSec,
+      callerId,
+      recipientId: message.callInfo?.recipientId,
+      callerUsername: message.sender?.username || message.senderUsername,
+      currentUserId,
+      peerUsername: dmPeerUsername,
+      isCallerCurrentUser: isCurrentUser,
+      isAdminView
+    });
 
     return (
       <div
@@ -1193,7 +1201,7 @@ const MessageBubble = ({
         className={`relative flex justify-center my-2 ${rowHighlightClass} animate-fadeIn select-none`}
       >
         <div
-          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border shadow-sm ${
+          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border shadow-sm max-w-[92%] flex-wrap justify-center text-center ${
             isCompleted
               ? 'bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
               : isMissedOrFailed

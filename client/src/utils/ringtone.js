@@ -269,3 +269,70 @@ export const formatCallTimer = (totalSeconds) => {
   const secs = safe % 60;
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 };
+
+export const formatCallHistorySummary = ({
+  status = 'missed',
+  durationSec = 0,
+  callerId = '',
+  recipientId = '',
+  callerUsername = '',
+  currentUserId = '',
+  peerUsername = '',
+  isCallerCurrentUser = null,
+  isAdminView = false
+} = {}) => {
+  const safeStatus = status || 'missed';
+  const durationLabel = formatCallTimer(durationSec);
+  const myId = currentUserId ? String(currentUserId) : '';
+  const callerIdStr = callerId ? String(callerId) : '';
+  const recipientIdStr = recipientId ? String(recipientId) : '';
+  const cleanPeer = typeof peerUsername === 'string' ? peerUsername.trim().replace(/^@+/, '') : '';
+  const cleanCaller = typeof callerUsername === 'string' ? callerUsername.trim().replace(/^@+/, '') : '';
+
+  const viewerIsParticipant = !myId
+    ? isCallerCurrentUser !== null
+    : callerIdStr === myId || recipientIdStr === myId || !recipientIdStr;
+  const hasIdentityContext = Boolean(cleanPeer || cleanCaller || (myId && callerIdStr));
+
+  let directionPrefix = '';
+  if (hasIdentityContext) {
+    if (isAdminView && myId && !viewerIsParticipant) {
+      directionPrefix = cleanCaller ? `@${cleanCaller} called` : 'Voice call';
+    } else {
+      const iCalled = myId && callerIdStr
+        ? callerIdStr === myId
+        : typeof isCallerCurrentUser === 'boolean'
+          ? isCallerCurrentUser
+          : null;
+
+      if (iCalled === true) {
+        directionPrefix = cleanPeer ? `You called @${cleanPeer}` : 'You called';
+      } else if (iCalled === false) {
+        const targetName = cleanPeer || cleanCaller;
+        directionPrefix = targetName ? `@${targetName} called you` : 'Incoming call';
+      }
+    }
+  }
+
+  if (!directionPrefix) {
+    const fallbackByStatus = {
+      completed: `Voice call · ${durationLabel}`,
+      declined: 'Call declined',
+      canceled: 'Call canceled',
+      failed: 'Call failed',
+      missed: 'Missed voice call'
+    };
+    return fallbackByStatus[safeStatus] || 'Missed voice call';
+  }
+
+  if (safeStatus === 'completed') {
+    return `${directionPrefix} · ${durationLabel}`;
+  }
+  const statusSuffix = {
+    declined: 'Declined',
+    canceled: 'Canceled',
+    failed: 'Failed',
+    missed: directionPrefix.startsWith('You called') ? 'No answer' : 'Missed'
+  };
+  return `${directionPrefix} · ${statusSuffix[safeStatus] || 'Missed'}`;
+};

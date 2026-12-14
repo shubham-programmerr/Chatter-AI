@@ -1160,6 +1160,8 @@ const ChatWindow = ({
                     key={msg.clientMsgId || msg._id}
                     message={msg}
                     isCurrentUser={msg.sender?._id === currentUser?._id}
+                    currentUserId={currentUser?._id || ''}
+                    dmPeerUsername={dmPeerUsername}
                     isAdminView={Boolean(currentUser?.isAdmin)}
                     isBot={msg.isBot}
                     currentUsername={currentUser?.username}

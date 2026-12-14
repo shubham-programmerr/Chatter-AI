@@ -1,9 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { UserAvatar } from '../Common/DemoPersonAvatar';
+import { formatCallHistorySummary } from '../../utils/ringtone';
 
-const formatShortPreview = (lastMessage) => {
+const formatShortPreview = (lastMessage, peer) => {
   if (!lastMessage) return 'No messages yet';
   if (lastMessage.isDeleted) return '🚫 Message was deleted';
+  if (lastMessage.messageType === 'call' || lastMessage.callInfo?.status) {
+    const callStatus = lastMessage.callInfo?.status || 'missed';
+    const isMissedOrFailed = callStatus === 'missed' || callStatus === 'declined' || callStatus === 'failed';
+    const callerId = String(lastMessage.callInfo?.callerId || lastMessage.senderId || '');
+    const peerId = peer?._id ? String(peer._id) : '';
+    const summary = formatCallHistorySummary({
+      status: callStatus,
+      durationSec: lastMessage.callInfo?.durationSec || 0,
+      callerId,
+      recipientId: lastMessage.callInfo?.recipientId,
+      callerUsername: lastMessage.senderUsername,
+      peerUsername: peer?.username,
+      isCallerCurrentUser: peerId && callerId ? callerId !== peerId : null
+    });
+    return `${isMissedOrFailed ? '📵' : '📞'} ${summary}`;
+  }
   const hasPhoto = Boolean(lastMessage.hasPhoto || lastMessage.fileUrl);
   const hasAudio = Boolean(lastMessage.hasAudio || lastMessage.audioUrl);
   if (hasPhoto && !lastMessage.content) return '📷 Shared a photo';
@@ -376,7 +393,7 @@ const FriendsDmPanel = ({
                         )}
                       </div>
                       <p className="text-xs md:text-sm text-gray-500 dark:text-slate-400 truncate mt-0.5 select-none">
-                        {formatShortPreview(thread.lastMessage)}
+                        {formatShortPreview(thread.lastMessage, peer)}
                       </p>
                     </div>
                   </div>
