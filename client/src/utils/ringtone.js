@@ -306,10 +306,9 @@ export const formatCallHistorySummary = ({
           : null;
 
       if (iCalled === true) {
-        directionPrefix = cleanPeer ? `You called @${cleanPeer}` : 'You called';
+        directionPrefix = 'You called';
       } else if (iCalled === false) {
-        const targetName = cleanPeer || cleanCaller;
-        directionPrefix = targetName ? `@${targetName} called you` : 'Incoming call';
+        directionPrefix = 'They called';
       }
     }
   }
