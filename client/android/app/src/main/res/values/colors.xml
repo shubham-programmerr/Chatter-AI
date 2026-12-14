@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="splash_background">#FFFFFF</color>
+    <color name="chatter_notif_title">#111827</color>
+    <color name="chatter_notif_subtitle">#4B5563</color>
 </resources>

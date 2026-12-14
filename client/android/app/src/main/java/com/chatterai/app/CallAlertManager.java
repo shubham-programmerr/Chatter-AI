@@ -27,6 +27,8 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.provider.Settings;
+import android.widget.RemoteViews;
+import androidx.annotation.LayoutRes;
 import androidx.annotation.RawRes;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
@@ -849,25 +851,15 @@ public final class CallAlertManager {
             declineIntent.putExtra(MainActivity.EXTRA_CALL_ID, safeCallId);
             PendingIntent declinePending = PendingIntent.getBroadcast(ctx, CALL_NOTIFICATION_ID + 2, declineIntent, piFlags);
 
-            NotificationCompat.Builder callNotif = new NotificationCompat.Builder(ctx, CALL_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_chatterai)
-                .setLargeIcon(getAppLogoBitmap(ctx))
-                .setColor(Color.parseColor("#10B981"))
-                .setContentTitle("Incoming voice call")
-                .setContentText(cleanCaller + " is calling...")
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setOngoing(true)
-                .setAutoCancel(true)
-                .setSound(null)
-                .setContentIntent(lockedOrAsleep ? lockScreenPending : openPending)
-                .addAction(0, "Decline", declinePending)
-                .addAction(0, "Accept", acceptPending);
-
-            if (lockedOrAsleep) {
-                callNotif.setFullScreenIntent(lockScreenPending, true);
-            }
+            NotificationCompat.Builder callNotif = buildIncomingCallNotification(
+                ctx,
+                cleanCaller,
+                lockedOrAsleep,
+                openPending,
+                lockScreenPending,
+                acceptPending,
+                declinePending
+            );
 
             try {
                 NotificationManagerCompat.from(ctx).notify(CALL_NOTIFICATION_ID, callNotif.build());
@@ -875,6 +867,69 @@ public final class CallAlertManager {
                 // Ignore if notification permission revoked mid-session
             }
         }
+    }
+
+    private static RemoteViews buildCallNotificationRemoteViews(
+        Context ctx,
+        @LayoutRes int layoutResId,
+        String callerSubtitle,
+        PendingIntent declinePending,
+        PendingIntent acceptPending
+    ) {
+        RemoteViews views = new RemoteViews(ctx.getPackageName(), layoutResId);
+        views.setTextViewText(R.id.tvNotifCallTitle, "Incoming voice call");
+        views.setTextViewText(R.id.tvNotifCallCaller, callerSubtitle);
+        views.setOnClickPendingIntent(R.id.btnNotifDecline, declinePending);
+        views.setOnClickPendingIntent(R.id.btnNotifAccept, acceptPending);
+        return views;
+    }
+
+    private static NotificationCompat.Builder buildIncomingCallNotification(
+        Context ctx,
+        String cleanCaller,
+        boolean lockedOrAsleep,
+        PendingIntent openPending,
+        PendingIntent lockScreenPending,
+        PendingIntent acceptPending,
+        PendingIntent declinePending
+    ) {
+        String callerSubtitle = cleanCaller + " is calling...";
+        RemoteViews compactView = buildCallNotificationRemoteViews(
+            ctx,
+            R.layout.notification_call_compact,
+            callerSubtitle,
+            declinePending,
+            acceptPending
+        );
+        RemoteViews expandedView = buildCallNotificationRemoteViews(
+            ctx,
+            R.layout.notification_call_expanded,
+            callerSubtitle,
+            declinePending,
+            acceptPending
+        );
+
+        NotificationCompat.Builder callNotif = new NotificationCompat.Builder(ctx, CALL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_chatterai)
+            .setColor(Color.parseColor("#10B981"))
+            .setContentTitle("Incoming voice call")
+            .setContentText(callerSubtitle)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(true)
+            .setSound(null)
+            .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(compactView)
+            .setCustomBigContentView(expandedView)
+            .setCustomHeadsUpContentView(expandedView)
+            .setContentIntent(lockedOrAsleep ? lockScreenPending : openPending);
+
+        if (lockedOrAsleep) {
+            callNotif.setFullScreenIntent(lockScreenPending, true);
+        }
+        return callNotif;
     }
 
     public static String getActiveRingingCallId() {
