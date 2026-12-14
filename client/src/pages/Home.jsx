@@ -22,6 +22,16 @@ import {
 } from '../utils/roomCache';
 
 const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace('localhost', window.location.hostname !== 'localhost' ? window.location.hostname : 'localhost');
+const API_WAKE_TIMEOUT_MS = 35000;
+const WAKE_BANNER_DELAY_MS = 2500;
+const WAKE_RETRY_DELAYS_MS = [4000, 8000];
+
+const isTransientWakeError = (err) => {
+  if (!err || err.code === 'ERR_CANCELED' || axios.isCancel?.(err)) return false;
+  if (!err.response) return true;
+  if (err.code === 'ECONNABORTED') return true;
+  return Number(err.response.status || 0) >= 502;
+};
 
 const RoomActionIcon = ({ locked, passwordProtected }) => {
   if (locked || passwordProtected) {
@@ -55,6 +65,82 @@ const Home = () => {
     onRoomKicked,
     onRoomKickLifted
   } = useSocket();
+  const [serverWaking, setServerWaking] = useState(false);
+  const isMountedRef = useRef(true);
+  const wakeDelayTimerRef = useRef(null);
+  const activeWakeRequestsRef = useRef(0);
+  const retryTimersRef = useRef({});
+  const wakeCtrlRef = useRef({});
+
+  const clearWakeTimers = useCallback(() => {
+    if (wakeDelayTimerRef.current) {
+      clearTimeout(wakeDelayTimerRef.current);
+      wakeDelayTimerRef.current = null;
+    }
+    const timers = retryTimersRef.current;
+    Object.values(timers).forEach((timerId) => clearTimeout(timerId));
+    Object.keys(timers).forEach((k) => delete timers[k]);
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearWakeTimers();
+    };
+  }, [clearWakeTimers]);
+
+  wakeCtrlRef.current = {
+    beginWakeRequest: (key) => {
+      const existing = retryTimersRef.current[key];
+      if (existing) {
+        clearTimeout(existing);
+        delete retryTimersRef.current[key];
+      }
+      activeWakeRequestsRef.current += 1;
+      if (!wakeDelayTimerRef.current) {
+        wakeDelayTimerRef.current = setTimeout(() => {
+          wakeDelayTimerRef.current = null;
+          if (isMountedRef.current && activeWakeRequestsRef.current > 0) {
+            setServerWaking(true);
+          }
+        }, WAKE_BANNER_DELAY_MS);
+      }
+    },
+    scheduleWakeRetry: (key, attempt, retryFn) => {
+      if (!isMountedRef.current || attempt >= WAKE_RETRY_DELAYS_MS.length) {
+        return false;
+      }
+      if (retryTimersRef.current[key]) {
+        clearTimeout(retryTimersRef.current[key]);
+      }
+      setServerWaking(true);
+      const timerId = setTimeout(() => {
+        delete retryTimersRef.current[key];
+        if (isMountedRef.current) {
+          retryFn();
+        }
+      }, WAKE_RETRY_DELAYS_MS[attempt]);
+      retryTimersRef.current[key] = timerId;
+      return true;
+    },
+    finishWakeRequest: ({ willRetry = false, succeeded = false } = {}) => {
+      activeWakeRequestsRef.current = Math.max(0, activeWakeRequestsRef.current - 1);
+      const hasPendingRetries = Object.keys(retryTimersRef.current).length > 0;
+      if (willRetry) {
+        if (isMountedRef.current) setServerWaking(true);
+        return;
+      }
+      if (!hasPendingRetries && (succeeded || activeWakeRequestsRef.current === 0)) {
+        if (wakeDelayTimerRef.current) {
+          clearTimeout(wakeDelayTimerRef.current);
+          wakeDelayTimerRef.current = null;
+        }
+        if (isMountedRef.current) setServerWaking(false);
+      }
+    }
+  };
+
   const [activeHomeTab, setActiveHomeTab] = useState(() =>
     location.search.includes('tab=friends') || location.state?.openTab === 'friends' ? 'friends' : 'rooms'
   );
@@ -176,11 +262,14 @@ const Home = () => {
   );
 
   const fetchFriendsOverview = useCallback(
-    async ({ silent = false } = {}) => {
+    async ({ silent = false, attempt = 0 } = {}) => {
       if (!token) return;
       if (!silent) {
         setLoadingFriends(true);
       }
+      let willRetry = false;
+      let succeeded = false;
+      wakeCtrlRef.current.beginWakeRequest('friends');
       try {
         const payload = await fetchFriendsOverviewDeduplicated({
           token,
@@ -189,17 +278,31 @@ const Home = () => {
         });
         applyFriendsOverviewData(payload, { warmTopThreads: true });
         setFriendBannerError('');
+        succeeded = true;
       } catch (err) {
         console.error('Failed to fetch friends overview:', err);
-        if (!silent) {
+        if (
+          isTransientWakeError(err) &&
+          wakeCtrlRef.current.scheduleWakeRetry('friends', attempt, () =>
+            wakeCtrlRef.current.retryFriends?.(silent, attempt + 1)
+          )
+        ) {
+          willRetry = true;
+        } else if (!silent) {
           setFriendBannerError(err.response?.data?.error || 'Failed to load friends and DMs');
         }
       } finally {
-        setLoadingFriends(false);
+        wakeCtrlRef.current.finishWakeRequest({ willRetry, succeeded });
+        if (!willRetry) {
+          setLoadingFriends(false);
+        }
       }
     },
     [token, user?._id, applyFriendsOverviewData]
   );
+
+  wakeCtrlRef.current.retryFriends = (silentFlag, nextAttempt) =>
+    fetchFriendsOverview({ silent: silentFlag, attempt: nextAttempt });
 
   useEffect(() => {
     return () => {
@@ -593,13 +696,17 @@ const Home = () => {
     }
   }, [token, isLoadingRooms, loadingFriends]);
 
-  const fetchRooms = async (page = 1, { background = false } = {}) => {
+  const fetchRooms = async (page = 1, { background = false, attempt = 0 } = {}) => {
     if (!background) {
       setIsLoadingRooms(true);
     }
+    let willRetry = false;
+    let succeeded = false;
+    wakeCtrlRef.current.beginWakeRequest('rooms');
     try {
       const response = await axios.get(`${API_URL}/rooms?page=${page}&limit=15`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
+        timeout: API_WAKE_TIMEOUT_MS
       });
       const { rooms: roomsData, pagination } = response.data;
       setRooms(roomsData);
@@ -607,6 +714,7 @@ const Home = () => {
       setTotalPages(pagination.pages);
       setTotalRooms(pagination.total);
       setCachedHomeRooms(user?._id, pagination.page, { rooms: roomsData, pagination });
+      succeeded = true;
 
       // Silently warm top accessible room after initial render/overview settle
       const firstAccessible = roomsData.find((r) => !r.isPrivate || canEnterRoomDirectly(r));
@@ -618,11 +726,21 @@ const Home = () => {
       }
     } catch (err) {
       console.error('Failed to fetch rooms', err);
-      if (!background) {
+      if (
+        isTransientWakeError(err) &&
+        wakeCtrlRef.current.scheduleWakeRetry('rooms', attempt, () =>
+          fetchRooms(page, { background, attempt: attempt + 1 })
+        )
+      ) {
+        willRetry = true;
+      } else if (!background) {
         setError('Failed to load rooms');
       }
     } finally {
-      setIsLoadingRooms(false);
+      wakeCtrlRef.current.finishWakeRequest({ willRetry, succeeded });
+      if (!willRetry) {
+        setIsLoadingRooms(false);
+      }
     }
   };
 
@@ -1043,6 +1161,15 @@ const Home = () => {
 
           {/* Rooms / Friends & DMs Section */}
           <div className="lg:col-span-2">
+            {serverWaking && (
+              <div
+                role="status"
+                className="mb-3 px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-200 text-xs font-medium flex items-center gap-2"
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse flex-shrink-0" />
+                <span>Waking server &amp; syncing latest rooms and DMs...</span>
+              </div>
+            )}
             <div className="mb-4 flex items-center justify-between gap-3 flex-wrap">
               <div
                 className="inline-flex rounded-xl bg-white dark:bg-slate-900 p-1 shadow-sm border border-gray-200 dark:border-slate-800 select-none"

@@ -4,6 +4,8 @@ const ROOM_LIST_PREFIX = 'chatterai_rooms_cache_v2_';
 const FRIENDS_OVERVIEW_PREFIX = 'chatterai_friends_cache_v1_';
 const CHAT_STATE_PREFIX = 'chatterai_chat_cache_v1_';
 const MAX_CHAT_CACHE_JSON_CHARS = 1500000;
+const MAX_PERSISTENT_CACHE_JSON_CHARS = 350000;
+const API_WAKE_TIMEOUT_MS = 35000;
 const PREFETCH_FRESH_MS = 15000;
 const FRIENDS_PREFETCH_FRESH_MS = 12000;
 
@@ -20,22 +22,76 @@ export const hydrateCompactMessages = (rawMessages = [], profiles = {}) =>
     };
   });
 
-const safeReadJson = (key) => {
-  if (typeof sessionStorage === 'undefined') return null;
+const CACHE_KEY_PREFIXES = [
+  'chatterai_rooms_cache_',
+  FRIENDS_OVERVIEW_PREFIX,
+  CHAT_STATE_PREFIX
+];
+
+const getCacheStorages = () => {
+  const storages = [];
   try {
-    const raw = sessionStorage.getItem(key);
-    return raw ? JSON.parse(raw) : null;
+    if (typeof localStorage !== 'undefined') storages.push(localStorage);
   } catch {
-    return null;
+    // Ignore storage access failures
   }
+  try {
+    if (typeof sessionStorage !== 'undefined') storages.push(sessionStorage);
+  } catch {
+    // Ignore storage access failures
+  }
+  return storages;
 };
 
-const safeWriteJson = (key, value) => {
-  if (typeof sessionStorage === 'undefined') return;
+const resolveStorage = (persistent = false) => {
+  try {
+    if (persistent && typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    // Fall back to sessionStorage
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  } catch {
+    // Ignore storage access failures
+  }
+  return null;
+};
+
+const safeReadJson = (key, { persistent = false } = {}) => {
+  const storages = [];
+  const primary = resolveStorage(persistent);
+  if (primary) storages.push(primary);
+  if (persistent) {
+    try {
+      if (typeof sessionStorage !== 'undefined' && sessionStorage !== primary) {
+        storages.push(sessionStorage);
+      }
+    } catch {
+      // Ignore storage access failures
+    }
+  }
+  for (const storage of storages) {
+    try {
+      const raw = storage.getItem(key);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // Ignore storage parse/access errors and check next storage
+    }
+  }
+  return null;
+};
+
+const safeWriteJson = (
+  key,
+  value,
+  { persistent = false, maxChars = MAX_CHAT_CACHE_JSON_CHARS } = {}
+) => {
+  const storage = resolveStorage(persistent);
+  if (!storage) return;
   try {
     const serialized = JSON.stringify(value);
-    if (serialized.length > MAX_CHAT_CACHE_JSON_CHARS) return;
-    sessionStorage.setItem(key, serialized);
+    if (serialized.length > maxChars) return;
+    storage.setItem(key, serialized);
   } catch {
     // Ignore storage quota / private mode failures gracefully
   }
@@ -43,28 +99,36 @@ const safeWriteJson = (key, value) => {
 
 export const getCachedHomeRooms = (userId, page = 1) => {
   if (!userId) return null;
-  return safeReadJson(`${ROOM_LIST_PREFIX}${userId}_p${page}`);
+  return safeReadJson(`${ROOM_LIST_PREFIX}${userId}_p${page}`, { persistent: true });
 };
 
 export const setCachedHomeRooms = (userId, page = 1, payload) => {
   if (!userId || !payload) return;
-  safeWriteJson(`${ROOM_LIST_PREFIX}${userId}_p${page}`, {
-    ...payload,
-    cachedAt: Date.now()
-  });
+  safeWriteJson(
+    `${ROOM_LIST_PREFIX}${userId}_p${page}`,
+    {
+      ...payload,
+      cachedAt: Date.now()
+    },
+    { persistent: true, maxChars: MAX_PERSISTENT_CACHE_JSON_CHARS }
+  );
 };
 
 export const getCachedFriendsOverview = (userId) => {
   if (!userId) return null;
-  return safeReadJson(`${FRIENDS_OVERVIEW_PREFIX}${userId}`);
+  return safeReadJson(`${FRIENDS_OVERVIEW_PREFIX}${userId}`, { persistent: true });
 };
 
 export const setCachedFriendsOverview = (userId, payload) => {
   if (!userId || !payload) return;
-  safeWriteJson(`${FRIENDS_OVERVIEW_PREFIX}${userId}`, {
-    ...payload,
-    cachedAt: Date.now()
-  });
+  safeWriteJson(
+    `${FRIENDS_OVERVIEW_PREFIX}${userId}`,
+    {
+      ...payload,
+      cachedAt: Date.now()
+    },
+    { persistent: true, maxChars: MAX_PERSISTENT_CACHE_JSON_CHARS }
+  );
 };
 
 export const getCachedChatState = (userId, roomId) => {
@@ -127,23 +191,19 @@ export const clearCachedChatState = (userId, roomId) => {
 export const clearAllRoomSessionCache = () => {
   inflightBootstraps.clear();
   inflightFriendsOverviews.clear();
-  if (typeof sessionStorage === 'undefined') return;
-  try {
-    const keysToRemove = [];
-    for (let i = 0; i < sessionStorage.length; i += 1) {
-      const k = sessionStorage.key(i);
-      if (
-        k &&
-        (k.startsWith('chatterai_rooms_cache_') ||
-          k.startsWith(FRIENDS_OVERVIEW_PREFIX) ||
-          k.startsWith(CHAT_STATE_PREFIX))
-      ) {
-        keysToRemove.push(k);
+  for (const storage of getCacheStorages()) {
+    try {
+      const keysToRemove = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const k = storage.key(i);
+        if (k && CACHE_KEY_PREFIXES.some((prefix) => k.startsWith(prefix))) {
+          keysToRemove.push(k);
+        }
       }
+      keysToRemove.forEach((k) => storage.removeItem(k));
+    } catch {
+      // Ignore storage errors
     }
-    keysToRemove.forEach((k) => sessionStorage.removeItem(k));
-  } catch {
-    // Ignore storage errors
   }
 };
 
@@ -160,7 +220,8 @@ export const fetchRoomBootstrapDeduplicated = ({ roomId, token, userId, apiUrl, 
   const query = prefetch ? '?limit=30&prefetch=1' : '?limit=30';
   const reqPromise = axios
     .get(`${apiUrl}/rooms/${roomId}/bootstrap${query}`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
+      timeout: API_WAKE_TIMEOUT_MS
     })
     .then((response) => {
       const {
@@ -216,7 +277,8 @@ export const fetchFriendsOverviewDeduplicated = ({ token, userId, apiUrl }) => {
 
   const reqPromise = axios
     .get(`${apiUrl}/friends/overview`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
+      timeout: API_WAKE_TIMEOUT_MS
     })
     .then((res) => {
       const payload = {

@@ -69,7 +69,10 @@ const globalLimiter = rateLimit({
   max: 200,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => (req.originalUrl || '').startsWith('/api/push/stream'),
+  skip: (req) => {
+    const url = req.originalUrl || '';
+    return url.startsWith('/api/push/stream') || url.startsWith('/api/health');
+  },
   message: { error: 'Too many requests, please slow down.' }
 });
 app.use(globalLimiter);
@@ -113,6 +116,14 @@ app.set('io', io);
 // --- ROUTES ---
 app.get('/', (req, res) => {
   res.send('ChatterAI API is running...');
+});
+
+app.get('/api/health', (req, res) => {
+  res.status(200).json({
+    ok: true,
+    status: 'awake',
+    uptimeSec: Math.round(process.uptime())
+  });
 });
 
 // Authentication Routes (rate limited - 10 per 15min)
@@ -166,7 +177,7 @@ const connectDB = async () => {
     const Room = require('./models/Room');
     const { backfillMissingUniqueIds } = require('./utils/userUniqueId');
 
-    // Clear stale live presence left behind by previous server shutdowns/crashes (0 sockets exist at boot)
+    // Clear stale live presence left behind by previous shutdowns before sockets accept joins
     try {
       await Promise.all([
         Room.updateMany({ 'users.0': { $exists: true } }, { $set: { users: [] } }),
@@ -177,41 +188,44 @@ const connectDB = async () => {
       console.log('ℹ️ Presence cleanup note:', cleanupErr.message);
     }
 
-    backfillMissingUniqueIds(userModel)
-      .then((count) => {
-        if (count > 0) console.log(`🆔 Backfilled unique IDs for ${count} existing user(s)`);
-      })
-      .catch((err) => {
-        console.log('ℹ️ Unique ID backfill note:', err.message);
-      });
-
-    // Fix: Drop the old unique googleId index if it exists
-    const collection = userModel.collection;
-    
-    try {
-      // List all indexes
-      const indexes = await collection.getIndexes();
-      console.log('📋 Current indexes:', Object.keys(indexes));
-      
-      // Drop googleId_1 if it exists with unique constraint
-      if (indexes['googleId_1']) {
-        await collection.dropIndex('googleId_1');
-        console.log('✅ Dropped old googleId_1 index');
-      }
-    } catch (err) {
-      console.log('ℹ️ Index operation note:', err.message);
-    }
+    return { userModel, backfillMissingUniqueIds };
   } catch (error) {
     console.error(`❌ Error: ${error.message}`);
     process.exit(1);
   }
 };
 
+const runPostStartupMaintenance = ({ userModel, backfillMissingUniqueIds }) => {
+  backfillMissingUniqueIds(userModel)
+    .then((count) => {
+      if (count > 0) console.log(`🆔 Backfilled unique IDs for ${count} existing user(s)`);
+    })
+    .catch((err) => {
+      console.log('ℹ️ Unique ID backfill note:', err.message);
+    });
+
+  // Legacy one-time googleId unique index cleanup without delaying HTTP port bind
+  userModel.collection
+    .getIndexes()
+    .then(async (indexes) => {
+      if (indexes && indexes['googleId_1']) {
+        await userModel.collection.dropIndex('googleId_1');
+        console.log('✅ Dropped old googleId_1 index');
+      }
+    })
+    .catch((err) => {
+      console.log('ℹ️ Index operation note:', err.message);
+    });
+};
+
 // --- START SERVER ---
 const PORT = process.env.PORT || 5000;
 
-connectDB().then(() => {
+connectDB().then((maintenanceCtx) => {
   server.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);
+    if (maintenanceCtx) {
+      runPostStartupMaintenance(maintenanceCtx);
+    }
   });
 });
