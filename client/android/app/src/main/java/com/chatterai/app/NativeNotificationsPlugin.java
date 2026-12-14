@@ -122,6 +122,7 @@ public class NativeNotificationsPlugin extends Plugin {
         boolean soundEnabled = !Boolean.FALSE.equals(call.getBoolean("soundEnabled", true));
         boolean vibrateEnabled = !Boolean.FALSE.equals(call.getBoolean("vibrateEnabled", true));
         boolean showCallNotification = !Boolean.FALSE.equals(call.getBoolean("showCallNotification", true));
+        boolean mutedNotifications = Boolean.TRUE.equals(call.getBoolean("mutedNotifications", false));
         String callId = call.getString("callId", "");
         String callerUsername = call.getString("callerUsername", "Friend");
         String dmRoomId = call.getString("dmRoomId", "");
@@ -135,9 +136,9 @@ public class NativeNotificationsPlugin extends Plugin {
             dmRoomId,
             soundEnabled,
             vibrateEnabled,
-            showCallNotification,
+            showCallNotification && !mutedNotifications,
             timeoutMs,
-            false
+            mutedNotifications
         );
         call.resolve(new JSObject().put("ok", true));
     }

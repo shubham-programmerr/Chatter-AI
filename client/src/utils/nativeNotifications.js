@@ -59,6 +59,7 @@ export const startNativeIncomingCallRingtone = async ({
   soundEnabled = true,
   vibrateEnabled = true,
   showCallNotification = true,
+  mutedNotifications = false,
   ringTimeoutMs = 30000
 } = {}) => {
   if (!isNativeNotificationsSupported()) return { handled: false };
@@ -70,6 +71,7 @@ export const startNativeIncomingCallRingtone = async ({
       soundEnabled: Boolean(soundEnabled),
       vibrateEnabled: Boolean(vibrateEnabled),
       showCallNotification: Boolean(showCallNotification),
+      mutedNotifications: Boolean(mutedNotifications),
       ringTimeoutMs: Number.isFinite(Number(ringTimeoutMs)) ? Math.round(Number(ringTimeoutMs)) : 30000
     });
     return { handled: true, ...res };

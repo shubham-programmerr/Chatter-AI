@@ -1086,14 +1086,18 @@ export const CallProvider = ({ children }) => {
       }
 
       const activeUserId = userIdRef.current;
-      if (payload.dmRoomId && typeof payload.callRinging === 'boolean' && activeUserId) {
+      if (
+        payload.dmRoomId &&
+        (typeof payload.mutedNotifications === 'boolean' || typeof payload.callRinging === 'boolean') &&
+        activeUserId
+      ) {
         const current = getDmPrefsForRoom(activeUserId, payload.dmRoomId);
         setDmPrefsForRoom(activeUserId, payload.dmRoomId, {
           ...current,
           ...(typeof payload.mutedNotifications === 'boolean'
             ? { mutedNotifications: payload.mutedNotifications }
             : {}),
-          callRinging: payload.callRinging
+          ...(typeof payload.callRinging === 'boolean' ? { callRinging: payload.callRinging } : {})
         });
       }
 
@@ -1103,6 +1107,10 @@ export const CallProvider = ({ children }) => {
       );
       const isAutoAccepting = Boolean(autoAccepting || matchesPendingAccept);
       const localPrefs = payload.dmRoomId ? getDmPrefsForRoom(activeUserId, payload.dmRoomId) : null;
+      const isMutedDm =
+        typeof payload.mutedNotifications === 'boolean'
+          ? payload.mutedNotifications
+          : Boolean(localPrefs?.mutedNotifications);
       const effectiveSilent = Boolean(silent || isAutoAccepting);
       const shouldRingIncoming =
         !effectiveSilent &&
@@ -1152,7 +1160,8 @@ export const CallProvider = ({ children }) => {
             dmRoomId: payload.dmRoomId || '',
             soundEnabled: shouldRingIncoming,
             vibrateEnabled: shouldRingIncoming,
-            showCallNotification: true,
+            showCallNotification: !isMutedDm,
+            mutedNotifications: isMutedDm,
             ringTimeoutMs: payload.ringTimeoutMs || DEFAULT_CALL_RING_TIMEOUT_MS
           }).catch(() => {});
         }
@@ -1163,6 +1172,7 @@ export const CallProvider = ({ children }) => {
         const stopRing = startIncomingRingtone({ silent: !shouldRingIncoming });
         let browserCallNotif = null;
         if (
+          !isMutedDm &&
           shouldRingIncoming &&
           typeof window !== 'undefined' &&
           'Notification' in window &&

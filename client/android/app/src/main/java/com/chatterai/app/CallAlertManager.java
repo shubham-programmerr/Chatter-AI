@@ -132,6 +132,32 @@ public final class CallAlertManager {
         );
     }
 
+    public static boolean areNotificationsEnabledForChannel(Context ctx, String channelId) {
+        if (!isPostNotificationsGranted(ctx)) return false;
+        try {
+            NotificationManagerCompat nmc = NotificationManagerCompat.from(ctx);
+            if (!nmc.areNotificationsEnabled()) {
+                return false;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && channelId != null && !channelId.isEmpty()) {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    NotificationChannel ch = nm.getNotificationChannel(channelId);
+                    if (ch != null && ch.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                        return false;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Ignore inspection edge failures if basic permission is granted
+        }
+        return true;
+    }
+
+    public static boolean areCallNotificationsAllowed(Context ctx) {
+        return areNotificationsEnabledForChannel(ctx, CALL_CHANNEL_ID);
+    }
+
     public static boolean isDeviceLockedOrAsleep(Context ctx) {
         if (ctx == null) return false;
         try {
@@ -283,7 +309,7 @@ public final class CallAlertManager {
     ) {
         if (ctx == null) return false;
         ensureChannels(ctx);
-        if (!isPostNotificationsGranted(ctx)) return false;
+        if (!areNotificationsEnabledForChannel(ctx, DM_CHANNEL_ID)) return false;
         if (!shouldDispatchDmDedup(dedupKey)) return false;
 
         String safeRoom = dmRoomId != null ? dmRoomId.trim() : "";
@@ -487,6 +513,19 @@ public final class CallAlertManager {
             : DEFAULT_RING_TIMEOUT_MS;
         long clampedTimeoutMs = boundedRingMs + 1000L;
 
+        final boolean lockedOrAsleep = isDeviceLockedOrAsleep(ctx);
+        final boolean uiShowingUnlocked =
+            ChatterSessionStore.isAppForeground() &&
+            ChatterSessionStore.isUiSocketConnected() &&
+            !lockedOrAsleep;
+        final boolean notificationsAllowed = !mutedNotifications && areCallNotificationsAllowed(appCtx);
+        final boolean shouldShowBanner = showCallNotification && !uiShowingUnlocked && notificationsAllowed;
+        final boolean shouldAlertAudioOrVibe = uiShowingUnlocked || notificationsAllowed;
+
+        if (!uiShowingUnlocked && !notificationsAllowed) {
+            return;
+        }
+
         final long sessionId;
         synchronized (RING_LOCK) {
             long now = System.currentTimeMillis();
@@ -514,7 +553,7 @@ public final class CallAlertManager {
                 stopIncomingCallAlert(appCtx, safeCallId);
                 boolean uiActiveForeground =
                     ChatterSessionStore.isAppForeground() && ChatterSessionStore.isUiSocketConnected();
-                if (!mutedNotifications && !uiActiveForeground && !safeRoomId.isEmpty()) {
+                if (!mutedNotifications && areNotificationsEnabledForChannel(appCtx, DM_CHANNEL_ID) && !uiActiveForeground && !safeRoomId.isEmpty()) {
                     showDmNotification(
                         appCtx,
                         safeRoomId,
@@ -527,8 +566,7 @@ public final class CallAlertManager {
             HANDLER.postDelayed(autoStopRingRunnable, clampedTimeoutMs);
         }
 
-        final boolean lockedOrAsleep = isDeviceLockedOrAsleep(ctx);
-        if (lockedOrAsleep) {
+        if (lockedOrAsleep && notificationsAllowed) {
             try {
                 PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
                 if (pm != null) {
@@ -547,7 +585,7 @@ public final class CallAlertManager {
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         int ringerMode = am != null ? am.getRingerMode() : AudioManager.RINGER_MODE_NORMAL;
 
-        if (soundEnabled && ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+        if (shouldAlertAudioOrVibe && soundEnabled && ringerMode == AudioManager.RINGER_MODE_NORMAL) {
             boolean mediaStarted = false;
             boolean sessionCancelled = false;
             try {
@@ -635,7 +673,7 @@ public final class CallAlertManager {
             }
         }
 
-        if (vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT) {
+        if (shouldAlertAudioOrVibe && vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT) {
             synchronized (RING_LOCK) {
                 if (
                     incomingRingingNow &&
@@ -655,12 +693,7 @@ public final class CallAlertManager {
                 safeCallId.equals(activeRingingCallId);
         }
 
-        boolean uiShowingUnlocked =
-            ChatterSessionStore.isAppForeground() &&
-            ChatterSessionStore.isUiSocketConnected() &&
-            !lockedOrAsleep;
-
-        if (stillActiveForNotification && showCallNotification && !uiShowingUnlocked && isPostNotificationsGranted(ctx)) {
+        if (stillActiveForNotification && shouldShowBanner) {
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 piFlags |= PendingIntent.FLAG_IMMUTABLE;
