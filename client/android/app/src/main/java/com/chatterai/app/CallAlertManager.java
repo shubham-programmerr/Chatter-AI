@@ -9,6 +9,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -26,6 +27,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.provider.Settings;
+import androidx.annotation.RawRes;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -60,10 +62,13 @@ public final class CallAlertManager {
 
     private static MediaPlayer incomingRingPlayer = null;
     private static final Set<MediaPlayer> ACTIVE_RING_PLAYERS = new HashSet<>();
+    private static MediaPlayer outgoingRingbackPlayer = null;
+    private static final Set<MediaPlayer> ACTIVE_RINGBACK_PLAYERS = new HashSet<>();
     private static boolean incomingFallbackToneActive = false;
     private static ToneGenerator incomingFallbackToneGen = null;
     private static ToneGenerator outgoingRingbackToneGen = null;
     private static boolean outgoingRingbackActive = false;
+    private static long outgoingRingbackSessionId = 0L;
     private static String activeRingingCallId = "";
     private static boolean incomingRingingNow = false;
     private static long currentRingSessionId = 0L;
@@ -454,22 +459,7 @@ public final class CallAlertManager {
             ACTIVE_RING_PLAYERS.add(incomingRingPlayer);
             incomingRingPlayer = null;
         }
-        for (MediaPlayer player : new HashSet<>(ACTIVE_RING_PLAYERS)) {
-            if (player == null) continue;
-            try {
-                if (player.isPlaying()) {
-                    player.stop();
-                }
-            } catch (Exception ignored) {
-                // Ignore stop failure
-            }
-            try {
-                player.release();
-            } catch (Exception ignored) {
-                // Ignore release failure
-            }
-        }
-        ACTIVE_RING_PLAYERS.clear();
+        stopAndReleasePlayersLocked(ACTIVE_RING_PLAYERS);
 
         if (incomingFallbackToneGen != null) {
             try {
@@ -486,6 +476,69 @@ public final class CallAlertManager {
         }
 
         stopRingVibration(ctx);
+    }
+
+    private static void stopAndReleasePlayersLocked(Set<MediaPlayer> pool) {
+        if (pool == null || pool.isEmpty()) return;
+        for (MediaPlayer player : new HashSet<>(pool)) {
+            if (player == null) continue;
+            try {
+                if (player.isPlaying()) {
+                    player.stop();
+                }
+            } catch (Exception ignored) {
+                // Ignore stop failure
+            }
+            try {
+                player.release();
+            } catch (Exception ignored) {
+                // Ignore release failure
+            }
+        }
+        pool.clear();
+    }
+
+    private static MediaPlayer prepareLoopingRawPlayer(
+        Context ctx,
+        @RawRes int rawResId,
+        int usage,
+        int contentType
+    ) {
+        if (ctx == null) return null;
+        AssetFileDescriptor afd = null;
+        MediaPlayer mp = new MediaPlayer();
+        try {
+            afd = ctx.getResources().openRawResourceFd(rawResId);
+            if (afd == null) {
+                mp.release();
+                return null;
+            }
+            mp.setAudioAttributes(
+                new AudioAttributes.Builder()
+                    .setUsage(usage)
+                    .setContentType(contentType)
+                    .build()
+            );
+            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            mp.setLooping(true);
+            mp.prepare();
+            return mp;
+        } catch (Exception ignored) {
+            try {
+                mp.release();
+            } catch (Exception ignoredRelease) {
+                // Ignore release failure
+            }
+            return null;
+        } finally {
+            if (afd != null) {
+                try {
+                    afd.close();
+                } catch (Exception ignoredClose) {
+                    // Ignore descriptor close failure
+                }
+            }
+        }
     }
 
     public static void showIncomingCallAlert(
@@ -611,70 +664,102 @@ public final class CallAlertManager {
         if (shouldAlertAudioOrVibe && soundEnabled && ringerMode == AudioManager.RINGER_MODE_NORMAL) {
             boolean mediaStarted = false;
             boolean sessionCancelled = false;
-            try {
-                java.util.List<Uri> candidateUris = new java.util.ArrayList<>();
-                Uri actualRing = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE);
-                if (actualRing != null) candidateUris.add(actualRing);
-                if (Settings.System.DEFAULT_RINGTONE_URI != null && !candidateUris.contains(Settings.System.DEFAULT_RINGTONE_URI)) {
-                    candidateUris.add(Settings.System.DEFAULT_RINGTONE_URI);
-                }
-                Uri fallbackNotif = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-                if (fallbackNotif != null && !candidateUris.contains(fallbackNotif)) {
-                    candidateUris.add(fallbackNotif);
-                }
 
-                for (Uri ringUri : candidateUris) {
-                    if (ringUri == null) continue;
-                    MediaPlayer mp = new MediaPlayer();
-                    try {
-                        mp.setAudioAttributes(
-                            new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                        );
-                        mp.setDataSource(ctx, ringUri);
-                        mp.setLooping(true);
-                        mp.prepare();
-                        synchronized (RING_LOCK) {
-                            if (
-                                incomingRingingNow &&
-                                currentRingSessionId == sessionId &&
-                                safeCallId.equals(activeRingingCallId)
-                            ) {
-                                ACTIVE_RING_PLAYERS.add(mp);
-                                incomingRingPlayer = mp;
-                                mp.start();
-                                mediaStarted = true;
-                            } else {
-                                sessionCancelled = true;
-                                try {
-                                    mp.release();
-                                } catch (Exception ignoredRelease) {
-                                    // Ignore release failure
-                                }
-                            }
-                        }
-                        if (mediaStarted || sessionCancelled) {
-                            break;
-                        }
-                    } catch (Exception playerErr) {
-                        synchronized (RING_LOCK) {
-                            ACTIVE_RING_PLAYERS.remove(mp);
-                            if (incomingRingPlayer == mp) {
-                                incomingRingPlayer = null;
-                            }
-                        }
+            // Play custom ChatterAI signature ringtone first; fall back to device/tone defaults only on error
+            MediaPlayer customRingMp = prepareLoopingRawPlayer(
+                appCtx,
+                R.raw.chatterai_ringtone,
+                AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+                AudioAttributes.CONTENT_TYPE_SONIFICATION
+            );
+            if (customRingMp != null) {
+                synchronized (RING_LOCK) {
+                    if (
+                        incomingRingingNow &&
+                        currentRingSessionId == sessionId &&
+                        safeCallId.equals(activeRingingCallId)
+                    ) {
+                        ACTIVE_RING_PLAYERS.add(customRingMp);
+                        incomingRingPlayer = customRingMp;
+                        customRingMp.start();
+                        mediaStarted = true;
+                    } else {
+                        sessionCancelled = true;
                         try {
-                            mp.release();
+                            customRingMp.release();
                         } catch (Exception ignoredRelease) {
                             // Ignore release failure
                         }
-                        mediaStarted = false;
                     }
                 }
-            } catch (Exception ignored) {
-                mediaStarted = false;
+            }
+
+            if (!mediaStarted && !sessionCancelled) {
+                try {
+                    java.util.List<Uri> candidateUris = new java.util.ArrayList<>();
+                    Uri actualRing = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE);
+                    if (actualRing != null) candidateUris.add(actualRing);
+                    if (Settings.System.DEFAULT_RINGTONE_URI != null && !candidateUris.contains(Settings.System.DEFAULT_RINGTONE_URI)) {
+                        candidateUris.add(Settings.System.DEFAULT_RINGTONE_URI);
+                    }
+                    Uri fallbackNotif = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                    if (fallbackNotif != null && !candidateUris.contains(fallbackNotif)) {
+                        candidateUris.add(fallbackNotif);
+                    }
+
+                    for (Uri ringUri : candidateUris) {
+                        if (ringUri == null) continue;
+                        MediaPlayer mp = new MediaPlayer();
+                        try {
+                            mp.setAudioAttributes(
+                                new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            );
+                            mp.setDataSource(ctx, ringUri);
+                            mp.setLooping(true);
+                            mp.prepare();
+                            synchronized (RING_LOCK) {
+                                if (
+                                    incomingRingingNow &&
+                                    currentRingSessionId == sessionId &&
+                                    safeCallId.equals(activeRingingCallId)
+                                ) {
+                                    ACTIVE_RING_PLAYERS.add(mp);
+                                    incomingRingPlayer = mp;
+                                    mp.start();
+                                    mediaStarted = true;
+                                } else {
+                                    sessionCancelled = true;
+                                    try {
+                                        mp.release();
+                                    } catch (Exception ignoredRelease) {
+                                        // Ignore release failure
+                                    }
+                                }
+                            }
+                            if (mediaStarted || sessionCancelled) {
+                                break;
+                            }
+                        } catch (Exception playerErr) {
+                            synchronized (RING_LOCK) {
+                                ACTIVE_RING_PLAYERS.remove(mp);
+                                if (incomingRingPlayer == mp) {
+                                    incomingRingPlayer = null;
+                                }
+                            }
+                            try {
+                                mp.release();
+                            } catch (Exception ignoredRelease) {
+                                // Ignore release failure
+                            }
+                            mediaStarted = false;
+                        }
+                    }
+                } catch (Exception ignored) {
+                    mediaStarted = false;
+                }
             }
 
             if (!mediaStarted && !sessionCancelled) {
@@ -845,12 +930,50 @@ public final class CallAlertManager {
     }
 
     public static boolean startOutgoingRingback(boolean soundEnabled) {
+        return startOutgoingRingback(null, soundEnabled);
+    }
+
+    public static boolean startOutgoingRingback(Context ctx, boolean soundEnabled) {
         stopOutgoingRingback();
         if (!soundEnabled) return true;
+
+        final long sessionId;
+        synchronized (RING_LOCK) {
+            outgoingRingbackActive = true;
+            sessionId = ++outgoingRingbackSessionId;
+        }
+
+        if (ctx != null) {
+            MediaPlayer customCallMp = prepareLoopingRawPlayer(
+                ctx.getApplicationContext(),
+                R.raw.chatterai_calling,
+                AudioAttributes.USAGE_VOICE_COMMUNICATION,
+                AudioAttributes.CONTENT_TYPE_SONIFICATION
+            );
+            if (customCallMp != null) {
+                synchronized (RING_LOCK) {
+                    if (outgoingRingbackActive && outgoingRingbackSessionId == sessionId) {
+                        ACTIVE_RINGBACK_PLAYERS.add(customCallMp);
+                        outgoingRingbackPlayer = customCallMp;
+                        customCallMp.start();
+                        return true;
+                    }
+                }
+                try {
+                    customCallMp.release();
+                } catch (Exception ignoredRelease) {
+                    // Ignore release failure
+                }
+                return false;
+            }
+        }
+
         try {
             synchronized (RING_LOCK) {
+                if (!outgoingRingbackActive || outgoingRingbackSessionId != sessionId) {
+                    return false;
+                }
                 outgoingRingbackToneGen = new ToneGenerator(AudioManager.STREAM_VOICE_CALL, 65);
-                outgoingRingbackActive = true;
             }
             HANDLER.post(OUTGOING_RINGBACK_RUNNABLE);
             return true;
@@ -862,7 +985,13 @@ public final class CallAlertManager {
     public static void stopOutgoingRingback() {
         synchronized (RING_LOCK) {
             outgoingRingbackActive = false;
+            outgoingRingbackSessionId++;
             HANDLER.removeCallbacks(OUTGOING_RINGBACK_RUNNABLE);
+            if (outgoingRingbackPlayer != null) {
+                ACTIVE_RINGBACK_PLAYERS.add(outgoingRingbackPlayer);
+                outgoingRingbackPlayer = null;
+            }
+            stopAndReleasePlayersLocked(ACTIVE_RINGBACK_PLAYERS);
             if (outgoingRingbackToneGen != null) {
                 try {
                     outgoingRingbackToneGen.stopTone();

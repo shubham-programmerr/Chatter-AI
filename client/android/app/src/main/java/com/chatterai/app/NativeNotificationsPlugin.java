@@ -154,7 +154,7 @@ public class NativeNotificationsPlugin extends Plugin {
     @PluginMethod
     public void startOutgoingRingback(PluginCall call) {
         boolean soundEnabled = !Boolean.FALSE.equals(call.getBoolean("soundEnabled", true));
-        boolean ok = CallAlertManager.startOutgoingRingback(soundEnabled);
+        boolean ok = CallAlertManager.startOutgoingRingback(getContext(), soundEnabled);
         call.resolve(new JSObject().put("ok", ok));
     }
 

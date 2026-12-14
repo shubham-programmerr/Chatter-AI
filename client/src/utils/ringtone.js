@@ -65,31 +65,79 @@ export const unlockCallAudioPlayback = async (audioElement = null, { unlockTone 
   }
 };
 
-const playToneBurst = (ctx, { freqA, freqB, durationSec = 0.22, gainPeak = 0.08, delaySec = 0 }) => {
+const resumeToneContext = async () => {
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) return null;
+  if (ctx.state === 'suspended') {
+    try {
+      await ctx.resume();
+    } catch {
+      return null;
+    }
+  }
+  return ctx.state === 'running' ? ctx : null;
+};
+
+const scheduleTonePartial = (ctx, activeNodes, { freq, delaySec = 0, durationSec = 0.22, gainPeak = 0.08, attackSec = 0.01, releaseSec = 0 }) => {
   const start = ctx.currentTime + delaySec;
-  const end = start + durationSec;
+  const end = start + Math.max(durationSec, attackSec + 0.03);
 
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = 'sine';
-  osc.frequency.setValueAtTime(freqA, start);
-  if (freqB && freqB !== freqA) {
-    osc.frequency.setValueAtTime(freqB, start + durationSec * 0.5);
-  }
+  osc.frequency.setValueAtTime(freq, start);
 
   gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.linearRampToValueAtTime(gainPeak, start + 0.025);
-  gain.gain.exponentialRampToValueAtTime(0.0001, end);
+  gain.gain.linearRampToValueAtTime(gainPeak, start + attackSec);
+  if (releaseSec > 0 && durationSec > attackSec + releaseSec) {
+    gain.gain.setValueAtTime(gainPeak, end - releaseSec);
+    gain.gain.linearRampToValueAtTime(0.0001, end);
+  } else {
+    gain.gain.exponentialRampToValueAtTime(0.0001, end);
+  }
 
   osc.connect(gain);
   gain.connect(ctx.destination);
   osc.start(start);
   osc.stop(end + 0.02);
-  return { osc, gain };
+
+  const node = { osc, gain };
+  if (activeNodes) {
+    activeNodes.add(node);
+    setTimeout(() => {
+      activeNodes.delete(node);
+    }, Math.ceil((delaySec + durationSec + 0.08) * 1000));
+  }
+};
+
+const scheduleBellNote = (ctx, activeNodes, { freq, delaySec = 0, durationSec = 0.42, gainPeak = 0.14 }) => {
+  scheduleTonePartial(ctx, activeNodes, { freq, delaySec, durationSec, gainPeak, attackSec: 0.009 });
+  scheduleTonePartial(ctx, activeNodes, {
+    freq: freq * 2,
+    delaySec,
+    durationSec: durationSec * 0.55,
+    gainPeak: gainPeak * 0.24,
+    attackSec: 0.006
+  });
+  scheduleTonePartial(ctx, activeNodes, {
+    freq: freq * 0.5,
+    delaySec,
+    durationSec: durationSec * 0.85,
+    gainPeak: gainPeak * 0.16,
+    attackSec: 0.01
+  });
+};
+
+const scheduleCallingPulse = (ctx, activeNodes, { delaySec = 0, durationSec = 0.40, gainPeak = 0.075 }) => {
+  const attackSec = 0.028;
+  const releaseSec = 0.048;
+  scheduleTonePartial(ctx, activeNodes, { freq: 400, delaySec, durationSec, gainPeak, attackSec, releaseSec });
+  scheduleTonePartial(ctx, activeNodes, { freq: 450, delaySec, durationSec, gainPeak: gainPeak * 0.78, attackSec, releaseSec });
+  scheduleTonePartial(ctx, activeNodes, { freq: 825, delaySec, durationSec, gainPeak: gainPeak * 0.06, attackSec, releaseSec });
 };
 
 /**
- * Start a pleasant synthesized incoming ringtone (safe fallback if browser awaits user gesture).
+ * Start a custom polyphonic ChatterAI incoming ringtone (safe fallback if browser awaits user gesture).
  */
 export const startIncomingRingtone = ({ silent = false } = {}) => {
   if (silent) {
@@ -131,25 +179,20 @@ export const startIncomingRingtone = ({ silent = false } = {}) => {
       // Ignore vibration restriction
     }
 
-    const ctx = getOrCreateAudioContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        return;
-      }
-    }
-    if (stopped || ctx.state !== 'running') return;
+    const ctx = await resumeToneContext();
+    if (stopped || !ctx) return;
 
-    const first = playToneBurst(ctx, { freqA: 523.25, freqB: 659.25, durationSec: 0.36, gainPeak: 0.16, delaySec: 0 });
-    const second = playToneBurst(ctx, { freqA: 587.33, freqB: 783.99, durationSec: 0.42, gainPeak: 0.16, delaySec: 0.42 });
-    activeNodes.add(first);
-    activeNodes.add(second);
-    setTimeout(() => {
-      activeNodes.delete(first);
-      activeNodes.delete(second);
-    }, 1050);
+    const ringPhrase = [
+      { delaySec: 0.02, freq: 587.33, durationSec: 0.42, gainPeak: 0.14 },  // D5
+      { delaySec: 0.13, freq: 783.99, durationSec: 0.44, gainPeak: 0.145 }, // G5
+      { delaySec: 0.24, freq: 987.77, durationSec: 0.48, gainPeak: 0.155 }, // B5
+      { delaySec: 0.36, freq: 880.0, durationSec: 0.60, gainPeak: 0.145 },  // A5
+      { delaySec: 0.66, freq: 587.33, durationSec: 0.42, gainPeak: 0.14 },  // D5
+      { delaySec: 0.77, freq: 783.99, durationSec: 0.44, gainPeak: 0.145 }, // G5
+      { delaySec: 0.88, freq: 987.77, durationSec: 0.48, gainPeak: 0.155 }, // B5
+      { delaySec: 1.01, freq: 1174.66, durationSec: 0.85, gainPeak: 0.165 } // D6
+    ];
+    ringPhrase.forEach((note) => scheduleBellNote(ctx, activeNodes, note));
   };
 
   const resumeOnGesture = () => {
@@ -162,12 +205,12 @@ export const startIncomingRingtone = ({ silent = false } = {}) => {
   }
 
   triggerCycle();
-  timer = setInterval(triggerCycle, 2100);
+  timer = setInterval(triggerCycle, 3000);
   return stop;
 };
 
 /**
- * Start a gentle outgoing ringback pulse until the peer answers or the call ends.
+ * Start a clean WhatsApp-style double-pulse outgoing calling tune until the peer answers or call ends.
  */
 export const startOutgoingRingback = ({ silent = false } = {}) => {
   if (silent) {
@@ -179,24 +222,10 @@ export const startOutgoingRingback = ({ silent = false } = {}) => {
 
   const triggerCycle = async () => {
     if (stopped) return;
-    const ctx = getOrCreateAudioContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        return;
-      }
-    }
-    if (stopped || ctx.state !== 'running') return;
-    const low = playToneBurst(ctx, { freqA: 440, freqB: 440, durationSec: 0.75, gainPeak: 0.11, delaySec: 0 });
-    const high = playToneBurst(ctx, { freqA: 480, freqB: 480, durationSec: 0.75, gainPeak: 0.08, delaySec: 0 });
-    activeNodes.add(low);
-    activeNodes.add(high);
-    setTimeout(() => {
-      activeNodes.delete(low);
-      activeNodes.delete(high);
-    }, 900);
+    const ctx = await resumeToneContext();
+    if (stopped || !ctx) return;
+    scheduleCallingPulse(ctx, activeNodes, { delaySec: 0.03, durationSec: 0.40, gainPeak: 0.075 });
+    scheduleCallingPulse(ctx, activeNodes, { delaySec: 0.59, durationSec: 0.40, gainPeak: 0.075 });
   };
 
   triggerCycle();
@@ -218,19 +247,11 @@ export const startOutgoingRingback = ({ silent = false } = {}) => {
  * Play a brief two-note chime when a new DM message arrives on web.
  */
 export const playDmMessageChime = async () => {
-  const ctx = getOrCreateAudioContext();
+  const ctx = await resumeToneContext();
   if (!ctx) return false;
-  if (ctx.state === 'suspended') {
-    try {
-      await ctx.resume();
-    } catch {
-      return false;
-    }
-  }
-  if (ctx.state !== 'running') return false;
   try {
-    playToneBurst(ctx, { freqA: 698.46, freqB: 698.46, durationSec: 0.11, gainPeak: 0.08, delaySec: 0 });
-    playToneBurst(ctx, { freqA: 880, freqB: 880, durationSec: 0.14, gainPeak: 0.08, delaySec: 0.11 });
+    scheduleTonePartial(ctx, null, { freq: 698.46, delaySec: 0, durationSec: 0.11, gainPeak: 0.08, attackSec: 0.01 });
+    scheduleTonePartial(ctx, null, { freq: 880, delaySec: 0.11, durationSec: 0.14, gainPeak: 0.08, attackSec: 0.01 });
     setTimeout(() => {
       suspendSharedToneCtx();
     }, 360);
