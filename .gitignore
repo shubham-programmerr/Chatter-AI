@@ -10,6 +10,8 @@ yarn-error.log*
 .env.*.local
 **/firebase-service-account*.json
 firebase-service-account*.json
+**/google-services.json
+google-services.json
 
 # Build outputs
 build/
