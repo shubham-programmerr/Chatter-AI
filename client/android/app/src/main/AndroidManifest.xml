@@ -10,6 +10,14 @@
         android:theme="@style/AppTheme">
 
         <service
+            android:name=".ChatterFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".ChatterBackgroundService"
             android:exported="false"
             android:stopWithTask="false"

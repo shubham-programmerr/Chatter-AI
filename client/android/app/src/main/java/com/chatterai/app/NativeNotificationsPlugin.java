@@ -208,6 +208,7 @@ public class NativeNotificationsPlugin extends Plugin {
             ChatterSessionStore.saveSession(ctx, token, apiBaseUrl, userId);
             ChatterBackgroundService.stopService(ctx);
             CallAlertManager.clearBackgroundServiceNotification(ctx);
+            PushTokenSync.syncCurrentTokenAsync(ctx);
             call.resolve(new JSObject().put("ok", true));
             return;
         }
@@ -224,9 +225,13 @@ public class NativeNotificationsPlugin extends Plugin {
     @PluginMethod
     public void clearBackgroundSession(PluginCall call) {
         Context ctx = getContext();
+        String prevFcmToken = ChatterSessionStore.getFcmToken(ctx);
+        String prevAuthToken = ChatterSessionStore.getAuthToken(ctx);
+        String prevApiBaseUrl = ChatterSessionStore.getApiBaseUrl(ctx);
         ChatterSessionStore.clearSession(ctx);
         ChatterBackgroundService.stopService(ctx);
         CallAlertManager.clearBackgroundServiceNotification(ctx);
+        PushTokenSync.unregisterTokenAsync(prevFcmToken, prevAuthToken, prevApiBaseUrl);
         call.resolve(new JSObject().put("ok", true));
     }
 

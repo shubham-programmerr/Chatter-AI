@@ -347,6 +347,7 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           callRinging: recipientPrefs.callRinging,
           mutedNotifications: recipientPrefs.mutedNotifications,
           ringTimeoutMs,
+          expiresAtMs: callRecord.startedAt + ringTimeoutMs,
           expiresAt: new Date(callRecord.startedAt + ringTimeoutMs).toISOString(),
           createdAt: new Date().toISOString()
         };

@@ -58,7 +58,14 @@ const userSchema = new mongoose.Schema({
   profilePicture: {
     type: String,
     default: ''
-  }
+  },
+  fcmTokens: [
+    {
+      token: { type: String, required: true },
+      platform: { type: String, default: 'android' },
+      updatedAt: { type: Date, default: Date.now }
+    }
+  ]
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', userSchema);

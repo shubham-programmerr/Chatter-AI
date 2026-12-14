@@ -1,3 +1,5 @@
+const { sendFcmEventToUser, isFcmConfigured } = require('./fcmPush');
+
 const HEARTBEAT_MS = 18000;
 
 const subscribersByUser = new Map();
@@ -97,6 +99,11 @@ const hasActiveSubscriber = (userId) => {
 const sendToUser = (userId, eventName, payload) => {
   const uid = userId ? String(userId) : '';
   if (!uid || !eventName) return 0;
+
+  if (isFcmConfigured()) {
+    sendFcmEventToUser(uid, eventName, payload).catch(() => {});
+  }
+
   const set = subscribersByUser.get(uid);
   if (!set || set.size === 0) return 0;
 

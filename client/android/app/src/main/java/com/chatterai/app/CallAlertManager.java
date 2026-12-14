@@ -36,6 +36,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
+import org.json.JSONObject;
 
 /**
  * Shared native Android alert coordinator for notifications, incoming ringtones, and outgoing ringback
@@ -1005,6 +1006,130 @@ public final class CallAlertManager {
                 }
                 outgoingRingbackToneGen = null;
             }
+        }
+    }
+
+    public static String buildDmPreviewText(JSONObject obj) {
+        if (obj == null) return "Sent you a message";
+        String msgType = obj.optString("messageType", "");
+        JSONObject callInfo = obj.optJSONObject("callInfo");
+        if ("call".equals(msgType) && callInfo != null && "missed".equals(callInfo.optString("status", ""))) {
+            return "📵 Missed voice call";
+        }
+        String fileUrl = obj.optString("fileUrl", "");
+        String audioUrl = obj.optString("audioUrl", "");
+        String content = obj.optString("content", "").trim();
+        boolean hasPhoto = !fileUrl.isEmpty();
+        boolean hasAudio = !audioUrl.isEmpty();
+        if (hasPhoto && content.isEmpty()) return "📷 Sent a photo";
+        if (hasAudio && content.isEmpty()) return "🎤 Sent a voice message";
+        if (hasPhoto) return "📷 " + content;
+        if (hasAudio) return "🎤 " + content;
+        return !content.isEmpty() ? content : "Sent you a message";
+    }
+
+    private static boolean isUiActivelyViewing(Context ctx) {
+        return (
+            ChatterSessionStore.isAppForeground() &&
+            ChatterSessionStore.isUiSocketConnected() &&
+            !isDeviceLockedOrAsleep(ctx)
+        );
+    }
+
+    public static void dispatchPushEvent(Context ctx, String eventName, String rawData) {
+        if (ctx == null || eventName == null || eventName.trim().isEmpty() || rawData == null || rawData.trim().isEmpty()) {
+            return;
+        }
+        Context appCtx = ctx.getApplicationContext();
+        if (!ChatterSessionStore.hasValidSession(appCtx)) {
+            return;
+        }
+
+        try {
+            JSONObject obj = new JSONObject(rawData);
+            if ("incoming_call".equals(eventName)) {
+                String callId = obj.optString("callId", "");
+                String dmRoomId = obj.optString("dmRoomId", "");
+                boolean callRinging = obj.optBoolean("callRinging", true);
+                boolean mutedNotifications = obj.optBoolean("mutedNotifications", false);
+                long ringTimeoutMs = obj.optLong("ringTimeoutMs", DEFAULT_RING_TIMEOUT_MS);
+                long expiresAtMs = obj.optLong("expiresAtMs", 0L);
+                if (expiresAtMs > 0L) {
+                    long remainingMs = expiresAtMs - System.currentTimeMillis();
+                    if (remainingMs < 1500L) {
+                        return;
+                    }
+                    ringTimeoutMs = Math.min(ringTimeoutMs, remainingMs);
+                }
+                JSONObject caller = obj.optJSONObject("caller");
+                String callerUsername = caller != null ? caller.optString("username", "Friend") : "Friend";
+
+                showIncomingCallAlert(
+                    appCtx,
+                    callId,
+                    callerUsername,
+                    dmRoomId,
+                    callRinging,
+                    callRinging,
+                    true,
+                    ringTimeoutMs,
+                    mutedNotifications
+                );
+                return;
+            }
+
+            if ("call_handled".equals(eventName)) {
+                String callId = obj.optString("callId", "");
+                stopIncomingCallAlert(appCtx, callId);
+                return;
+            }
+
+            if ("call_ended".equals(eventName)) {
+                String callId = obj.optString("callId", "");
+                String status = obj.optString("status", "");
+                String callerUsername = obj.optString("callerUsername", "Friend");
+                String dmRoomId = obj.optString("dmRoomId", "");
+                boolean muted = obj.optBoolean("mutedNotifications", false);
+
+                stopIncomingCallAlert(appCtx, callId);
+
+                boolean uiActiveForeground = isUiActivelyViewing(appCtx);
+                if ("missed".equals(status) && !muted && !uiActiveForeground && !dmRoomId.isEmpty()) {
+                    String dedup = dmRoomId + ":missed:" + callId;
+                    showDmNotification(
+                        appCtx,
+                        dmRoomId,
+                        callerUsername,
+                        "📵 Missed voice call",
+                        dedup
+                    );
+                }
+                return;
+            }
+
+            if ("dm_message".equals(eventName)) {
+                boolean muted = obj.optBoolean("recipientMutedNotifications", false);
+                if (muted) return;
+
+                boolean uiActiveForeground = isUiActivelyViewing(appCtx);
+                if (uiActiveForeground) return;
+
+                String dmRoomId = obj.optString("roomId", "");
+                String senderId = obj.optString("senderId", "");
+                String myUserId = ChatterSessionStore.getUserId(appCtx);
+                if (dmRoomId.isEmpty() || senderId.isEmpty() || senderId.equals(myUserId)) return;
+
+                String senderUsername = obj.optString("senderUsername", "Friend");
+                String createdAt = obj.optString("createdAt", "");
+                String content = obj.optString("content", "");
+                String preview = buildDmPreviewText(obj);
+                String dedupKey = dmRoomId + ":" + senderId + ":" + createdAt + ":" +
+                    content.substring(0, Math.min(content.length(), 32));
+
+                showDmNotification(appCtx, dmRoomId, senderUsername, preview, dedupKey);
+            }
+        } catch (Exception ignored) {
+            // Ignore malformed push JSON payload
         }
     }
 }

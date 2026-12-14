@@ -182,6 +182,7 @@ public class MainActivity extends BridgeActivity {
         ChatterSessionStore.setAppForeground(true);
         ChatterBackgroundService.stopService(this);
         CallAlertManager.clearBackgroundServiceNotification(this);
+        PushTokenSync.syncCurrentTokenAsync(this);
     }
 
     @Override

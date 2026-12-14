@@ -12,6 +12,7 @@ public final class ChatterSessionStore {
     private static final String KEY_AUTH_TOKEN = "auth_token";
     private static final String KEY_API_BASE_URL = "api_base_url";
     private static final String KEY_USER_ID = "user_id";
+    private static final String KEY_FCM_TOKEN = "fcm_token";
 
     private static volatile boolean appForeground = false;
     private static volatile boolean uiSocketConnected = false;
@@ -62,6 +63,19 @@ public final class ChatterSessionStore {
         if (ctx == null) return "";
         SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         return prefs.getString(KEY_USER_ID, "");
+    }
+
+    public static void saveFcmToken(Context ctx, String token) {
+        if (ctx == null) return;
+        String clean = token != null ? token.trim() : "";
+        SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(KEY_FCM_TOKEN, clean).apply();
+    }
+
+    public static String getFcmToken(Context ctx) {
+        if (ctx == null) return "";
+        SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getString(KEY_FCM_TOKEN, "");
     }
 
     public static boolean hasValidSession(Context ctx) {
