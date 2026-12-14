@@ -206,7 +206,8 @@ public class NativeNotificationsPlugin extends Plugin {
         String userId = call.getString("userId", "");
         if (ctx != null && !token.trim().isEmpty() && !apiBaseUrl.trim().isEmpty()) {
             ChatterSessionStore.saveSession(ctx, token, apiBaseUrl, userId);
-            ChatterBackgroundService.ensureStarted(ctx);
+            ChatterBackgroundService.stopService(ctx);
+            CallAlertManager.clearBackgroundServiceNotification(ctx);
             call.resolve(new JSObject().put("ok", true));
             return;
         }
@@ -225,6 +226,7 @@ public class NativeNotificationsPlugin extends Plugin {
         Context ctx = getContext();
         ChatterSessionStore.clearSession(ctx);
         ChatterBackgroundService.stopService(ctx);
+        CallAlertManager.clearBackgroundServiceNotification(ctx);
         call.resolve(new JSObject().put("ok", true));
     }
 

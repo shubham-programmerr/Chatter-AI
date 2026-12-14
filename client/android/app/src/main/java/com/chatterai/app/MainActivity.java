@@ -180,9 +180,8 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         ChatterSessionStore.setAppForeground(true);
-        if (ChatterSessionStore.hasValidSession(this)) {
-            ChatterBackgroundService.ensureStarted(this);
-        }
+        ChatterBackgroundService.stopService(this);
+        CallAlertManager.clearBackgroundServiceNotification(this);
     }
 
     @Override

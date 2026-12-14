@@ -17,9 +17,8 @@ public class BootCompletedReceiver extends BroadcastReceiver {
             Intent.ACTION_BOOT_COMPLETED.equals(action) ||
             Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
         ) {
-            if (ChatterSessionStore.hasValidSession(context)) {
-                ChatterBackgroundService.ensureStarted(context);
-            }
+            ChatterBackgroundService.stopService(context);
+            CallAlertManager.clearBackgroundServiceNotification(context);
         }
     }
 }

@@ -35,13 +35,7 @@ public class ChatterBackgroundService extends Service {
     private ConnectivityManager.NetworkCallback networkCallback = null;
 
     public static void ensureStarted(Context ctx) {
-        if (ctx == null || !ChatterSessionStore.hasValidSession(ctx)) return;
-        Intent serviceIntent = new Intent(ctx.getApplicationContext(), ChatterBackgroundService.class);
-        try {
-            ContextCompat.startForegroundService(ctx.getApplicationContext(), serviceIntent);
-        } catch (Throwable ignored) {
-            // Avoid crashing if background start limit hits on strict OEM firmware
-        }
+        stopService(ctx);
     }
 
     public static void stopService(Context ctx) {
@@ -52,6 +46,7 @@ public class ChatterBackgroundService extends Service {
         } catch (Throwable ignored) {
             // Ignore stop failure
         }
+        CallAlertManager.clearBackgroundServiceNotification(ctx);
     }
 
     private void promoteToForeground() {
@@ -376,18 +371,21 @@ public class ChatterBackgroundService extends Service {
     public void onCreate() {
         super.onCreate();
         promoteToForeground();
-        registerConnectivityWatcher();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // Satisfy any stale START_STICKY/upgrade launch without keeping a persistent
+        // foreground notification ("ChatterAI · Ready for calls & messages").
         promoteToForeground();
-        if (!ChatterSessionStore.hasValidSession(this)) {
-            stopSelf();
-            return START_NOT_STICKY;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
         }
-        ensureReaderThreadRunning();
-        return START_STICKY;
+        CallAlertManager.clearBackgroundServiceNotification(this);
+        stopSelf();
+        return START_NOT_STICKY;
     }
 
     @Override
@@ -395,7 +393,6 @@ public class ChatterBackgroundService extends Service {
         super.onTaskRemoved(rootIntent);
         ChatterSessionStore.setAppForeground(false);
         ChatterSessionStore.setUiSocketConnected(false);
-        ensureStarted(this);
     }
 
     @Override
@@ -410,6 +407,7 @@ public class ChatterBackgroundService extends Service {
                 sseThread = null;
             }
         }
+        CallAlertManager.clearBackgroundServiceNotification(this);
         super.onDestroy();
     }
 

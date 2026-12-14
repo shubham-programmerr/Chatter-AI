@@ -175,23 +175,32 @@ public final class CallAlertManager {
         return false;
     }
 
+    public static void clearBackgroundServiceNotification(Context ctx) {
+        if (ctx == null) return;
+        Context appCtx = ctx.getApplicationContext();
+        try {
+            NotificationManagerCompat.from(appCtx).cancel(BG_SERVICE_NOTIFICATION_ID);
+        } catch (Throwable ignored) {
+            // Ignore notification cancel failure
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null && nm.getNotificationChannel(BG_SERVICE_CHANNEL_ID) != null) {
+                    nm.deleteNotificationChannel(BG_SERVICE_CHANNEL_ID);
+                }
+            } catch (Throwable ignored) {
+                // Ignore channel delete failure
+            }
+        }
+    }
+
     public static void ensureChannels(Context ctx) {
-        if (ctx == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (ctx == null) return;
+        clearBackgroundServiceNotification(ctx);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-
-        if (nm.getNotificationChannel(BG_SERVICE_CHANNEL_ID) == null) {
-            NotificationChannel bgChannel = new NotificationChannel(
-                BG_SERVICE_CHANNEL_ID,
-                "Background Call & DM Connection",
-                NotificationManager.IMPORTANCE_MIN
-            );
-            bgChannel.setDescription("Keeps ChatterAI ready for incoming calls and DM notifications when closed");
-            bgChannel.setSound(null, null);
-            bgChannel.enableVibration(false);
-            bgChannel.setShowBadge(false);
-            nm.createNotificationChannel(bgChannel);
-        }
 
         if (nm.getNotificationChannel(DM_CHANNEL_ID) == null) {
             NotificationChannel dmChannel = new NotificationChannel(
@@ -235,7 +244,21 @@ public final class CallAlertManager {
     }
 
     public static Notification buildBackgroundServiceNotification(Context ctx) {
-        ensureChannels(ctx);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && nm.getNotificationChannel(BG_SERVICE_CHANNEL_ID) == null) {
+                NotificationChannel bgChannel = new NotificationChannel(
+                    BG_SERVICE_CHANNEL_ID,
+                    "Background Call & DM Connection",
+                    NotificationManager.IMPORTANCE_MIN
+                );
+                bgChannel.setDescription("Transient channel used only while stopping legacy background service");
+                bgChannel.setSound(null, null);
+                bgChannel.enableVibration(false);
+                bgChannel.setShowBadge(false);
+                nm.createNotificationChannel(bgChannel);
+            }
+        }
         Intent launchIntent = new Intent(ctx, MainActivity.class);
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
