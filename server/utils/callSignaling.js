@@ -351,7 +351,9 @@ const createCallSignalingManager = (io, { ringTimeoutMs = NO_ANSWER_TIMEOUT_MS }
           createdAt: new Date().toISOString()
         };
         io.to(`user:${peerId}`).emit('call:incoming', incomingPayload);
-        backgroundPushHub.sendToUser(peerId, 'incoming_call', incomingPayload);
+        if (!recipientPrefs.mutedNotifications) {
+          backgroundPushHub.sendToUser(peerId, 'incoming_call', incomingPayload);
+        }
 
         return sendAck({
           ok: true,

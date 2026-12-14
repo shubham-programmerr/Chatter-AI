@@ -41,7 +41,7 @@ router.get('/stream', authMiddleware, async (req, res) => {
       typeof io?.getPendingIncomingCallForUser === 'function'
         ? io.getPendingIncomingCallForUser(uid)
         : null;
-    if (pendingCall) {
+    if (pendingCall && !pendingCall.mutedNotifications) {
       sendToUser(uid, 'incoming_call', pendingCall);
     }
   } catch (error) {
